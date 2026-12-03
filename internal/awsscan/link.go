@@ -27,7 +27,7 @@ func linkEKSNodes(resources []inventory.Resource, base env) {
 		if r.Type != inventory.TypeInstance {
 			continue
 		}
-		cluster := r.Tags[tagEKSCluster]
+		cluster := eksClusterName(r.Tags)
 		if cluster == "" {
 			continue
 		}
@@ -39,6 +39,19 @@ func linkEKSNodes(resources []inventory.Resource, base env) {
 		}
 		r.Relations = append(r.Relations, inventory.Relation{Target: target, Kind: inventory.RelMemberOf})
 	}
+}
+
+// eksClusterName reads the cluster name EKS writes onto worker instances.
+// Managed node groups set eks:cluster-name. Some workers only set
+// aws:eks:cluster-name.
+func eksClusterName(tags map[string]string) string {
+	if tags == nil {
+		return ""
+	}
+	if name := tags[tagEKSCluster]; name != "" {
+		return name
+	}
+	return tags["aws:eks:cluster-name"]
 }
 
 // splitNodegroupID splits the "cluster/nodegroup" resource id.

@@ -25,6 +25,7 @@ func (h *inventoryHandlers) register(api *gin.RouterGroup) {
 	api.GET("/resources/detail", h.getResource) // ?arn=...; ARNs contain slashes
 	api.GET("/inventory/stats", h.stats)
 	api.GET("/inventory/graph", h.graph)
+	api.GET("/inventory/rds-access", h.rdsAccess)
 }
 
 func internalError(c *gin.Context, err error) {
@@ -150,4 +151,13 @@ func (h *inventoryHandlers) graph(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, g)
+}
+
+func (h *inventoryHandlers) rdsAccess(c *gin.Context) {
+	rows, err := h.store.RDSAccess(c)
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"databases": rows})
 }

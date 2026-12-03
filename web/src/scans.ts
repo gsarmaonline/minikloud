@@ -24,7 +24,7 @@ export function useScans() {
   const prevRunning = useRef(runningId)
   useEffect(() => {
     if (prevRunning.current && !runningId) {
-      for (const key of ['stats', 'resources', 'graph', 'resource']) {
+      for (const key of ['stats', 'resources', 'graph', 'resource', 'rds-access']) {
         void queryClient.invalidateQueries({ queryKey: [key] })
       }
     }

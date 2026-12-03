@@ -15,12 +15,15 @@ func TestLinkEKSNodes(t *testing.T) {
 		{ARN: "i-self", Type: inventory.TypeInstance, Region: "eu-west-1",
 			Tags: map[string]string{tagEKSCluster: "dev"}},
 		{ARN: "i-plain", Type: inventory.TypeInstance, Region: "us-east-1"},
+		{ARN: "i-aws-tag", Type: inventory.TypeInstance, Region: "us-east-1",
+			Tags: map[string]string{"aws:eks:cluster-name": "prod"}},
 	}
 	linkEKSNodes(resources, base)
 
 	want := map[string]string{
 		"i-managed": "ng-arn",
 		"i-self":    "arn:aws:eks:eu-west-1:123456789012:cluster/dev",
+		"i-aws-tag": "arn:aws:eks:us-east-1:123456789012:cluster/prod",
 	}
 	for _, r := range resources {
 		if r.Type != inventory.TypeInstance {

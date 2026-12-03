@@ -135,3 +135,22 @@ export const fetchResource = (arn: string) =>
 
 export const fetchGraph = (f: ResourceFilter) =>
   request<InventoryGraph>(`/api/inventory/graph?${filterParams(f)}`)
+
+export interface RDSAccessor {
+  arn: string
+  name: string
+  type: string
+  region: string
+  via: string[]
+}
+
+export interface RDSAccess {
+  arn: string
+  name: string
+  region: string
+  engine?: string
+  port: number
+  accessors: RDSAccessor[]
+}
+
+export const fetchRDSAccess = () => request<{ databases: RDSAccess[] }>('/api/inventory/rds-access')

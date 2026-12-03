@@ -15,6 +15,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
+	"minikloud/internal/access"
 	"minikloud/internal/inventory"
 )
 
@@ -494,4 +495,55 @@ func (s *Store) Graph(ctx context.Context, f ResourceFilter) (Graph, error) {
 		g.Edges = append(g.Edges, e)
 	}
 	return g, rows.Err()
+}
+
+// RDSAccess reports which instances and clusters can reach each RDS instance,
+// based on security-group rules and subnet CIDRs stored from the last scan.
+func (s *Store) RDSAccess(ctx context.Context) ([]access.Database, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT arn, name, type, region, resource_id, data FROM resources
+		WHERE deleted_at IS NULL AND type IN (?, ?, ?, ?, ?)`,
+		inventory.TypeSecurityGroup, inventory.TypeSubnet, inventory.TypeInstance,
+		inventory.TypeEKSCluster, inventory.TypeDBInstance)
+	if err != nil {
+		return nil, err
+	}
+	var records []access.Record
+	var scanErr error
+	for rows.Next() {
+		var r access.Record
+		var data string
+		if scanErr = rows.Scan(&r.ARN, &r.Name, &r.Type, &r.Region, &r.ID, &data); scanErr != nil {
+			break
+		}
+		r.Data = json.RawMessage(data)
+		records = append(records, r)
+	}
+	if scanErr == nil {
+		scanErr = rows.Err()
+	}
+	rows.Close()
+	if scanErr != nil {
+		return nil, scanErr
+	}
+
+	relRows, err := s.db.QueryContext(ctx, `
+		SELECT source_arn, target_arn, kind FROM relationships
+		WHERE kind IN (?, ?)`, inventory.RelSecurityGroup, inventory.RelInSubnet)
+	if err != nil {
+		return nil, err
+	}
+	defer relRows.Close()
+	var links []access.Link
+	for relRows.Next() {
+		var l access.Link
+		if err := relRows.Scan(&l.Source, &l.Target, &l.Kind); err != nil {
+			return nil, err
+		}
+		links = append(links, l)
+	}
+	if err := relRows.Err(); err != nil {
+		return nil, err
+	}
+	return access.Compute(records, links), nil
 }
