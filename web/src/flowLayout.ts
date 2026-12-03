@@ -10,9 +10,10 @@ const COLS = 4
 const GAP_X = 16
 const GAP_Y = 14
 const REGION_GAP = 32
+const INDENT = 28
 const BAND = COLS * NODE_W + (COLS - 1) * GAP_X
 
-export type BoardKind = 'region' | 'cluster' | 'rds' | 'instance' | 'ec2group'
+export type BoardKind = 'region' | 'cluster' | 'namespace' | 'deployment' | 'rds' | 'instance' | 'ec2group'
 
 export type BoardNodeData = {
   kind: BoardKind
@@ -35,11 +36,33 @@ export function regionKey(region: string) {
 export function clusterKey(arn: string) {
   return `cluster:${arn}`
 }
+export function namespaceKey(arn: string) {
+  return `ns:${arn}`
+}
 export function ec2Key(region: string) {
   return `ec2:${region}`
 }
 export function rdsKey(arn: string) {
   return `rds:${arn}`
+}
+
+// siblingKeys are the expandable children of one parent. Opening one closes the
+// others, so each parent shows a single open child.
+export function siblingKeys(columns: RegionColumn[], id: string): string[] {
+  if (id.startsWith('region:')) return columns.map((col) => regionKey(col.region))
+  for (const col of columns) {
+    const underRegion = [
+      ...col.clusters.map((group) => clusterKey(group.cluster.arn)),
+      ...col.databases.map((db) => rdsKey(db.arn)),
+    ]
+    if (col.instances.length > 2) underRegion.push(ec2Key(col.region))
+    if (underRegion.includes(id)) return underRegion
+    for (const group of col.clusters) {
+      const namespaces = group.namespaces.map((ns) => namespaceKey(ns.namespace.arn))
+      if (namespaces.includes(id)) return namespaces
+    }
+  }
+  return [id]
 }
 
 // graphDefaultExpanded opens the busiest region (most clusters, then most
@@ -48,21 +71,6 @@ export function graphDefaultExpanded(columns: RegionColumn[]): Set<string> {
   const open = new Set<string>()
   const first = columns[0]
   if (first) open.add(regionKey(first.region))
-  return open
-}
-
-export function defaultExpanded(columns: RegionColumn[], access: RDSAccess[] = []): Set<string> {
-  const reaches = new Set<string>()
-  for (const db of access) {
-    for (const accessor of db.accessors) {
-      if (accessor.type === 'ec2:instance') reaches.add(accessor.arn)
-    }
-  }
-  const open = new Set<string>()
-  for (const col of columns) {
-    const linked = col.instances.some((inst) => reaches.has(inst.arn))
-    if (col.clusters.length > 0 || col.databases.length > 0 || linked) open.add(regionKey(col.region))
-  }
   return open
 }
 
@@ -95,20 +103,24 @@ export function buildFlow(
   const visible = new Set<string>()
   let y = 0
 
-  const place = (items: Item[], top: number): number => {
+  // depth indents a row under its parent and wraps it inside the region band.
+  const place = (items: Item[], top: number, depth: number): number => {
     if (items.length === 0) return top
-    const rows = Math.ceil(items.length / COLS)
+    const x0 = depth * INDENT
+    const avail = Math.max(NODE_W, BAND - x0)
+    const cols = Math.max(1, Math.floor((avail + GAP_X) / (NODE_W + GAP_X)))
+    const rows = Math.ceil(items.length / cols)
     const rowH = items[0].h ?? NODE_H
     items.forEach((item, i) => {
-      const col = i % COLS
-      const row = Math.floor(i / COLS)
+      const col = i % cols
+      const row = Math.floor(i / cols)
       const w = item.w ?? NODE_W
       const h = item.h ?? NODE_H
       visible.add(item.id)
       nodes.push({
         id: item.id,
         type: 'board',
-        position: { x: col * (NODE_W + GAP_X), y: top + row * (rowH + GAP_Y) },
+        position: { x: x0 + col * (NODE_W + GAP_X), y: top + row * (rowH + GAP_Y) },
         data: item.data,
         width: w,
         height: h,
@@ -147,13 +159,14 @@ export function buildFlow(
         },
       ],
       y,
+      0,
     )
     if (!open) {
       y += REGION_GAP - GAP_Y
       continue
     }
 
-    const clusterItems: Item[] = col.clusters.map(({ cluster, groups }) => {
+    const clusterItems: Item[] = col.clusters.map(({ cluster, groups, namespaces }) => {
       const count = groups.reduce((n, g) => n + g.instances.length, 0)
       const key = clusterKey(cluster.arn)
       return {
@@ -161,24 +174,62 @@ export function buildFlow(
         data: base(onToggle, {
           kind: 'cluster',
           title: cluster.name,
-          detail: count === 1 ? '1 node' : `${count} nodes`,
+          detail: clusterDetail(count, namespaces.length),
           state: cluster.state,
           type: cluster.type,
           arn: cluster.arn,
-          expandable: count > 0,
+          expandable: count > 0 || namespaces.length > 0,
           expanded: expanded.has(key),
           toggleId: key,
         }),
       }
     })
-    y = place(clusterItems, y)
+    y = place(clusterItems, y, 1)
 
-    for (const { cluster, groups } of col.clusters) {
+    for (const { cluster, groups, namespaces } of col.clusters) {
       const sources = [cluster.arn, ...groups.flatMap((g) => g.instances.map((i) => i.arn))]
       for (const other of columns) {
         for (const db of other.databases) pushAccess(edges, accessByDb, sources, cluster.arn, db.arn)
       }
       if (!expanded.has(clusterKey(cluster.arn))) continue
+      const nsItems: Item[] = namespaces.map(({ namespace, deployments }) => {
+        const key = namespaceKey(namespace.arn)
+        return {
+          id: namespace.arn,
+          data: base(onToggle, {
+            kind: 'namespace',
+            title: namespace.name,
+            detail: deployments.length === 1 ? '1 deployment' : `${deployments.length} deployments`,
+            state: namespace.state,
+            type: namespace.type,
+            arn: namespace.arn,
+            expandable: deployments.length > 0,
+            expanded: expanded.has(key),
+            toggleId: key,
+          }),
+        }
+      })
+      y = place(nsItems, y, 2)
+      for (const { namespace, deployments } of namespaces) {
+        if (!expanded.has(namespaceKey(namespace.arn))) continue
+        y = place(
+          deployments.map((dep) => ({
+            id: dep.arn,
+            data: base(onToggle, {
+              kind: 'deployment',
+              title: dep.name,
+              detail: dep.state ? `${namespace.name} · ${dep.state}` : namespace.name,
+              type: dep.type,
+              arn: dep.arn,
+              expandable: false,
+              expanded: false,
+              toggleId: '',
+            }),
+          })),
+          y,
+          3,
+        )
+      }
       const members: Item[] = groups.flatMap((group) =>
         group.instances.map((inst) => ({
           id: inst.arn,
@@ -195,7 +246,7 @@ export function buildFlow(
           }),
         })),
       )
-      y = place(members, y)
+      y = place(members, y, 2)
     }
 
     const dbItems: Item[] = col.databases.map((db) => {
@@ -218,7 +269,7 @@ export function buildFlow(
         }),
       }
     })
-    y = place(dbItems, y)
+    y = place(dbItems, y, 1)
 
     const linked = col.instances.filter((inst) => reaches.has(inst.arn))
     const rest = col.instances.filter((inst) => !reaches.has(inst.arn))
@@ -240,7 +291,7 @@ export function buildFlow(
         }),
       })
     }
-    y = place(ec2Items, y)
+    y = place(ec2Items, y, 1)
 
     for (const inst of linked) {
       for (const other of columns) {
@@ -255,6 +306,13 @@ export function buildFlow(
     nodes,
     edges: edges.filter((edge) => visible.has(edge.source) && visible.has(edge.target)),
   }
+}
+
+function clusterDetail(nodes: number, namespaces: number): string {
+  const parts: string[] = []
+  if (nodes) parts.push(nodes === 1 ? '1 node' : `${nodes} nodes`)
+  if (namespaces) parts.push(namespaces === 1 ? '1 namespace' : `${namespaces} namespaces`)
+  return parts.length ? parts.join(' · ') : '0 nodes'
 }
 
 function instanceItem(inst: InventoryResource, onToggle: (id: string) => void): Item {

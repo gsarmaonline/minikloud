@@ -13,6 +13,7 @@ Scanned resource types:
 | ----------- | ------------------------------------------------------- |
 | EC2         | VPCs, subnets, security groups, instances               |
 | EKS         | clusters, managed node groups                           |
+| Kubernetes  | namespaces and deployments inside each cluster          |
 | RDS         | DB instances, DB clusters                               |
 | ElastiCache | cache clusters, replication groups, serverless caches   |
 | S3          | buckets (listed once per account)                       |
@@ -84,6 +85,12 @@ minimal set is:
 }
 ```
 
+Namespaces and deployments are not in that list. They are read from each
+cluster's Kubernetes API with the same identity, so the caller also needs
+permission to list them there. A cluster that is unreachable or denies the
+call is recorded on the scan, and workloads stored from an earlier successful
+read of that cluster are left as they were.
+
 ## How scanning works
 
 - Each service has a collector that runs once per region (S3 runs once per
@@ -93,8 +100,9 @@ minimal set is:
   marked deleted only when its collector **succeeded** in that region and no
   longer returned it, so a permissions error never wipes data.
 - Relationships (instance → subnet → VPC, node group → cluster, DB → subnet,
-  security-group usage, EKS worker instance → node group) are derived from
-  the API responses and drawn in the graph view.
+  security-group usage, EKS worker instance → node group, namespace → cluster,
+  deployment → namespace) are derived from the API responses and drawn in the
+  graph view. Workloads are collected once per cluster, not once per region.
 - Only one scan runs at a time. Scheduled scans continue from the last scan's
   start time, so restarting the server does not trigger an immediate rescan.
 

@@ -6,9 +6,15 @@ export interface InstanceGroup {
   instances: InventoryResource[]
 }
 
+export interface NamespaceGroup {
+  namespace: InventoryResource
+  deployments: InventoryResource[]
+}
+
 export interface ClusterGroup {
   cluster: InventoryResource
   groups: InstanceGroup[]
+  namespaces: NamespaceGroup[]
 }
 
 export interface RegionColumn {
@@ -106,7 +112,33 @@ export function regionColumns(graph: InventoryGraph): RegionColumn[] {
     }
     const direct = members.filter((inst) => !placed.has(inst.arn)).sort(byName)
     if (direct.length > 0) groups.push({ key: `${cluster.arn}-nodes`, title: null, instances: direct })
-    column(cluster.region).clusters.push({ cluster, groups })
+    column(cluster.region).clusters.push({ cluster, groups, namespaces: [] })
+  }
+
+  const nsByCluster = new Map<string, NamespaceGroup[]>()
+  const nsByArn = new Map<string, NamespaceGroup>()
+  for (const ns of graph.nodes.filter((n) => n.type === 'k8s:namespace').sort(byName)) {
+    let clusterArn = ''
+    for (const edge of graph.edges) {
+      if (edge.kind === 'member-of' && edge.source === ns.arn && byArn.get(edge.target)?.type === 'eks:cluster') {
+        clusterArn = edge.target
+      }
+    }
+    if (!clusterArn) continue
+    const group: NamespaceGroup = { namespace: ns, deployments: [] }
+    nsByArn.set(ns.arn, group)
+    const list = nsByCluster.get(clusterArn) ?? []
+    list.push(group)
+    nsByCluster.set(clusterArn, list)
+  }
+  for (const dep of graph.nodes.filter((n) => n.type === 'k8s:deployment').sort(byName)) {
+    for (const edge of graph.edges) {
+      if (edge.kind !== 'member-of' || edge.source !== dep.arn) continue
+      nsByArn.get(edge.target)?.deployments.push(dep)
+    }
+  }
+  for (const col of columns.values()) {
+    for (const group of col.clusters) group.namespaces = nsByCluster.get(group.cluster.arn) ?? []
   }
 
   for (const db of databases) column(db.region).databases.push(db)

@@ -27,16 +27,17 @@ import { useDetail } from '../detail'
 import {
   buildFlow,
   clusterKey,
-  defaultExpanded,
+  namespaceKey,
   ec2Key,
   graphDefaultExpanded,
   rdsKey,
   regionKey,
+  siblingKeys,
   type BoardNode,
 } from '../flowLayout'
 import { metaFor } from '../inventoryTypes'
 
-const VIEW_TYPES = ['eks:cluster', 'eks:nodegroup', 'ec2:instance', 'rds:db-instance']
+const VIEW_TYPES = ['eks:cluster', 'eks:nodegroup', 'ec2:instance', 'rds:db-instance', 'k8s:namespace', 'k8s:deployment']
 const nodeTypes = { board: BoardNodeView }
 
 function ResourceButton({ resource, trailing }: { resource: InventoryResource; trailing?: ReactNode }) {
@@ -152,14 +153,15 @@ function RegionList({
                 </Group>
               </UnstyledButton>
               <Collapse expanded={regionOpen}>
-                <Stack gap="sm" px="sm" pb="sm">
-                  {col.clusters.map(({ cluster, groups }) => {
+                <Stack gap="sm" pl={28} pr="sm" pb="sm">
+                  {col.clusters.map(({ cluster, groups, namespaces }) => {
                     const count = groups.reduce((n, g) => n + g.instances.length, 0)
                     const clusterOpen = open.has(clusterKey(cluster.arn))
+                    const canOpen = count > 0 || namespaces.length > 0
                     return (
                       <Paper key={cluster.arn} withBorder p="xs">
                         <Group gap={6} wrap="nowrap">
-                          {count > 0 && (
+                          {canOpen && (
                             <UnstyledButton
                               aria-label={clusterOpen ? 'Collapse cluster' : 'Expand cluster'}
                               onClick={() => onToggle(clusterKey(cluster.arn))}
@@ -172,7 +174,51 @@ function RegionList({
                           </Box>
                         </Group>
                         <Collapse expanded={clusterOpen}>
-                          <Stack gap={4} mt={6}>
+                          <Stack gap={4} mt={6} pl={28}>
+                            {namespaces.map(({ namespace, deployments }) => {
+                              const nsOpen = open.has(namespaceKey(namespace.arn))
+                              return (
+                                <Box key={namespace.arn}>
+                                  <Group gap={6} wrap="nowrap">
+                                    {deployments.length > 0 && (
+                                      <UnstyledButton
+                                        aria-label={nsOpen ? 'Collapse namespace' : 'Expand namespace'}
+                                        onClick={() => onToggle(namespaceKey(namespace.arn))}
+                                      >
+                                        <Chevron open={nsOpen} />
+                                      </UnstyledButton>
+                                    )}
+                                    <Box style={{ flex: 1, minWidth: 0 }}>
+                                      <ResourceButton
+                                        resource={namespace}
+                                        trailing={
+                                          <Text size="xs" c="dimmed">
+                                            {deployments.length === 1 ? '1 deployment' : `${deployments.length} deployments`}
+                                          </Text>
+                                        }
+                                      />
+                                    </Box>
+                                  </Group>
+                                  {nsOpen && (
+                                    <Stack gap={2} pl={52} mt={2}>
+                                      {deployments.map((dep) => (
+                                        <ResourceButton
+                                          key={dep.arn}
+                                          resource={dep}
+                                          trailing={
+                                            dep.state ? (
+                                              <Text size="xs" c="dimmed">
+                                                {dep.state}
+                                              </Text>
+                                            ) : undefined
+                                          }
+                                        />
+                                      ))}
+                                    </Stack>
+                                  )}
+                                </Box>
+                              )
+                            })}
                             {groups.map((group) => (
                               <Box key={group.key}>
                                 {group.title && (
@@ -180,9 +226,11 @@ function RegionList({
                                     {group.title}
                                   </Text>
                                 )}
-                                {group.instances.map((inst) => (
-                                  <ResourceButton key={inst.arn} resource={inst} />
-                                ))}
+                                <Stack gap={2} pl={group.title ? 28 : 0}>
+                                  {group.instances.map((inst) => (
+                                    <ResourceButton key={inst.arn} resource={inst} />
+                                  ))}
+                                </Stack>
                               </Box>
                             ))}
                           </Stack>
@@ -220,8 +268,8 @@ function RegionList({
                             />
                           </Box>
                         </Group>
-                        <Collapse expanded={dbOpen}>
-                          <Stack gap={2} mt={6}>
+                        {dbOpen && (
+                          <Stack gap={2} mt={6} pl={52}>
                             {accessPending && <Loader size="xs" />}
                             {entry && accessors.length === 0 && (
                               <Text size="xs" c="dimmed">
@@ -232,7 +280,7 @@ function RegionList({
                               <AccessorRow key={accessor.arn} accessor={accessor} />
                             ))}
                           </Stack>
-                        </Collapse>
+                        )}
                       </Paper>
                     )
                   })}
@@ -268,14 +316,23 @@ function OutsideEC2({
       {linked.map((inst) => (
         <ResourceButton key={inst.arn} resource={inst} />
       ))}
-      {showRest && rest.map((inst) => <ResourceButton key={inst.arn} resource={inst} />)}
+      {rest.length > 0 && rest.length <= 2 && rest.map((inst) => <ResourceButton key={inst.arn} resource={inst} />)}
       {rest.length > 2 && (
-        <UnstyledButton onClick={() => onToggle(ec2Key(column.region))}>
-          <Group gap={6}>
-            <Chevron open={showRest} />
-            <Text size="sm">Other EC2 ({rest.length})</Text>
-          </Group>
-        </UnstyledButton>
+        <>
+          <UnstyledButton onClick={() => onToggle(ec2Key(column.region))}>
+            <Group gap={6}>
+              <Chevron open={showRest} />
+              <Text size="sm">Other EC2 ({rest.length})</Text>
+            </Group>
+          </UnstyledButton>
+          {showRest && (
+            <Stack gap={2} pl={52}>
+              {rest.map((inst) => (
+                <ResourceButton key={inst.arn} resource={inst} />
+              ))}
+            </Stack>
+          )}
+        </>
       )}
     </Stack>
   )
@@ -295,20 +352,22 @@ export function GraphPage() {
 
   const columns = useMemo(() => (graph.data ? regionColumns(graph.data) : []), [graph.data])
   const accessRows = useMemo(() => access.data?.databases ?? [], [access.data])
-  const listDefaults = useMemo(() => defaultExpanded(columns, accessRows), [columns, accessRows])
-  const graphDefaults = useMemo(() => graphDefaultExpanded(columns), [columns])
-  const defaults = mode === 'graph' ? graphDefaults : listDefaults
+  const defaults = useMemo(() => graphDefaultExpanded(columns), [columns])
   const open = expanded ?? defaults
   const toggle = useCallback(
     (id: string) => {
       setExpanded((prev) => {
         const next = new Set(prev ?? defaults)
-        if (next.has(id)) next.delete(id)
-        else next.add(id)
+        if (next.has(id)) {
+          next.delete(id)
+          return next
+        }
+        for (const key of siblingKeys(columns, id)) next.delete(key)
+        next.add(id)
         return next
       })
     },
-    [defaults],
+    [columns, defaults],
   )
   const flow = useMemo(() => buildFlow(columns, accessRows, open, toggle), [columns, accessRows, open, toggle])
   const reaches = useMemo(() => {

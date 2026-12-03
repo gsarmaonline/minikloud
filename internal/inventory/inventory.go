@@ -15,6 +15,8 @@ const (
 	TypeInstance         = "ec2:instance"
 	TypeEKSCluster       = "eks:cluster"
 	TypeEKSNodegroup     = "eks:nodegroup"
+	TypeK8sNamespace     = "k8s:namespace"
+	TypeK8sDeployment    = "k8s:deployment"
 	TypeDBInstance       = "rds:db-instance"
 	TypeDBCluster        = "rds:db-cluster"
 	TypeCacheCluster     = "elasticache:cache-cluster"

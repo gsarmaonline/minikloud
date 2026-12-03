@@ -186,6 +186,13 @@ func (s *Scanner) Scan(ctx context.Context) (inventory.ScanResult, error) {
 	}
 
 	linkEKSNodes(result.Resources, base)
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
+	collectWorkloads(ctx, cfg, &result)
+	if err := ctx.Err(); err != nil {
+		return result, err
+	}
 	sortResult(&result)
 	return result, nil
 }

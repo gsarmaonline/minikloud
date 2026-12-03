@@ -2,10 +2,12 @@ import {
   IconBolt,
   IconBucket,
   IconBox,
+  IconBoxMultiple,
   IconContainer,
   IconDatabase,
   IconDatabaseCog,
   IconNetwork,
+  IconPackage,
   IconQuestionMark,
   IconServer,
   IconServer2,
@@ -29,6 +31,8 @@ export const typeMeta: Record<string, TypeMeta> = {
   'ec2:instance': { label: 'EC2 Instance', icon: IconServer, color: 'orange' },
   'eks:cluster': { label: 'EKS Cluster', icon: IconContainer, color: 'indigo' },
   'eks:nodegroup': { label: 'EKS Node Group', icon: IconServer2, color: 'violet' },
+  'k8s:namespace': { label: 'Namespace', icon: IconBoxMultiple, color: 'teal' },
+  'k8s:deployment': { label: 'Deployment', icon: IconPackage, color: 'lime' },
   'rds:db-instance': { label: 'RDS Instance', icon: IconDatabase, color: 'grape' },
   'rds:db-cluster': { label: 'RDS Cluster', icon: IconDatabaseCog, color: 'pink' },
   'elasticache:cache-cluster': { label: 'Cache Cluster', icon: IconBolt, color: 'red' },
@@ -44,12 +48,13 @@ export function metaFor(type: string): TypeMeta {
 export const services: { key: string; label: string }[] = [
   { key: 'ec2', label: 'EC2' },
   { key: 'eks', label: 'EKS' },
+  { key: 'k8s', label: 'Kubernetes' },
   { key: 'rds', label: 'RDS' },
   { key: 's3', label: 'S3' },
   { key: 'elasticache', label: 'ElastiCache' },
 ]
 
-const goodStates = new Set(['available', 'running', 'active', 'ACTIVE', 'in-use'])
+const goodStates = new Set(['available', 'running', 'active', 'Active', 'ACTIVE', 'in-use'])
 const badStates = new Set(['failed', 'FAILED', 'DEGRADED', 'CREATE_FAILED', 'DELETE_FAILED', 'stopped', 'incompatible-network', 'inaccessible-encryption-credentials'])
 
 export function stateColor(state: string): string {
