@@ -2,16 +2,29 @@ import {
   ActionIcon,
   AppShell,
   Group,
+  NavLink,
   Title,
   useComputedColorScheme,
   useMantineColorScheme,
 } from '@mantine/core'
-import { IconCloud, IconMoon, IconSun } from '@tabler/icons-react'
-import { ReactFlowProvider } from '@xyflow/react'
+import {
+  IconCloud,
+  IconHistory,
+  IconMoon,
+  IconPencil,
+  IconSitemap,
+  IconSun,
+  IconTable,
+  type Icon,
+} from '@tabler/icons-react'
+import { BrowserRouter, Navigate, NavLink as RouterNavLink, Route, Routes } from 'react-router'
 
-import { Canvas } from './components/Canvas'
-import { Inspector } from './components/Inspector'
-import { Palette } from './components/Palette'
+import { ResourceDrawer } from './components/ResourceDrawer'
+import { ScanControl } from './components/ScanControl'
+import { DesignerPage } from './pages/DesignerPage'
+import { GraphPage } from './pages/GraphPage'
+import { InventoryPage } from './pages/InventoryPage'
+import { ScansPage } from './pages/ScansPage'
 
 function ColorSchemeToggle() {
   const { setColorScheme } = useMantineColorScheme()
@@ -27,37 +40,58 @@ function ColorSchemeToggle() {
   )
 }
 
+const nav: { to: string; label: string; icon: Icon }[] = [
+  { to: '/inventory', label: 'Inventory', icon: IconTable },
+  { to: '/graph', label: 'Graph', icon: IconSitemap },
+  { to: '/scans', label: 'Scans', icon: IconHistory },
+  { to: '/designer', label: 'Designer', icon: IconPencil },
+]
+
+function Nav() {
+  return (
+    <>
+      {nav.map(({ to, label, icon: Icon }) => (
+        <RouterNavLink key={to} to={to} style={{ textDecoration: 'none', color: 'inherit' }}>
+          {({ isActive }) => <NavLink component="span" label={label} active={isActive} leftSection={<Icon size={18} />} />}
+        </RouterNavLink>
+      ))}
+    </>
+  )
+}
+
 export default function App() {
   return (
-    <AppShell
-      header={{ height: 52 }}
-      navbar={{ width: 260, breakpoint: 'sm' }}
-      aside={{ width: 300, breakpoint: 'md' }}
-      padding={0}
-    >
-      <AppShell.Header px="md">
-        <Group h="100%" justify="space-between">
-          <Group gap="xs">
-            <IconCloud size={22} />
-            <Title order={4}>minikloud</Title>
+    <BrowserRouter>
+      <AppShell header={{ height: 52 }} navbar={{ width: 200, breakpoint: 'sm' }} padding={0}>
+        <AppShell.Header px="md">
+          <Group h="100%" justify="space-between">
+            <Group gap="xs">
+              <IconCloud size={22} />
+              <Title order={4}>minikloud</Title>
+            </Group>
+            <Group gap="sm">
+              <ScanControl />
+              <ColorSchemeToggle />
+            </Group>
           </Group>
-          <ColorSchemeToggle />
-        </Group>
-      </AppShell.Header>
+        </AppShell.Header>
 
-      <AppShell.Navbar p="sm">
-        <Palette />
-      </AppShell.Navbar>
+        <AppShell.Navbar p="xs">
+          <Nav />
+        </AppShell.Navbar>
 
-      <AppShell.Main h="100dvh">
-        <ReactFlowProvider>
-          <Canvas />
-        </ReactFlowProvider>
-      </AppShell.Main>
-
-      <AppShell.Aside p="sm">
-        <Inspector />
-      </AppShell.Aside>
-    </AppShell>
+        <AppShell.Main h="100dvh">
+          <Routes>
+            <Route path="/" element={<Navigate to="/inventory" replace />} />
+            <Route path="/inventory" element={<InventoryPage />} />
+            <Route path="/graph" element={<GraphPage />} />
+            <Route path="/scans" element={<ScansPage />} />
+            <Route path="/designer" element={<DesignerPage />} />
+            <Route path="*" element={<Navigate to="/inventory" replace />} />
+          </Routes>
+        </AppShell.Main>
+      </AppShell>
+      <ResourceDrawer />
+    </BrowserRouter>
   )
 }

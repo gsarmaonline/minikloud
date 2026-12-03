@@ -9,11 +9,19 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"minikloud/internal/config"
+	"minikloud/internal/scan"
+	"minikloud/internal/store"
 )
+
+// Deps are the services the API is built on.
+type Deps struct {
+	Store *store.Store
+	Scans *scan.Service
+}
 
 // New builds the HTTP handler: JSON API under /api, and the embedded SPA for
 // everything else.
-func New(cfg config.Config, dist fs.FS, logger *slog.Logger) http.Handler {
+func New(cfg config.Config, deps Deps, dist fs.FS, logger *slog.Logger) http.Handler {
 	gin.SetMode(cfg.Mode)
 
 	r := gin.New()
@@ -22,6 +30,7 @@ func New(cfg config.Config, dist fs.FS, logger *slog.Logger) http.Handler {
 	api := r.Group("/api")
 	api.GET("/health", health)
 	api.GET("/resource-types", listResourceTypes)
+	(&inventoryHandlers{store: deps.Store, scans: deps.Scans}).register(api)
 
 	r.NoRoute(spaHandler(dist))
 	return r
