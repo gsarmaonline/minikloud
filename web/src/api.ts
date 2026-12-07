@@ -61,6 +61,7 @@ export type ClusterDetail = Cluster & {
 export type Job = {
   id: number
   node_id: number | null
+  app_id: number | null
   kind: string
   status: 'running' | 'succeeded' | 'failed'
   log: string
@@ -94,6 +95,70 @@ export type Platform = {
   ready: boolean
   last_job: Job | null
 }
+
+export type Workload = {
+  namespace: string
+  name: string
+  kind: 'Deployment' | 'StatefulSet' | 'DaemonSet' | 'CronJob'
+  desired: number
+  ready: number
+  schedule?: string
+  last_run?: string
+}
+
+export type ComponentHealth = {
+  name: string
+  namespace: string
+  workloads: Workload[]
+  ready: boolean
+}
+
+export type PlatformHealth = { components: ComponentHealth[]; error?: string }
+
+export type Finding = {
+  service?: string
+  field: string
+  disposition: 'mapped' | 'changed' | 'needs_input' | 'unsupported'
+  summary: string
+  reason?: string
+  blocker?: boolean
+}
+
+export type ComposeImport = {
+  /** The converted app as YAML. */
+  spec: string
+  findings: Finding[]
+  deployable: boolean
+  problem?: string
+}
+
+export type ImportRequest = {
+  name?: string
+  files: { name: string; content: string }[]
+  env?: Record<string, string>
+  extra?: Record<string, string>
+}
+
+export type AppStatus = 'draft' | 'deploying' | 'deployed' | 'failed'
+
+export type App = {
+  id: number
+  name: string
+  cluster_id: number
+  cluster_name: string
+  status: AppStatus
+  deployed_at: string | null
+  created_at: string
+  /** Only on a single app: the spec without secret values. */
+  spec?: string
+  /** Addresses served by the app's domains. */
+  urls?: string[]
+  /** Why the app cannot be deployed yet. */
+  problem?: string
+  last_job_id?: number | null
+}
+
+export type AppWorkloads = { workloads: Workload[]; error?: string }
 
 export type AuthMethod = 'minikloud_key' | 'password' | 'private_key'
 
@@ -187,4 +252,16 @@ export const api = {
     request<Platform>('PUT', `/api/clusters/${clusterId}/platform/addons`, { addons }),
   applyPlatform: (clusterId: number) =>
     request<Job>('POST', `/api/clusters/${clusterId}/platform/apply`, {}),
+  platformHealth: (clusterId: number) =>
+    request<PlatformHealth>('GET', `/api/clusters/${clusterId}/platform/health`),
+
+  importCompose: (req: ImportRequest) => request<ComposeImport>('POST', '/api/compose/import', req),
+  apps: () => request<App[]>('GET', '/api/apps'),
+  app: (id: number) => request<App>('GET', `/api/apps/${id}`),
+  createApp: (clusterId: number, spec: string) =>
+    request<App>('POST', '/api/apps', { cluster_id: clusterId, spec }),
+  updateAppSpec: (id: number, spec: string) => request<App>('PUT', `/api/apps/${id}/spec`, { spec }),
+  deployApp: (id: number) => request<Job>('POST', `/api/apps/${id}/deploy`, {}),
+  appStatus: (id: number) => request<AppWorkloads>('GET', `/api/apps/${id}/status`),
+  deleteApp: (id: number) => request<void>('DELETE', `/api/apps/${id}`),
 }

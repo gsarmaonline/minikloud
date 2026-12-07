@@ -24,6 +24,7 @@ import {
   IconMoon,
   IconServer,
   IconSettings,
+  IconStack2,
   IconSun,
   IconTopologyStar3,
 } from '@tabler/icons-react'
@@ -35,6 +36,7 @@ const navItems = [
   { to: '/', label: 'Overview', icon: IconLayoutDashboard, end: true },
   { to: '/nodes', label: 'Nodes', icon: IconServer },
   { to: '/clusters', label: 'Clusters', icon: IconTopologyStar3 },
+  { to: '/platform', label: 'Platform', icon: IconStack2 },
   { to: '/apps', label: 'Apps', icon: IconApps },
   { to: '/databases', label: 'Databases', icon: IconDatabase },
   { to: '/settings', label: 'Settings', icon: IconSettings },

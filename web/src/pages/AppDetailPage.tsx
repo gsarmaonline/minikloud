@@ -1,0 +1,188 @@
+import { Alert, Button, Card, Group, Loader, Stack, Text, Textarea, Title } from '@mantine/core'
+import { modals } from '@mantine/modals'
+import { IconArrowLeft, IconFileText, IconRocket, IconTrash } from '@tabler/icons-react'
+import { useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router'
+
+import { useApp, useAppStatus, useDeleteApp, useDeployApp, useUpdateAppSpec } from '../apps'
+import { AppStatusBadge } from '../components/apps/AppStatusBadge'
+import { WorkloadTable } from '../components/apps/WorkloadTable'
+import { JobLogModal } from '../components/clusters/JobLogModal'
+import { formatRelative } from '../format'
+
+export function AppDetailPage() {
+  const id = Number(useParams().id)
+  const navigate = useNavigate()
+  const { data: app, isPending, isError, error } = useApp(id)
+  const live = app !== undefined && app.status !== 'draft'
+  const status = useAppStatus(id, live)
+  const update = useUpdateAppSpec(id)
+  const deploy = useDeployApp(id)
+  const remove = useDeleteApp()
+
+  // The user's edit, or null to show the server's copy.
+  const [draft, setDraft] = useState<string | null>(null)
+  const [jobId, setJobId] = useState<number | null>(null)
+
+  if (isPending) return <Loader />
+  if (isError) return <Alert color="red">{error.message}</Alert>
+
+  const spec = draft ?? app.spec ?? ''
+  const dirty = draft !== null && draft !== app.spec
+  const deploying = app.status === 'deploying'
+  const lastJob = app.last_job_id ?? null
+
+  const confirmDeploy = () =>
+    modals.openConfirmModal({
+      title: `Deploy ${app.name} to ${app.cluster_name}?`,
+      children: (
+        <Text size="sm">
+          minikloud applies the spec in the namespace app-{app.name}: data services first, then the release
+          command, then the processes in dependency order. Processes that are no longer in the spec are removed.
+        </Text>
+      ),
+      labels: { confirm: 'Deploy', cancel: 'Cancel' },
+      onConfirm: () => deploy.mutate(undefined, { onSuccess: (job) => setJobId(job.id) }),
+    })
+
+  const confirmDelete = () =>
+    modals.openConfirmModal({
+      title: `Delete ${app.name}?`,
+      children: (
+        <Text size="sm">
+          {app.status === 'draft'
+            ? 'The app was never deployed, so only the spec is deleted.'
+            : `This deletes the namespace app-${app.name} on ${app.cluster_name}: the processes, and the data services with their volumes. The data cannot be recovered.`}
+        </Text>
+      ),
+      labels: { confirm: 'Delete', cancel: 'Cancel' },
+      confirmProps: { color: 'red' },
+      onConfirm: () => remove.mutate(app.id, { onSuccess: () => navigate('/apps') }),
+    })
+
+  return (
+    <Stack>
+      <Group>
+        <Button component={Link} to="/apps" variant="subtle" color="gray" leftSection={<IconArrowLeft size={16} />}>
+          Apps
+        </Button>
+      </Group>
+
+      <Group justify="space-between" align="flex-start">
+        <div>
+          <Group gap="sm">
+            <Title order={2}>{app.name}</Title>
+            <AppStatusBadge status={app.status} />
+          </Group>
+          <Text c="dimmed">
+            on{' '}
+            <Text component={Link} to={`/clusters/${app.cluster_id}`} span c="dimmed" td="underline">
+              {app.cluster_name}
+            </Text>
+            {' · '}
+            {app.deployed_at ? `deployed ${formatRelative(app.deployed_at)}` : 'not deployed yet'}
+          </Text>
+        </div>
+        <Group gap="xs">
+          {lastJob !== null && (
+            <Button variant="default" leftSection={<IconFileText size={16} />} onClick={() => setJobId(lastJob)}>
+              Last log
+            </Button>
+          )}
+          <Button
+            leftSection={<IconRocket size={16} />}
+            onClick={confirmDeploy}
+            loading={deploy.isPending}
+            disabled={deploying || dirty || !!app.problem}
+          >
+            {app.status === 'draft' ? 'Deploy' : 'Redeploy'}
+          </Button>
+          <Button
+            color="red"
+            variant="light"
+            leftSection={<IconTrash size={16} />}
+            onClick={confirmDelete}
+            loading={remove.isPending}
+            disabled={deploying}
+          >
+            Delete
+          </Button>
+        </Group>
+      </Group>
+
+      {app.urls && app.urls.length > 0 && (
+        <Group gap="md">
+          {app.urls.map((u) => (
+            <Text key={u} component="a" href={u} target="_blank" rel="noreferrer" size="sm" td="underline">
+              {u}
+            </Text>
+          ))}
+        </Group>
+      )}
+      {app.status === 'failed' && (
+        <Alert color="red" title="The last deploy failed">
+          Open the log to see why. Fix the cause and deploy again; deploying is safe to repeat.
+        </Alert>
+      )}
+      {app.problem && (
+        <Alert color="orange" title="Not ready to deploy">
+          {app.problem}
+        </Alert>
+      )}
+
+      {live && (
+        <Card withBorder padding={0}>
+          <Group p="md" justify="space-between">
+            <Text fw={600}>Processes</Text>
+            {status.isFetching && <Loader size="xs" />}
+          </Group>
+          {status.data?.error && (
+            <Alert color="orange" mx="md" mb="md">
+              Could not read the cluster: {status.data.error}
+            </Alert>
+          )}
+          {status.data && status.data.workloads.length > 0 && <WorkloadTable workloads={status.data.workloads} />}
+          {status.data && !status.data.error && status.data.workloads.length === 0 && (
+            <Text size="sm" c="dimmed" px="md" pb="md">
+              Nothing is running for this app on the cluster.
+            </Text>
+          )}
+        </Card>
+      )}
+
+      <Card withBorder padding="lg">
+        <Stack>
+          <div>
+            <Text fw={600}>Spec</Text>
+            <Text size="sm" c="dimmed">
+              Secret values and database passwords are kept by minikloud and are not shown. Leave a value empty to
+              keep it, or type a new one to replace it. Add <code>domains: [app.example.com]</code> to a web service to serve
+              it over HTTP on port 80 of the cluster's nodes; DNS must point at them. Changes apply on the next
+              deploy.
+            </Text>
+          </div>
+          <Textarea
+            aria-label="App spec"
+            autosize
+            minRows={10}
+            maxRows={36}
+            styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)', fontSize: 13 } }}
+            value={spec}
+            onChange={(e) => setDraft(e.currentTarget.value)}
+            disabled={deploying}
+          />
+          <Group justify="flex-end">
+            <Button variant="default" disabled={!dirty} onClick={() => setDraft(null)}>
+              Discard
+            </Button>
+            <Button disabled={!dirty || deploying} loading={update.isPending} onClick={() => update.mutate(spec, { onSuccess: () => setDraft(null) })}>
+              Save spec
+            </Button>
+          </Group>
+        </Stack>
+      </Card>
+
+      <JobLogModal jobId={jobId} nodeName={app.name} onClose={() => setJobId(null)} />
+    </Stack>
+  )
+}
