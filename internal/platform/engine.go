@@ -94,6 +94,9 @@ func (e *Engine) apply(ctx context.Context, log io.Writer, clusterID int64, plan
 		fmt.Fprintf(log, " (the cluster has %s)", plan.Applied)
 	}
 	fmt.Fprintf(log, "\n")
+	// A full disk evicts the platform's own pods, so say so before pulling
+	// gigabytes of images. This only warns: a failed read changes nothing.
+	_ = e.runner.RunOnServer(ctx, clusterID, diskCheckScript, log)
 	for _, name := range plan.Unknown {
 		fmt.Fprintf(log, "Note: %s is recorded on this cluster and is not in this bundle; it is left as it is.\n", name)
 	}

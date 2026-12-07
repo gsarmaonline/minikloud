@@ -212,7 +212,7 @@ func (f *fakeSSHServer) exec(cmd, script string, out, errOut io.Writer) uint32 {
 			}
 		}
 	default:
-		io.WriteString(out, "hostname=web-1\nos=Ubuntu 24.04 LTS\nkernel=6.8.0\narch=x86_64\ncpus=4\nmemory_mb=7951\nuptime_s=3600\n")
+		io.WriteString(out, "hostname=web-1\nos=Ubuntu 24.04 LTS\nkernel=6.8.0\narch=x86_64\ncpus=4\nmemory_mb=7951\nuptime_s=3600\ndisk_total_mb=19000\ndisk_free_mb=9000\n")
 	}
 	return 0
 }
@@ -284,7 +284,7 @@ func TestInstallKeyThenCheck(t *testing.T) {
 	if got.Status != store.NodeOnline {
 		t.Fatalf("status=%s err=%q", got.Status, got.LastError)
 	}
-	want := store.NodeFacts{Hostname: "web-1", OS: "Ubuntu 24.04 LTS", Kernel: "6.8.0", Arch: "x86_64", CPUs: 4, MemoryMB: 7951, UptimeS: 3600}
+	want := store.NodeFacts{Hostname: "web-1", OS: "Ubuntu 24.04 LTS", Kernel: "6.8.0", Arch: "x86_64", CPUs: 4, MemoryMB: 7951, UptimeS: 3600, DiskTotalMB: 19000, DiskFreeMB: 9000}
 	if got.Facts != want {
 		t.Fatalf("facts = %+v", got.Facts)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -28,10 +29,12 @@ type nodeView struct {
 	LastCheckedAt      *time.Time      `json:"last_checked_at"`
 	HostKeyFingerprint string          `json:"host_key_fingerprint,omitempty"`
 	Facts              store.NodeFacts `json:"facts"`
-	CreatedAt          time.Time       `json:"created_at"`
-	ClusterID          *int64          `json:"cluster_id"`
-	K3s                k3sView         `json:"k3s"`
-	LastJobID          *int64          `json:"last_job_id"`
+	// Warnings are problems with the node that do not stop it working yet.
+	Warnings  []string  `json:"warnings"`
+	CreatedAt time.Time `json:"created_at"`
+	ClusterID *int64    `json:"cluster_id"`
+	K3s       k3sView   `json:"k3s"`
+	LastJobID *int64    `json:"last_job_id"`
 }
 
 type k3sView struct {
@@ -46,6 +49,12 @@ func toNodeView(n store.Node) nodeView {
 		Status: n.Status, LastError: n.LastError, LastCheckedAt: n.LastCheckedAt,
 		Facts: n.Facts, CreatedAt: n.CreatedAt, ClusterID: n.ClusterID,
 		K3s: k3sView{Role: n.K3sRole, Status: n.K3sStatus, Version: n.K3sVersion},
+	}
+	v.Warnings = []string{}
+	if n.Facts.LowDisk() {
+		v.Warnings = append(v.Warnings, fmt.Sprintf(
+			"Only %d GB of disk is free (of %d GB). k3s and the platform need about %d GB; with less, the kubelet evicts pods when the disk fills.",
+			n.Facts.DiskFreeMB/1024, n.Facts.DiskTotalMB/1024, store.RecommendedFreeDiskMB/1024))
 	}
 	if n.HostKey != "" {
 		if k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(n.HostKey)); err == nil {

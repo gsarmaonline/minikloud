@@ -283,7 +283,7 @@ func (r *renderer) attachment(name string, a spec.Attachment) ([]obj, map[string
 			"selector":    obj{"matchLabels": obj{labelProcess: name}},
 			"template": obj{
 				"metadata": obj{"labels": obj{labelProcess: name, labelApp: r.s.Name}},
-				"spec":     obj{"containers": []obj{container}},
+				"spec":     obj{"containers": []obj{container}, "enableServiceLinks": false},
 			},
 			"volumeClaimTemplates": []obj{{
 				"metadata": obj{"name": "data"},
@@ -394,7 +394,9 @@ func (r *renderer) process(name string, svc spec.Service, appSecret obj) process
 	}
 	sum := hex.EncodeToString(hash.Sum(nil))[:16]
 
-	podSpec := obj{"containers": []obj{container}}
+	// Service links add DB_PORT=tcp://... style variables for every Service in
+	// the namespace, which clash with the connection variables minikloud sets.
+	podSpec := obj{"containers": []obj{container}, "enableServiceLinks": false}
 	if len(volumes) > 0 {
 		podSpec["volumes"] = volumes
 	}

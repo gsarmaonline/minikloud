@@ -11,6 +11,8 @@ export type NodeFacts = {
   cpus?: number
   memory_mb?: number
   uptime_s?: number
+  disk_free_mb?: number
+  disk_total_mb?: number
 }
 
 export type Node = {
@@ -25,6 +27,8 @@ export type Node = {
   last_checked_at: string | null
   host_key_fingerprint?: string
   facts: NodeFacts
+  /** Problems that do not stop the node working yet, such as a nearly full disk. */
+  warnings: string[]
   created_at: string
   cluster_id: number | null
   k3s: { role: '' | 'server' | 'agent'; status: K3sStatus; version?: string }

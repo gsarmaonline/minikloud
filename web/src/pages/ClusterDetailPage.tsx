@@ -160,6 +160,15 @@ function NodeRow({
             {!willBeServer && <List.Item>can reach the server on port 6443</List.Item>}
           </List>
           <Text size="sm">If ufw is active, minikloud opens the k3s ports.</Text>
+          {node.warnings.length > 0 && (
+            <Alert color="orange" title="Check this node first">
+              {node.warnings.map((w) => (
+                <Text size="sm" key={w}>
+                  {w}
+                </Text>
+              ))}
+            </Alert>
+          )}
         </Stack>
       ),
       labels: { confirm: 'Install k3s', cancel: 'Cancel' },

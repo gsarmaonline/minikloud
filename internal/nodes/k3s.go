@@ -453,6 +453,12 @@ if [ ! -d /run/systemd/system ]; then
 fi
 echo "$PRETTY_NAME on $(uname -m)"
 
+free_mb=$(df -Pm /var/lib 2>/dev/null | awk 'NR==2{print $4}')
+if [ -n "${free_mb:-}" ] && [ "$free_mb" -lt 20480 ]; then
+  echo "Warning: only $((free_mb / 1024)) GB is free under /var/lib. k3s and the platform need about 20 GB;" \
+    "with less, the kubelet evicts pods when the disk fills."
+fi
+
 if ! command -v curl >/dev/null 2>&1; then
   log "Installing curl"
   apt-get update -q

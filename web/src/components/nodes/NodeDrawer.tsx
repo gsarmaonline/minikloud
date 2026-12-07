@@ -1,7 +1,7 @@
 import { Alert, Code, Drawer, Group, SimpleGrid, Stack, Text, Title } from '@mantine/core'
 
 import type { Node } from '../../api'
-import { formatMemory, formatRelative, formatUptime } from '../../format'
+import { formatDisk, formatMemory, formatRelative, formatUptime } from '../../format'
 import { NodeStatusBadge } from './NodeStatusBadge'
 
 function Field({ label, value }: { label: string; value?: string | number | null }) {
@@ -29,6 +29,15 @@ export function NodeDrawer({ node, onClose }: { node: Node | null; onClose: () =
               {node.last_error}
             </Alert>
           )}
+          {node.warnings.length > 0 && (
+            <Alert color="orange" title="Check this node">
+              {node.warnings.map((w) => (
+                <Text size="sm" key={w}>
+                  {w}
+                </Text>
+              ))}
+            </Alert>
+          )}
           <SimpleGrid cols={2}>
             <Field label="Address" value={`${node.username}@${node.host}:${node.port}`} />
             <Field label="Last checked" value={formatRelative(node.last_checked_at)} />
@@ -46,6 +55,7 @@ export function NodeDrawer({ node, onClose }: { node: Node | null; onClose: () =
             <Field label="Architecture" value={node.facts.arch} />
             <Field label="CPUs" value={node.facts.cpus} />
             <Field label="Memory" value={formatMemory(node.facts.memory_mb)} />
+            <Field label="Disk" value={formatDisk(node.facts.disk_free_mb, node.facts.disk_total_mb)} />
             <Field label="Uptime" value={formatUptime(node.facts.uptime_s)} />
             <Field label="Added" value={new Date(node.created_at).toLocaleString()} />
           </SimpleGrid>

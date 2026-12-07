@@ -269,6 +269,9 @@ echo "arch=$(uname -m)"
 echo "cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)"
 echo "memory_mb=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo 2>/dev/null)"
 echo "uptime_s=$(cut -d. -f1 /proc/uptime 2>/dev/null)"
+disk=$( (df -Pm /var/lib 2>/dev/null || df -Pm / 2>/dev/null) | awk 'NR==2{print $2, $4}')
+echo "disk_total_mb=${disk%% *}"
+echo "disk_free_mb=${disk##* }"
 `
 
 func parseFacts(out string) store.NodeFacts {
@@ -295,6 +298,10 @@ func parseFacts(out string) store.NodeFacts {
 			f.MemoryMB, _ = strconv.Atoi(v)
 		case "uptime_s":
 			f.UptimeS, _ = strconv.ParseInt(v, 10, 64)
+		case "disk_total_mb":
+			f.DiskTotalMB, _ = strconv.Atoi(v)
+		case "disk_free_mb":
+			f.DiskFreeMB, _ = strconv.Atoi(v)
 		}
 	}
 	return f

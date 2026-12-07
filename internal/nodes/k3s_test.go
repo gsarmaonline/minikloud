@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	osexec "os/exec"
 	"strconv"
 	"strings"
 	"testing"
@@ -277,4 +278,44 @@ func splitAddr(t *testing.T, addr string) (string, int) {
 	}
 	port, _ := strconv.Atoi(portStr)
 	return host, port
+}
+
+// The install scripts are valid shell, and the disk warning in the preflight
+// fires under 20 GB and not above it.
+func TestInstallScriptDiskWarning(t *testing.T) {
+	sh, err := osexec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	node := store.Node{Name: "n1", Host: "10.0.0.1"}
+	for _, role := range []string{store.K3sServer, store.K3sAgent} {
+		cmd := osexec.Command(sh, "-n")
+		cmd.Stdin = strings.NewReader(k3sInstallScript(node, role, "token", "10.0.0.2"))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s script: %v\n%s", role, err, out)
+		}
+	}
+
+	start := strings.Index(k3sPreflight, "free_mb=")
+	end := strings.Index(k3sPreflight[start:], "\nfi\n")
+	if start < 0 || end < 0 {
+		t.Fatal("no disk check in the preflight")
+	}
+	snippet := k3sPreflight[start : start+end+4]
+	run := func(freeMB string) string {
+		script := "df() { printf 'Filesystem 1M-blocks Used Available Capacity Mounted\\n/dev/x 90000 1 " + freeMB + " 90%% /\\n'; }\n" + snippet
+		cmd := osexec.Command(sh, "-s")
+		cmd.Stdin = strings.NewReader(script)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("free %s: %v\n%s", freeMB, err, out)
+		}
+		return string(out)
+	}
+	if out := run("9216"); !strings.Contains(out, "only 9 GB is free") {
+		t.Fatalf("no warning at 9 GB: %q", out)
+	}
+	if out := run("40960"); out != "" {
+		t.Fatalf("warning at 40 GB: %q", out)
+	}
 }

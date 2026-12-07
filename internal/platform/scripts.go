@@ -130,3 +130,12 @@ echo "%[2]s is removed"
 `, r.Namespace, r.Title)
 	return b.String()
 }
+
+// diskCheckScript prints a warning when the server has little free disk.
+const diskCheckScript = `set -eu
+exec 2>&1
+free_mb=$(df -Pm /var/lib | awk 'NR==2{print $4}')
+if [ "${free_mb:-0}" -lt 20480 ]; then
+  echo "Warning: only $((free_mb / 1024)) GB is free under /var/lib on the server. The platform pulls about 9 GB of images; the kubelet evicts pods when the disk fills."
+fi
+`

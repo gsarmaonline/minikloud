@@ -320,7 +320,36 @@ func TestApplyRecordsHealthyComponents(t *testing.T) {
 	if err := <-runner.done; err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(runner.scripts[0], "delete helmchart grafana") {
-		t.Fatalf("the removal did not run first:\n%s", runner.scripts[0])
+	// The disk check comes first, then removals before any install.
+	if !strings.Contains(runner.scripts[0], "free_mb") {
+		t.Fatalf("no disk check first:\n%s", runner.scripts[0])
+	}
+	if !strings.Contains(runner.scripts[1], "delete helmchart grafana") {
+		t.Fatalf("the removal did not run first:\n%s", runner.scripts[1])
+	}
+}
+
+// The disk check warns under 20 GB and stays quiet above it. df is replaced
+// by a function, so the test needs no particular disk.
+func TestDiskCheckScript(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	run := func(freeMB string) string {
+		script := `df() { printf 'Filesystem 1M-blocks Used Available Capacity Mounted\n/dev/x 90000 1 ` + freeMB + ` 90%% /\n'; }` + "\n" + diskCheckScript
+		cmd := exec.Command(sh, "-s")
+		cmd.Stdin = strings.NewReader(script)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("free %s: %v\n%s", freeMB, err, out)
+		}
+		return string(out)
+	}
+	if out := run("5120"); !strings.Contains(out, "only 5 GB is free") {
+		t.Fatalf("no warning at 5 GB: %q", out)
+	}
+	if out := run("30720"); out != "" {
+		t.Fatalf("warning at 30 GB: %q", out)
 	}
 }

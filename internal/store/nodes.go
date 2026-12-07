@@ -27,6 +27,22 @@ type NodeFacts struct {
 	CPUs     int    `json:"cpus,omitempty"`
 	MemoryMB int    `json:"memory_mb,omitempty"`
 	UptimeS  int64  `json:"uptime_s,omitempty"`
+	// DiskFreeMB and DiskTotalMB describe the filesystem holding /var/lib,
+	// where k3s keeps images, volumes and etcd.
+	DiskFreeMB  int `json:"disk_free_mb,omitempty"`
+	DiskTotalMB int `json:"disk_total_mb,omitempty"`
+}
+
+// RecommendedFreeDiskMB is the free space a node needs for k3s, the platform
+// bundle and a few apps. The platform alone pulls about 9 GB of images, and a
+// kubelet evicts pods once free space drops under 15%, so a smaller disk
+// fails in ways that look like app errors.
+const RecommendedFreeDiskMB = 20 * 1024
+
+// LowDisk reports whether the node was seen with less free disk than
+// recommended. A node whose disk was not read is not low.
+func (f NodeFacts) LowDisk() bool {
+	return f.DiskTotalMB > 0 && f.DiskFreeMB < RecommendedFreeDiskMB
 }
 
 type Node struct {

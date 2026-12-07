@@ -3,6 +3,12 @@ export function formatMemory(mb?: number) {
   return mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`
 }
 
+export function formatDisk(freeMb?: number, totalMb?: number) {
+  if (!totalMb) return undefined
+  const gb = (mb: number) => `${Math.round(mb / 1024)} GB`
+  return `${gb(freeMb ?? 0)} free of ${gb(totalMb)}`
+}
+
 export function formatUptime(s?: number) {
   if (!s) return undefined
   const d = Math.floor(s / 86400)

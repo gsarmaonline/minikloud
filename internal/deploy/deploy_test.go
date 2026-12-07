@@ -224,6 +224,14 @@ func TestRender(t *testing.T) {
 	if find(docs(t, plan.Layers[1][0].YAML), "Ingress", "worker") != nil || strings.Join(plan.Keep["ingress"], ",") != "web" {
 		t.Fatalf("ingress keep: %v", plan.Keep)
 	}
+	// No service links: they inject DB_PORT=tcp://... and clash with ours.
+	if spec0["template"].(map[string]any)["spec"].(map[string]any)["enableServiceLinks"] != false {
+		t.Fatal("web pods get service links")
+	}
+	dbSet := find(base, "StatefulSet", "db")["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)
+	if dbSet["enableServiceLinks"] != false {
+		t.Fatal("database pods get service links")
+	}
 	cron := docs(t, plan.Layers[0][0].YAML)
 	if find(cron, "CronJob", "nightly") == nil || len(cron) != 1 {
 		t.Fatalf("cron: %v", cron)
@@ -231,6 +239,9 @@ func TestRender(t *testing.T) {
 
 	rel := docs(t, plan.Release)[0]
 	rc := rel["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
+	if rel["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["enableServiceLinks"] != false {
+		t.Fatal("release pods get service links")
+	}
 	if rel["kind"] != "Job" || rc["command"].([]any)[1] != "migrate" || rc["image"] != "registry.example.com/shop:1" || rc["readinessProbe"] != nil {
 		t.Fatalf("release: %v", rel)
 	}

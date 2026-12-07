@@ -11,10 +11,12 @@ import {
   Table,
   Text,
   Title,
+  Tooltip,
 } from '@mantine/core'
 import { modals } from '@mantine/modals'
 import { useDisclosure } from '@mantine/hooks'
 import {
+  IconAlertTriangle,
   IconDots,
   IconKey,
   IconPlus,
@@ -189,7 +191,16 @@ export function NodesPage() {
               <Table.Tbody>
                 {nodes.map((n) => (
                   <Table.Tr key={n.id} onClick={() => setSelectedId(n.id)} style={{ cursor: 'pointer' }}>
-                    <Table.Td fw={500}>{n.name}</Table.Td>
+                    <Table.Td fw={500}>
+                      <Group gap={6} wrap="nowrap">
+                        {n.name}
+                        {n.warnings.length > 0 && (
+                          <Tooltip label={n.warnings.join(' ')} multiline w={280} withArrow>
+                            <IconAlertTriangle size={16} color="var(--mantine-color-orange-6)" aria-label="Warning" />
+                          </Tooltip>
+                        )}
+                      </Group>
+                    </Table.Td>
                     <Table.Td>
                       <Text size="sm" ff="monospace">
                         {n.username}@{n.host}

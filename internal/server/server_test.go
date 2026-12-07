@@ -39,6 +39,21 @@ func newTestServer(t *testing.T, dist fstest.MapFS) (http.Handler, *store.Store)
 	return h, st
 }
 
+func TestNodeViewWarnsOnLowDisk(t *testing.T) {
+	low := toNodeView(store.Node{Facts: store.NodeFacts{DiskTotalMB: 19 * 1024, DiskFreeMB: 9 * 1024}})
+	if len(low.Warnings) != 1 || !strings.Contains(low.Warnings[0], "Only 9 GB of disk is free (of 19 GB)") {
+		t.Fatalf("warnings: %v", low.Warnings)
+	}
+	for name, n := range map[string]store.Node{
+		"unread": {},
+		"roomy":  {Facts: store.NodeFacts{DiskTotalMB: 200 * 1024, DiskFreeMB: 150 * 1024}},
+	} {
+		if v := toNodeView(n); v.Warnings == nil || len(v.Warnings) != 0 {
+			t.Fatalf("%s: warnings %v, want an empty list", name, v.Warnings)
+		}
+	}
+}
+
 func do(h http.Handler, method, path, body string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	if body != "" {
