@@ -65,3 +65,34 @@ export const useSetNodeCluster = () =>
   )
 export const useInstallK3s = () => useInvalidating((nodeId: number) => api.installK3s(nodeId))
 export const useUninstallK3s = () => useInvalidating((nodeId: number) => api.uninstallK3s(nodeId))
+
+export function usePlatform(clusterId: number) {
+  return useQuery({
+    queryKey: ['clusters', clusterId, 'platform'],
+    queryFn: () => api.platform(clusterId),
+    // Poll quickly while an apply runs, so each component's state follows it.
+    refetchInterval: (q) => (q.state.data?.last_job?.status === 'running' ? 3_000 : 15_000),
+  })
+}
+
+function usePlatformMutation<A, R>(clusterId: number, fn: (a: A) => Promise<R>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onError: notifyError,
+    onSettled: () => qc.invalidateQueries({ queryKey: ['clusters', clusterId, 'platform'] }),
+  })
+}
+
+export function useSetPlatformAddons(clusterId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (addons: string[]) => api.setPlatformAddons(clusterId, addons),
+    onError: notifyError,
+    // The response is the new state. Store it at once, so the next toggle
+    // builds on it and not on the state from before this one.
+    onSuccess: (p) => qc.setQueryData(['clusters', clusterId, 'platform'], p),
+  })
+}
+export const useApplyPlatform = (clusterId: number) =>
+  usePlatformMutation(clusterId, () => api.applyPlatform(clusterId))

@@ -1,0 +1,105 @@
+# BuildKit for in-cluster image builds. It pushes to the zot registry of the
+# same cluster over plain HTTP; both stay inside the cluster.
+#
+# buildkitd runs privileged (rootful), as the buildx Kubernetes driver does
+# by default: rootless BuildKit needs unprivileged user namespaces, which
+# Ubuntu 24.04 restricts through AppArmor. Build steps still run in their own
+# unprivileged containers. No other pod may connect to it (NetworkPolicy);
+# minikloud reaches it through the Kubernetes API (port-forward).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: minikloud-build
+  labels:
+    app.kubernetes.io/managed-by: minikloud
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: buildkitd
+  namespace: minikloud-build
+data:
+  buildkitd.toml: |
+    [registry."zot.minikloud-registry.svc.cluster.local:5000"]
+      http = true
+    [worker.oci]
+      gc = true
+      gckeepstorage = "20GB"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: buildkitd
+  namespace: minikloud-build
+  labels:
+    app: buildkitd
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: buildkitd
+  template:
+    metadata:
+      labels:
+        app: buildkitd
+    spec:
+      containers:
+        - name: buildkitd
+          image: moby/buildkit:v0.35.1
+          args:
+            - --addr
+            - unix:///run/buildkit/buildkitd.sock
+            - --addr
+            - tcp://0.0.0.0:1234
+          securityContext:
+            privileged: true
+          ports:
+            - containerPort: 1234
+          readinessProbe:
+            exec:
+              command: ["buildctl", "debug", "workers"]
+            initialDelaySeconds: 5
+            periodSeconds: 30
+          livenessProbe:
+            exec:
+              command: ["buildctl", "debug", "workers"]
+            initialDelaySeconds: 5
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/buildkit
+            - name: state
+              mountPath: /var/lib/buildkit
+      volumes:
+        - name: config
+          configMap:
+            name: buildkitd
+        - name: state
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: buildkitd
+  namespace: minikloud-build
+spec:
+  selector:
+    app: buildkitd
+  ports:
+    - port: 1234
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-ingress
+  namespace: minikloud-build
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]

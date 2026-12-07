@@ -68,6 +68,26 @@ func (m *Manager) StartK3sUninstall(ctx context.Context, nodeID int64) (store.Jo
 	return job, nil
 }
 
+// RunOnServer runs a root shell script on the k3s server node of a cluster,
+// streaming its output to log. The script should merge stderr into stdout
+// (exec 2>&1); on failure its last output line is the error.
+func (m *Manager) RunOnServer(ctx context.Context, clusterID int64, script string, log io.Writer) error {
+	c, err := m.store.Cluster(ctx, clusterID)
+	if err != nil {
+		return err
+	}
+	server, err := m.ServerNode(ctx, c)
+	if err != nil {
+		return fmt.Errorf("cluster %s has no k3s server", c.Name)
+	}
+	client, _, err := m.connect(ctx, server)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return m.runScript(ctx, client, server, script, log)
+}
+
 // ServerNode returns the k3s server node of a cluster.
 func (m *Manager) ServerNode(ctx context.Context, c store.Cluster) (store.Node, error) {
 	if c.ServerNodeID == nil {
@@ -77,7 +97,14 @@ func (m *Manager) ServerNode(ctx context.Context, c store.Cluster) (store.Node, 
 }
 
 func (m *Manager) runJob(job store.Job, fn func(context.Context, io.Writer) error, after func(context.Context, error)) {
-	ctx, cancel := context.WithTimeout(context.Background(), installTimeout+readyTimeout)
+	m.RunJob(job, installTimeout+readyTimeout, fn, after)
+}
+
+// RunJob runs fn for a job created in the store, in the calling goroutine.
+// Its output streams into the job log; when fn returns, after runs and the
+// job is finished with fn's error. timeout bounds the whole job.
+func (m *Manager) RunJob(job store.Job, timeout time.Duration, fn func(context.Context, io.Writer) error, after func(context.Context, error)) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
 	log := newJobLog(m.store, job.ID)

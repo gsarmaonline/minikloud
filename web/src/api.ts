@@ -69,6 +69,32 @@ export type Job = {
   finished_at: string | null
 }
 
+export type PlatformAction = 'none' | 'install' | 'upgrade' | 'update' | 'remove' | 'absent'
+
+export type PlatformComponent = {
+  name: string
+  title: string
+  description: string
+  optional: boolean
+  enabled: boolean
+  namespace: string
+  version: string
+  /** Recorded version; empty when not installed. */
+  installed: string
+  action: PlatformAction
+}
+
+export type Platform = {
+  bundle: string
+  /** Bundle the cluster last applied completely; empty before the first. */
+  applied: string
+  changes: number
+  components: PlatformComponent[]
+  unknown: string[]
+  ready: boolean
+  last_job: Job | null
+}
+
 export type AuthMethod = 'minikloud_key' | 'password' | 'private_key'
 
 /** How minikloud logs in to a node. Secrets are write-only. */
@@ -156,4 +182,9 @@ export const api = {
   kubeconfigUrl: (id: number) => `/api/clusters/${id}/kubeconfig`,
 
   job: (id: number) => request<Job>('GET', `/api/jobs/${id}`),
+  platform: (clusterId: number) => request<Platform>('GET', `/api/clusters/${clusterId}/platform`),
+  setPlatformAddons: (clusterId: number, addons: string[]) =>
+    request<Platform>('PUT', `/api/clusters/${clusterId}/platform/addons`, { addons }),
+  applyPlatform: (clusterId: number) =>
+    request<Job>('POST', `/api/clusters/${clusterId}/platform/apply`, {}),
 }

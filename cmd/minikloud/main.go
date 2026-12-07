@@ -13,6 +13,7 @@ import (
 
 	"minikloud/internal/config"
 	"minikloud/internal/nodes"
+	"minikloud/internal/platform"
 	"minikloud/internal/secrets"
 	"minikloud/internal/server"
 	"minikloud/internal/store"
@@ -71,7 +72,7 @@ func run(logger *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           server.New(cfg, st, nm, web.Dist(), logger),
+		Handler:           server.New(cfg, st, nm, platform.NewEngine(st, nm, logger), web.Dist(), logger),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ln, err := net.Listen("tcp", cfg.Addr)

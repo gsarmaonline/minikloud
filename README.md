@@ -15,6 +15,9 @@ cmd/minikloud/      Go entrypoint
 internal/config/    environment configuration
 internal/server/    HTTP handler: JSON API under /api, auth, SPA fallback for everything else
 internal/nodes/     SSH identity and logins, node checks, key installation, k3s install/uninstall jobs
+internal/platform/  versioned platform bundle (Argo CD, cert-manager, registry, ...) and its apply engine
+internal/spec/      canonical app spec
+internal/compose/   docker-compose importer that produces a spec and a review
 internal/secrets/   AES-GCM encryption of stored node credentials
 internal/store/     SQLite persistence (users, sessions, nodes, clusters, jobs) and migrations
 web/                Vite + React + Mantine frontend
@@ -133,6 +136,48 @@ API (all require a session):
 | `POST` | `/api/nodes/{id}/k3s/install` | Start installing k3s; returns a job |
 | `POST` | `/api/nodes/{id}/k3s/uninstall` | Start uninstalling k3s; returns a job |
 | `GET` | `/api/jobs/{id}` | Job status and log |
+
+## Platform
+
+Every cluster runs the same platform software, pinned by a versioned **bundle**
+(`internal/platform/bundle.go`, currently `2026.12.1`):
+
+| Component | Version | |
+| --- | --- | --- |
+| cert-manager | v1.21.3 | always |
+| Argo CD | chart 10.20.4 | always |
+| system-upgrade-controller | v0.21.1 | always |
+| zot registry | chart 0.1.139 | always (ClusterIP only, no auth yet) |
+| BuildKit | v0.35.1 | always (other pods are blocked by a NetworkPolicy) |
+| VictoriaMetrics single | chart 0.52.0 | optional |
+| VictoriaLogs single (with Vector) | chart 0.13.14 | optional |
+| Grafana | chart 14.7.1 | optional; data sources follow the optional components |
+
+Helm charts are installed as k3s `HelmChart` resources (the built-in Helm
+controller); BuildKit and system-upgrade-controller come from manifests
+embedded in the binary. Everything is applied over SSH on the cluster's k3s
+server node with `k3s kubectl`.
+
+Applying the bundle:
+
+1. **Plan.** Each component is compared with what the cluster recorded: `install`,
+   `upgrade` (version changed), `update` (rendered settings changed, by hash),
+   `remove` (optional component turned off), or nothing.
+2. **Apply.** Removals run first, then every enabled component in bundle order.
+   Each one is applied and must become healthy (Helm job finished, every
+   deployment, statefulset and daemonset rolled out) before the next starts.
+3. **Record.** A component is recorded only once healthy, and the cluster's
+   bundle version only when every component succeeded, so a failed apply can be
+   run again. Re-applying with no changes repairs edits made by hand.
+
+To ship a change, edit the bundle and bump its `Version`; every cluster then
+shows the changes, and **Apply** on the cluster page rolls them out.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/clusters/{id}/platform` | Bundle, plan per component, last platform job |
+| `PUT` | `/api/clusters/{id}/platform/addons` | Choose the optional components (`addons`) |
+| `POST` | `/api/clusters/{id}/platform/apply` | Start applying the bundle; returns a job |
 
 ## Testing against a real SSH server
 

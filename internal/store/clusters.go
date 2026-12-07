@@ -17,6 +17,8 @@ type Cluster struct {
 	Kubeconfig   string // admin kubeconfig (secret); empty until the server is installed
 	ServerNodeID *int64
 	CreatedAt    time.Time
+	// PlatformBundle is the bundle version last applied completely.
+	PlatformBundle string
 }
 
 // Job statuses.
@@ -29,6 +31,7 @@ const (
 type Job struct {
 	ID         int64
 	NodeID     *int64
+	ClusterID  *int64
 	Kind       string
 	Status     string
 	Log        string
@@ -49,13 +52,13 @@ type Precondition struct{ Msg string }
 
 func (p *Precondition) Error() string { return p.Msg }
 
-const clusterColumns = `id, name, token, kubeconfig, server_node_id, created_at`
+const clusterColumns = `id, name, token, kubeconfig, server_node_id, created_at, platform_bundle`
 
 func scanCluster(row interface{ Scan(...any) error }) (Cluster, error) {
 	var c Cluster
 	var server sql.NullInt64
 	var created int64
-	if err := row.Scan(&c.ID, &c.Name, &c.Token, &c.Kubeconfig, &server, &created); err != nil {
+	if err := row.Scan(&c.ID, &c.Name, &c.Token, &c.Kubeconfig, &server, &created, &c.PlatformBundle); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Cluster{}, ErrNotFound
 		}
@@ -344,11 +347,11 @@ func (s *Store) FailInterruptedJobs(ctx context.Context) error {
 
 func (s *Store) Job(ctx context.Context, id int64) (Job, error) {
 	var j Job
-	var nodeID, finished sql.NullInt64
+	var nodeID, clusterID, finished sql.NullInt64
 	var started int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, node_id, kind, status, log, error, started_at, finished_at FROM jobs WHERE id = ?`, id).
-		Scan(&j.ID, &nodeID, &j.Kind, &j.Status, &j.Log, &j.Error, &started, &finished)
+		`SELECT id, node_id, cluster_id, kind, status, log, error, started_at, finished_at FROM jobs WHERE id = ?`, id).
+		Scan(&j.ID, &nodeID, &clusterID, &j.Kind, &j.Status, &j.Log, &j.Error, &started, &finished)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Job{}, ErrNotFound
 	}
@@ -357,6 +360,9 @@ func (s *Store) Job(ctx context.Context, id int64) (Job, error) {
 	}
 	if nodeID.Valid {
 		j.NodeID = &nodeID.Int64
+	}
+	if clusterID.Valid {
+		j.ClusterID = &clusterID.Int64
 	}
 	j.StartedAt = time.Unix(started, 0)
 	if finished.Valid {

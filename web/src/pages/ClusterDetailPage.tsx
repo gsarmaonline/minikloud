@@ -43,6 +43,7 @@ import {
 } from '../clusters'
 import { JobLogModal } from '../components/clusters/JobLogModal'
 import { K3sBadge } from '../components/clusters/K3sBadge'
+import { PlatformCard } from '../components/clusters/PlatformCard'
 import { NodeStatusBadge } from '../components/nodes/NodeStatusBadge'
 import { useNodes } from '../nodes'
 
@@ -374,6 +375,12 @@ export function ClusterDetailPage() {
           </Table.ScrollContainer>
         )}
       </Card>
+
+      <PlatformCard
+        clusterId={cluster.id}
+        clusterName={cluster.name}
+        onShowLog={(jobId) => setLog({ jobId, nodeName: cluster.name })}
+      />
 
       <AddNodesModal cluster={cluster} opened={addOpened} onClose={add.close} />
       <JobLogModal jobId={log?.jobId ?? null} nodeName={log?.nodeName} onClose={() => setLog(null)} />

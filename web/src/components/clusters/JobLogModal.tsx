@@ -8,6 +8,7 @@ const statusColor = { running: 'blue', succeeded: 'green', failed: 'red' } as co
 const titles: Record<string, string> = {
   'k3s-install': 'Install k3s',
   'k3s-uninstall': 'Uninstall k3s',
+  'platform-apply': 'Apply platform',
 }
 
 export function JobLogModal({

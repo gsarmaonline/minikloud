@@ -11,20 +11,22 @@ import (
 
 	"minikloud/internal/config"
 	"minikloud/internal/nodes"
+	"minikloud/internal/platform"
 	"minikloud/internal/store"
 )
 
 type Server struct {
-	cfg    config.Config
-	store  *store.Store
-	nodes  *nodes.Manager
-	logger *slog.Logger
+	cfg      config.Config
+	store    *store.Store
+	nodes    *nodes.Manager
+	platform *platform.Engine
+	logger   *slog.Logger
 }
 
 // New returns the HTTP handler: JSON API under /api/, and the SPA for
 // everything else.
-func New(cfg config.Config, st *store.Store, nm *nodes.Manager, dist fs.FS, logger *slog.Logger) http.Handler {
-	s := &Server{cfg: cfg, store: st, nodes: nm, logger: logger}
+func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Engine, dist fs.FS, logger *slog.Logger) http.Handler {
+	s := &Server{cfg: cfg, store: st, nodes: nm, platform: pe, logger: logger}
 
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/health", health)
@@ -50,6 +52,9 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, dist fs.FS, logg
 	api.HandleFunc("GET /api/clusters/{id}", s.requireAuth(s.getCluster))
 	api.HandleFunc("DELETE /api/clusters/{id}", s.requireAuth(s.deleteCluster))
 	api.HandleFunc("GET /api/clusters/{id}/kubeconfig", s.requireAuth(s.clusterKubeconfig))
+	api.HandleFunc("GET /api/clusters/{id}/platform", s.requireAuth(s.getPlatform))
+	api.HandleFunc("PUT /api/clusters/{id}/platform/addons", s.requireAuth(s.setPlatformAddons))
+	api.HandleFunc("POST /api/clusters/{id}/platform/apply", s.requireAuth(s.applyPlatform))
 
 	api.HandleFunc("GET /api/jobs/{id}", s.requireAuth(s.getJob))
 	api.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
