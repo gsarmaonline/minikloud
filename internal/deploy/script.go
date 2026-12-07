@@ -78,6 +78,14 @@ wait_job() {
       echo "$name failed; its output is above"
       return 1
     fi
+    # A pod that cannot be scheduled, such as one that needs volumes on two
+    # nodes, never starts. Do not wait the full limit for it.
+    phase=$(kq -n "$ns" get pods -l "job-name=$name" -o jsonpath='{.items[0].status.phase}' || true)
+    if [ "$phase" = Pending ] && [ "$waited" -ge 600 ]; then
+      kq -n "$ns" describe pod -l "job-name=$name" | sed -n '/^Events/,$p' | tail -8 || true
+      echo "$name could not start in 600 seconds; its pod is still Pending"
+      return 1
+    fi
     if [ "$waited" -ge "$limit" ]; then
       kq -n "$ns" logs "job/$name" --tail=100 || true
       echo "$name did not finish in $limit seconds"

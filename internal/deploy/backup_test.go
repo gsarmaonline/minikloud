@@ -37,6 +37,12 @@ func TestRenderBackups(t *testing.T) {
 	if pod["enableServiceLinks"] != false || pod["restartPolicy"] != "Never" {
 		t.Fatalf("pod: %v", pod)
 	}
+	// The backup runs on the database's node, so its volume is created there.
+	term := pod["affinity"].(map[string]any)["podAffinity"].(map[string]any)["requiredDuringSchedulingIgnoredDuringExecution"].([]any)[0].(map[string]any)
+	match := term["labelSelector"].(map[string]any)["matchLabels"].(map[string]any)
+	if term["topologyKey"] != "kubernetes.io/hostname" || match["minikloud.io/process"] != "db" || match["minikloud.io/app"] != "shop" {
+		t.Fatalf("affinity: %v", term)
+	}
 	rc := find(base, "CronJob", "cache-backup")["spec"].(map[string]any)["jobTemplate"].(map[string]any)["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
 	if rc["image"] != "redis:7" || !strings.Contains(rc["command"].([]any)[2].(string), "redis-cli -h cache --rdb") {
 		t.Fatalf("cache backup: %v", rc)
@@ -166,6 +172,12 @@ func TestBackupOperations(t *testing.T) {
 	}
 	rd := runner.scripts[0]
 	syntax("restore redis", rd)
+	if !strings.Contains(rd, "same_node data-cache-0 cache-backups") || strings.Index(rd, "same_node data-cache-0") > strings.Index(rd, "--replicas=0") {
+		t.Error("redis restore does not check the volumes before stopping anything")
+	}
+	if strings.Contains(pg, "same_node data-") {
+		t.Error("postgres restore checks volumes it does not mount")
+	}
 	for _, want := range []string{"scale statefulset/cache --replicas=0", "claimName: data-cache-0", "redis-server --dir /data", "config set appendonly yes"} {
 		if !strings.Contains(rd, want) {
 			t.Errorf("redis restore lacks %q", want)

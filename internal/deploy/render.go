@@ -367,6 +367,13 @@ ls -1t /backups/%[2]s-*.rdb | tail -n +%[3]d | xargs -r rm -f
 					"spec": obj{
 						"restartPolicy":      "Never",
 						"enableServiceLinks": false,
+						// Volumes are tied to the node they were created on. Running
+						// next to the database creates the backup volume on the
+						// database's node, so a restore can mount both.
+						"affinity": obj{"podAffinity": obj{"requiredDuringSchedulingIgnoredDuringExecution": []obj{{
+							"topologyKey":   "kubernetes.io/hostname",
+							"labelSelector": obj{"matchLabels": obj{labelApp: r.s.Name, labelProcess: name}},
+						}}}},
 						"containers": []obj{{
 							"name":         "backup",
 							"image":        image,

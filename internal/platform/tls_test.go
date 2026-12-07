@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -91,8 +92,17 @@ func TestIssuerScripts(t *testing.T) {
 	if strings.Contains(remove, "delete namespace") || !strings.Contains(remove, "delete --ignore-not-found") {
 		t.Fatalf("remove script:\n%s", remove)
 	}
-	if apply := applyScript(r); !strings.Contains(apply, "wait --for=condition=Ready clusterissuer/letsencrypt") {
+	apply := applyScript(r)
+	if !strings.Contains(apply, "wait --for=condition=Ready clusterissuer/letsencrypt") ||
+		!strings.Contains(apply, "{.status.conditions[*].message}") {
 		t.Fatalf("apply script:\n%s", apply)
+	}
+	if sh, err := exec.LookPath("sh"); err == nil {
+		cmd := exec.Command(sh, "-n")
+		cmd.Stdin = strings.NewReader(apply)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("apply script does not parse: %v\n%s", err, out)
+		}
 	}
 	cm, _ := Current.Lookup("cert-manager")
 	cr, _ := Render(cm, Current.Desired(nil))

@@ -104,7 +104,14 @@ wait_rollout %[3]s
 `, eof, strings.TrimRight(r.YAML, "\n"), r.Namespace)
 	}
 	if r.WaitFor != "" {
-		fmt.Fprintf(&b, "echo \"Waiting for %[1]s to be ready\"\nkq wait --for=condition=Ready %[1]s --timeout=180s\n", r.WaitFor)
+		// The last line of the output becomes the job's error, so on failure it
+		// is the reason the resource gives, not "timed out waiting".
+		fmt.Fprintf(&b, `echo "Waiting for %[1]s to be ready"
+if ! kq wait --for=condition=Ready %[1]s --timeout=180s; then
+  echo "error: %[1]s is not ready: $(kq get %[1]s -o jsonpath='{.status.conditions[*].message}')"
+  exit 1
+fi
+`, r.WaitFor)
 	}
 	fmt.Fprintf(&b, "echo \"%s is healthy\"\n", r.Title)
 	return b.String()

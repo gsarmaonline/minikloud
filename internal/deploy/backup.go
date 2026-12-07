@@ -246,11 +246,16 @@ if ! kq -n "$ns" get pvc %[3]s-backups >/dev/null 2>&1; then
   echo "error: %[3]s has no backup volume; deploy the app again"
   exit 1
 fi
-echo "==> Stopping the app's processes"
+same_node() {
+  a=$(kq -n "$ns" get pvc "$1" -o jsonpath='{.metadata.annotations.volume\.kubernetes\.io/selected-node}' || true)
+  b=$(kq -n "$ns" get pvc "$2" -o jsonpath='{.metadata.annotations.volume\.kubernetes\.io/selected-node}' || true)
+  [ -z "$a" ] || [ -z "$b" ] || [ "$a" = "$b" ]
+}
+%[4]secho "==> Stopping the app's processes"
 trap restart EXIT
 for p in $scaled; do kq -n "$ns" scale "deployment/${p%%%%:*}" --replicas=0; done
 for p in $scaled; do kq -n "$ns" wait --for=delete pod -l "minikloud.io/process=${p%%%%:*}" --timeout=180s || true; done
-`, ns, shellQuote(strings.Join(scaled, " ")), attachment)
+`, ns, shellQuote(strings.Join(scaled, " ")), attachment, sameNode(a.Engine, attachment))
 
 	var restore string
 	switch a.Engine {
@@ -339,4 +344,19 @@ func (e *Engine) startOp(ctx context.Context, app store.App, kind, title, script
 // shellQuote quotes a value for a shell script.
 func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// sameNode is the script lines that stop a restore early when the job could
+// never start. A Redis restore writes the data volume, and its Job mounts the
+// backup volume too; volumes are tied to a node, so both must be on one.
+func sameNode(e spec.Engine, attachment string) string {
+	if e != spec.EngineRedis {
+		return ""
+	}
+	return fmt.Sprintf(`if ! same_node data-%[1]s-0 %[1]s-backups; then
+  echo "error: the backups of %[1]s are on a different node than its data, so they cannot be restored here."
+  echo "They were made before minikloud kept them together. Take a new backup and restore from that."
+  exit 1
+fi
+`, attachment)
 }
