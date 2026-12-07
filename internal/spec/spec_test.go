@@ -1,0 +1,195 @@
+package spec
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestRoundTrip(t *testing.T) {
+	in := []byte(`
+name: shop
+services:
+  web:
+    image: ghcr.io/acme/shop:1
+    command: ["./server"]
+    port: 8080
+    health:
+      path: /healthz
+    replicas: 2
+    config:
+      LOG_LEVEL: info
+    secrets:
+      API_TOKEN: secret
+  cleanup:
+    image: ghcr.io/acme/shop:1
+    command: ["./cleanup"]
+    schedule: "0 3 * * *"
+attachments:
+  db:
+    engine: postgres
+    version: 16
+    username: shop
+    password: s3cret
+    database: shop
+  cache:
+    engine: redis
+    version: "7"
+release: ["./migrate"]
+`)
+	got, err := Parse(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Services["web"].Kind() != KindWeb {
+		t.Fatalf("web kind %s", got.Services["web"].Kind())
+	}
+	if got.Services["cleanup"].Kind() != KindCron {
+		t.Fatalf("cleanup kind %s", got.Services["cleanup"].Kind())
+	}
+	if got.Services["web"].Replicas != 2 || got.Services["cleanup"].Replicas != 1 {
+		t.Fatalf("replicas were not defaulted: %#v", got.Services)
+	}
+	if got.Services["cleanup"].Size != SizeSmall {
+		t.Fatalf("size %s", got.Services["cleanup"].Size)
+	}
+	if got.Attachments["db"].Version != "16" || got.Attachments["db"].Password != "s3cret" {
+		t.Fatalf("attachment %#v", got.Attachments["db"])
+	}
+	if err := got.Ready(); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := Parse(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out2, err := Marshal(again)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out) != string(out2) {
+		t.Fatalf("marshal is not stable\n%s\n%s", out, out2)
+	}
+
+	pub, err := MarshalPublic(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(pub)
+	if strings.Contains(text, "s3cret") || strings.Contains(text, "API_TOKEN: secret") {
+		t.Fatalf("public spec contains a secret value:\n%s", text)
+	}
+	if !strings.Contains(text, "API_TOKEN") || !strings.Contains(text, "username: shop") {
+		t.Fatalf("public spec dropped the names:\n%s", text)
+	}
+}
+
+func TestValidate(t *testing.T) {
+	s := Spec{
+		Name: "Shop",
+		Services: map[string]Service{
+			"web": {
+				Image:     "nginx",
+				Replicas:  1,
+				Size:      SizeSmall,
+				Port:      80,
+				Health:    &Health{Path: "healthz", Command: []string{"true"}},
+				DependsOn: []string{"web"},
+			},
+			"other": {Replicas: 1, Size: "huge", Schedule: "nightly"},
+		},
+		Attachments: map[string]Attachment{
+			"web": {Engine: "oracle", Version: "latest"},
+		},
+		Config:  map[string]string{"1BAD": "x"},
+		Secrets: map[string]string{"1BAD": "y"},
+	}
+	err := s.Validate()
+	if err == nil {
+		t.Fatal("expected problems")
+	}
+	text := err.Error()
+	for _, want := range []string{
+		"name",
+		"health",
+		"depends on itself",
+		"unknown size",
+		"schedule",
+		"same name as an attachment",
+		"unknown engine",
+		"version",
+		"both config and a secret",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("error %q does not mention %q", text, want)
+		}
+	}
+}
+
+func TestReady(t *testing.T) {
+	s := Spec{
+		Name: "shop",
+		Services: map[string]Service{
+			"web": {Replicas: 1, Size: SizeSmall, Port: 80},
+		},
+		Attachments: map[string]Attachment{
+			"db": {Engine: EngineMySQL},
+		},
+	}
+	err := s.Ready()
+	if err == nil {
+		t.Fatal("expected not ready")
+	}
+	text := err.Error()
+	if !strings.Contains(text, "no image") || !strings.Contains(text, "not available") || !strings.Contains(text, "no version") {
+		t.Fatalf("ready: %s", text)
+	}
+}
+
+func TestDependencyCycle(t *testing.T) {
+	s := Spec{
+		Name: "shop",
+		Services: map[string]Service{
+			"a": {Replicas: 1, Size: SizeSmall, Image: "nginx", DependsOn: []string{"b"}},
+			"b": {Replicas: 1, Size: SizeSmall, Image: "nginx", DependsOn: []string{"a"}},
+		},
+	}
+	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "cycle") {
+		t.Fatal(err)
+	}
+}
+
+func TestNearestSize(t *testing.T) {
+	cases := []struct {
+		milli  int
+		memory int64
+		size   Size
+		exact  bool
+	}{
+		{500, 512 << 20, SizeSmall, true},
+		{1000, 1 << 30, SizeMedium, true},
+		{2000, 2 << 30, SizeLarge, true},
+		{0, 0, SizeSmall, true},
+		{0, 512 << 20, SizeSmall, true},
+		{100, 128 << 20, SizeSmall, false},
+		{1500, 1536 << 20, SizeLarge, false},
+		{3000, 4 << 30, SizeLarge, false},
+	}
+	for _, tc := range cases {
+		size, exact := NearestSize(tc.milli, tc.memory)
+		if size != tc.size || exact != tc.exact {
+			t.Errorf("NearestSize(%d, %d) = %s, %v; want %s, %v", tc.milli, tc.memory, size, exact, tc.size, tc.exact)
+		}
+	}
+}
+
+func TestUnknownField(t *testing.T) {
+	_, err := Parse([]byte("name: shop\nextra: true\n"))
+	if err == nil {
+		t.Fatal("accepted an unknown field")
+	}
+}
