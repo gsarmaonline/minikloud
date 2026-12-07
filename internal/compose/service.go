@@ -306,9 +306,14 @@ func healthcheck(svc types.ServiceConfig, name string) (*spec.Health, []Finding)
 		})
 		return &spec.Health{Path: path}, findings
 	}
+	// CMD is an exec list. CMD-SHELL is one shell string, so it runs
+	// through sh -c; as an exec list its whole text would be the program.
 	command := test
-	if test[0] == "CMD" || test[0] == "CMD-SHELL" {
+	switch test[0] {
+	case "CMD":
 		command = test[1:]
+	case "CMD-SHELL":
+		command = []string{"sh", "-c", strings.Join(test[1:], " ")}
 	}
 	findings = append(findings, Finding{
 		Service:     name,
@@ -591,16 +596,25 @@ func volumes(svc types.ServiceConfig, name, dir string, findings []Finding) ([]s
 				files = append(files, file)
 			}
 		case types.VolumeTypeVolume, "":
-			summary := "An anonymous volume is not mounted."
-			if vol.Source != "" {
-				summary = fmt.Sprintf("Volume %s is not mounted.", vol.Source)
+			if vol.Source == "" {
+				// An anonymous volume is new on every docker compose up,
+				// so the compose file does not expect its data to last.
+				findings = append(findings, Finding{
+					Service:     name,
+					Field:       "volumes",
+					Disposition: Changed,
+					Summary:     fmt.Sprintf("The anonymous volume at %s is not mounted.", vol.Target),
+					Reason:      "Its data does not last in Compose either.",
+				})
+				continue
 			}
 			findings = append(findings, Finding{
 				Service:     name,
 				Field:       "volumes",
 				Disposition: Unsupported,
-				Summary:     summary,
-				Reason:      "minikloud does not keep a volume on an app service. The data would not survive the way the compose file describes.",
+				Blocker:     true,
+				Summary:     fmt.Sprintf("Volume %s at %s cannot be kept.", vol.Source, vol.Target),
+				Reason:      "minikloud keeps no data on an app service, so the data would be lost on every restart. Use a managed database, or remove the volume if the data is temporary.",
 			})
 		default:
 			findings = append(findings, Finding{

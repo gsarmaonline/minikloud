@@ -84,6 +84,7 @@ func Convert(ctx context.Context, in Input) (Result, error) {
 		explicit = false
 	}
 
+	var guarded []Finding
 	project, err := loader.LoadWithContext(ctx, types.ConfigDetails{
 		WorkingDir:  dir,
 		ConfigFiles: configFiles,
@@ -93,7 +94,18 @@ func Convert(ctx context.Context, in Input) (Result, error) {
 			o.SetProjectName(loaderName, true)
 		}
 		o.Profiles = []string{"*"}
+		// Nothing outside the upload may be read: extends goes through the
+		// guard, include is refused, env files are checked before they are
+		// read, and label files are never read.
+		o.ResourceLoaders = []loader.ResourceLoader{uploadGuard{dir: dir}}
+		o.SkipInclude = true
+		o.SkipResolveEnvironment = true
+		o.SkipResolveLabels = true
 	})
+	if err == nil {
+		guarded = guardEnvFiles(project, dir)
+		project, err = project.WithServicesEnvironmentResolved(false)
+	}
 	if err != nil {
 		if findings, ok := inputFindings(err); ok {
 			return Result{Findings: sortFindings(findings)}, nil
@@ -102,6 +114,16 @@ func Convert(ctx context.Context, in Input) (Result, error) {
 	}
 
 	result := convertProject(project, dir, dotEnv)
+	result.Findings = append(result.Findings, guarded...)
+	if usesInclude(in.Files) {
+		result.Findings = append(result.Findings, Finding{
+			Field:       "include",
+			Disposition: Unsupported,
+			Blocker:     true,
+			Summary:     "include is not supported.",
+			Reason:      "Upload one merged file instead. docker compose config prints it.",
+		})
+	}
 	if in.Name == "" && !declared {
 		result.Spec.Name = ""
 		result.Findings = append(result.Findings, Finding{
@@ -405,6 +427,7 @@ func convertProject(project *types.Project, dir string, dotEnv bool) Result {
 		result.Spec.Services[name] = svc
 		result.Findings = append(result.Findings, findings...)
 	}
+	result.Findings = append(result.Findings, renameHosts(&result.Spec, canon)...)
 	return result
 }
 

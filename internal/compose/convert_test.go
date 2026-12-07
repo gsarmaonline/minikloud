@@ -166,15 +166,11 @@ volumes:
 	if _, ok := got.Spec.Services["web"]; !ok {
 		t.Fatal("blocked service was removed from the spec")
 	}
-	for _, field := range []string{"privileged", "network_mode", "devices", "cap_add"} {
+	for _, field := range []string{"privileged", "network_mode", "devices", "cap_add", "volumes"} {
 		f := mustFinding(t, got.Findings, "web", field, Unsupported)
 		if !f.Blocker {
 			t.Fatalf("%s is not a blocker", field)
 		}
-	}
-	vol := mustFinding(t, got.Findings, "web", "volumes", Unsupported)
-	if vol.Blocker {
-		t.Fatal("a named volume blocked the import")
 	}
 	if err := got.Deployable(); err == nil {
 		t.Fatal("deployable with blockers")
