@@ -1,0 +1,129 @@
+// Package server wires the JSON API and the embedded SPA into one handler.
+package server
+
+import (
+	"encoding/json"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"minikloud/internal/config"
+	"minikloud/internal/nodes"
+	"minikloud/internal/store"
+)
+
+type Server struct {
+	cfg    config.Config
+	store  *store.Store
+	nodes  *nodes.Manager
+	logger *slog.Logger
+}
+
+// New returns the HTTP handler: JSON API under /api/, and the SPA for
+// everything else.
+func New(cfg config.Config, st *store.Store, nm *nodes.Manager, dist fs.FS, logger *slog.Logger) http.Handler {
+	s := &Server{cfg: cfg, store: st, nodes: nm, logger: logger}
+
+	api := http.NewServeMux()
+	api.HandleFunc("GET /api/health", health)
+	api.HandleFunc("POST /api/auth/login", s.login)
+	api.HandleFunc("POST /api/auth/logout", s.logout)
+	api.HandleFunc("GET /api/auth/me", s.requireAuth(s.me))
+
+	api.HandleFunc("GET /api/ssh-key", s.requireAuth(s.sshKey))
+	api.HandleFunc("GET /api/nodes", s.requireAuth(s.listNodes))
+	api.HandleFunc("POST /api/nodes", s.requireAuth(s.createNode))
+	api.HandleFunc("GET /api/nodes/{id}", s.requireAuth(s.getNode))
+	api.HandleFunc("DELETE /api/nodes/{id}", s.requireAuth(s.deleteNode))
+	api.HandleFunc("POST /api/nodes/{id}/check", s.requireAuth(s.checkNode))
+	api.HandleFunc("POST /api/nodes/{id}/install-key", s.requireAuth(s.installNodeKey))
+	api.HandleFunc("POST /api/nodes/{id}/reset-host-key", s.requireAuth(s.resetNodeHostKey))
+	api.HandleFunc("PUT /api/nodes/{id}/cluster", s.requireAuth(s.setNodeCluster))
+	api.HandleFunc("PUT /api/nodes/{id}/auth", s.requireAuth(s.setNodeAuth))
+	api.HandleFunc("POST /api/nodes/{id}/k3s/install", s.requireAuth(s.installK3s))
+	api.HandleFunc("POST /api/nodes/{id}/k3s/uninstall", s.requireAuth(s.uninstallK3s))
+
+	api.HandleFunc("GET /api/clusters", s.requireAuth(s.listClusters))
+	api.HandleFunc("POST /api/clusters", s.requireAuth(s.createCluster))
+	api.HandleFunc("GET /api/clusters/{id}", s.requireAuth(s.getCluster))
+	api.HandleFunc("DELETE /api/clusters/{id}", s.requireAuth(s.deleteCluster))
+	api.HandleFunc("GET /api/clusters/{id}/kubeconfig", s.requireAuth(s.clusterKubeconfig))
+
+	api.HandleFunc("GET /api/jobs/{id}", s.requireAuth(s.getJob))
+	api.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "not found")
+	})
+
+	mux := http.NewServeMux()
+	mux.Handle("/api/", requireJSON(api))
+	mux.Handle("/", spaHandler(dist))
+	return logRequests(logger, mux)
+}
+
+func health(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// spaHandler serves static files from dist and falls back to index.html so
+// client-side routes resolve.
+func spaHandler(dist fs.FS) http.Handler {
+	fileServer := http.FileServerFS(dist)
+	_, err := fs.Stat(dist, "index.html")
+	built := err == nil
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !built {
+			http.Error(w, "frontend not built: run `make web-build`, or use the Vite dev server on :5173",
+				http.StatusServiceUnavailable)
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		path := strings.TrimPrefix(r.URL.Path, "/")
+		if path != "" {
+			if _, err := fs.Stat(dist, path); err == nil {
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+		}
+		http.ServeFileFS(w, r, dist, "index.html")
+	})
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusRecorder) WriteHeader(code int) {
+	s.status = code
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		logger.Info("request",
+			"method", r.Method,
+			"path", r.URL.Path,
+			"status", rec.status,
+			"duration", time.Since(start),
+		)
+	})
+}

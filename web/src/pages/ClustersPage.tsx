@@ -1,0 +1,145 @@
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  Group,
+  Loader,
+  Modal,
+  SimpleGrid,
+  Stack,
+  Text,
+  TextInput,
+  Title,
+} from '@mantine/core'
+import { useForm } from '@mantine/form'
+import { useDisclosure } from '@mantine/hooks'
+import { IconPlus, IconTopologyStar3 } from '@tabler/icons-react'
+import { Link, useNavigate } from 'react-router'
+
+import { useClusters, useCreateCluster } from '../clusters'
+
+function CreateClusterModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
+  const create = useCreateCluster()
+  const navigate = useNavigate()
+  const form = useForm({
+    mode: 'uncontrolled',
+    initialValues: { name: '' },
+    validate: {
+      name: (v) =>
+        /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(v.trim())
+          ? null
+          : 'Lowercase letters, digits, and hyphens',
+    },
+  })
+  const close = () => {
+    form.reset()
+    onClose()
+  }
+  return (
+    <Modal opened={opened} onClose={close} title="Create cluster">
+      <form
+        onSubmit={form.onSubmit(({ name }) =>
+          create.mutate(name.trim(), {
+            onSuccess: (c) => {
+              close()
+              navigate(`/clusters/${c.id}`)
+            },
+          }),
+        )}
+      >
+        <Stack>
+          <TextInput
+            label="Name"
+            placeholder="production"
+            data-autofocus
+            key={form.key('name')}
+            {...form.getInputProps('name')}
+          />
+          <Text size="xs" c="dimmed">
+            Next, add nodes to the cluster. The first node you install k3s on becomes the
+            server; the others join it as agents.
+          </Text>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={close}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={create.isPending}>
+              Create
+            </Button>
+          </Group>
+        </Stack>
+      </form>
+    </Modal>
+  )
+}
+
+export function ClustersPage() {
+  const { data: clusters, isPending, isError, error } = useClusters()
+  const [opened, modal] = useDisclosure()
+
+  return (
+    <Stack>
+      <Group justify="space-between">
+        <div>
+          <Title order={2}>Clusters</Title>
+          <Text c="dimmed">k3s clusters. Each node belongs to at most one cluster.</Text>
+        </div>
+        <Button leftSection={<IconPlus size={16} />} onClick={modal.open}>
+          Create cluster
+        </Button>
+      </Group>
+
+      {isPending && <Loader />}
+      {isError && <Alert color="red">{error.message}</Alert>}
+      {clusters?.length === 0 && (
+        <Card withBorder padding="xl">
+          <Stack align="flex-start">
+            <Title order={4}>No clusters yet</Title>
+            <Text c="dimmed" size="sm">
+              A cluster groups nodes into one k3s (Kubernetes) cluster.
+            </Text>
+            <Button leftSection={<IconPlus size={16} />} onClick={modal.open}>
+              Create cluster
+            </Button>
+          </Stack>
+        </Card>
+      )}
+
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
+        {clusters?.map((c) => (
+          <Card
+            key={c.id}
+            withBorder
+            padding="lg"
+            component={Link}
+            to={`/clusters/${c.id}`}
+            style={{ textDecoration: 'none', color: 'inherit' }}
+          >
+            <Group justify="space-between" mb="xs">
+              <Group gap="xs">
+                <IconTopologyStar3 size={20} stroke={1.5} />
+                <Text fw={600}>{c.name}</Text>
+              </Group>
+              {c.servers > 0 ? (
+                <Badge color="green" variant="light">
+                  running
+                </Badge>
+              ) : (
+                <Badge color="gray" variant="light">
+                  not installed
+                </Badge>
+              )}
+            </Group>
+            <Text size="sm" c="dimmed">
+              {c.node_count} {c.node_count === 1 ? 'node' : 'nodes'} · {c.servers} server ·{' '}
+              {c.agents} {c.agents === 1 ? 'agent' : 'agents'}
+            </Text>
+          </Card>
+        ))}
+      </SimpleGrid>
+
+      <CreateClusterModal opened={opened} onClose={modal.close} />
+    </Stack>
+  )
+}

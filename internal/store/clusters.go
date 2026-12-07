@@ -1,0 +1,385 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+)
+
+// Cluster is a k3s cluster: a named group of nodes. Within a cluster, the
+// first node to get k3s becomes the server and the rest join as agents.
+type Cluster struct {
+	ID           int64
+	Name         string
+	Token        string // k3s join token (secret)
+	Kubeconfig   string // admin kubeconfig (secret); empty until the server is installed
+	ServerNodeID *int64
+	CreatedAt    time.Time
+}
+
+// Job statuses.
+const (
+	JobRunning   = "running"
+	JobSucceeded = "succeeded"
+	JobFailed    = "failed"
+)
+
+type Job struct {
+	ID         int64
+	NodeID     *int64
+	Kind       string
+	Status     string
+	Log        string
+	Error      string
+	StartedAt  time.Time
+	FinishedAt *time.Time
+}
+
+var (
+	ErrBusy         = errors.New("another operation is in progress on this node")
+	ErrNoCluster    = errors.New("add the node to a cluster first")
+	ErrClusterInUse = errors.New("uninstall k3s from every node in the cluster first")
+)
+
+// Precondition is a request that conflicts with the current state; the
+// message is safe to show to the user.
+type Precondition struct{ Msg string }
+
+func (p *Precondition) Error() string { return p.Msg }
+
+const clusterColumns = `id, name, token, kubeconfig, server_node_id, created_at`
+
+func scanCluster(row interface{ Scan(...any) error }) (Cluster, error) {
+	var c Cluster
+	var server sql.NullInt64
+	var created int64
+	if err := row.Scan(&c.ID, &c.Name, &c.Token, &c.Kubeconfig, &server, &created); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Cluster{}, ErrNotFound
+		}
+		return Cluster{}, err
+	}
+	if server.Valid {
+		c.ServerNodeID = &server.Int64
+	}
+	c.CreatedAt = time.Unix(created, 0)
+	return c, nil
+}
+
+func (s *Store) CreateCluster(ctx context.Context, name, token string) (Cluster, error) {
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO clusters (name, token, created_at) VALUES (?, ?, ?)`, name, token, time.Now().Unix())
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return Cluster{}, ErrConflict
+		}
+		return Cluster{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return Cluster{}, err
+	}
+	return s.Cluster(ctx, id)
+}
+
+func (s *Store) Cluster(ctx context.Context, id int64) (Cluster, error) {
+	return scanCluster(s.db.QueryRowContext(ctx, `SELECT `+clusterColumns+` FROM clusters WHERE id = ?`, id))
+}
+
+func (s *Store) ListClusters(ctx context.Context) ([]Cluster, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+clusterColumns+` FROM clusters ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Cluster
+	for rows.Next() {
+		c, err := scanCluster(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// DeleteCluster removes a cluster whose nodes have no k3s, and releases its
+// nodes.
+func (s *Store) DeleteCluster(ctx context.Context, id int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := scanCluster(tx.QueryRowContext(ctx, `SELECT `+clusterColumns+` FROM clusters WHERE id = ?`, id)); err != nil {
+		return err
+	}
+	var busy int
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM nodes WHERE cluster_id = ? AND k3s_status != 'none'`, id).Scan(&busy); err != nil {
+		return err
+	}
+	if busy > 0 {
+		return ErrClusterInUse
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET cluster_id = NULL WHERE cluster_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM clusters WHERE id = ?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SetNodeCluster moves a node into a cluster, or out of any cluster when
+// clusterID is nil. Only nodes without k3s can move.
+func (s *Store) SetNodeCluster(ctx context.Context, nodeID int64, clusterID *int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var status string
+	if err := tx.QueryRowContext(ctx, `SELECT k3s_status FROM nodes WHERE id = ?`, nodeID).Scan(&status); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		return err
+	}
+	if status != K3sNone {
+		return &Precondition{"uninstall k3s from this node before moving it to another cluster"}
+	}
+	if clusterID != nil {
+		if _, err := scanCluster(tx.QueryRowContext(ctx, `SELECT `+clusterColumns+` FROM clusters WHERE id = ?`, *clusterID)); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET cluster_id = ? WHERE id = ?`, clusterID, nodeID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) SetClusterKubeconfig(ctx context.Context, clusterID int64, kubeconfig string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE clusters SET kubeconfig = ? WHERE id = ?`, kubeconfig, clusterID)
+	return err
+}
+
+// StartK3sInstall atomically decides the node's role in its cluster, marks
+// it installing, and creates the job. The first node of a cluster to be
+// installed becomes its server; later nodes become agents.
+func (s *Store) StartK3sInstall(ctx context.Context, nodeID int64) (Job, string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Job{}, "", err
+	}
+	defer tx.Rollback()
+
+	var status string
+	var clusterID sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT k3s_status, cluster_id FROM nodes WHERE id = ?`, nodeID).Scan(&status, &clusterID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Job{}, "", ErrNotFound
+		}
+		return Job{}, "", err
+	}
+	if !clusterID.Valid {
+		return Job{}, "", ErrNoCluster
+	}
+	if status != K3sNone && status != K3sFailed {
+		return Job{}, "", ErrBusy
+	}
+
+	var server sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT server_node_id FROM clusters WHERE id = ?`, clusterID.Int64).Scan(&server); err != nil {
+		return Job{}, "", err
+	}
+	role := K3sAgent
+	switch {
+	case !server.Valid:
+		role = K3sServer
+		if _, err := tx.ExecContext(ctx, `UPDATE clusters SET server_node_id = ? WHERE id = ?`, nodeID, clusterID.Int64); err != nil {
+			return Job{}, "", err
+		}
+	case server.Int64 == nodeID:
+		role = K3sServer // retrying a failed server install
+	default:
+		var serverStatus string
+		if err := tx.QueryRowContext(ctx, `SELECT k3s_status FROM nodes WHERE id = ?`, server.Int64).Scan(&serverStatus); err != nil {
+			return Job{}, "", err
+		}
+		if serverStatus != K3sInstalled {
+			return Job{}, "", &Precondition{"the cluster's server node is not installed yet; install it first"}
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE nodes SET k3s_role = ?, k3s_status = ? WHERE id = ?`, role, K3sInstalling, nodeID); err != nil {
+		return Job{}, "", err
+	}
+	job, err := insertJob(ctx, tx, nodeID, "k3s-install")
+	if err != nil {
+		return Job{}, "", err
+	}
+	return job, role, tx.Commit()
+}
+
+// StartK3sUninstall marks the node uninstalling and creates the job. A
+// server can only be uninstalled when no agents remain in its cluster.
+func (s *Store) StartK3sUninstall(ctx context.Context, nodeID int64) (Job, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Job{}, err
+	}
+	defer tx.Rollback()
+
+	var status, role string
+	var clusterID sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT k3s_status, k3s_role, cluster_id FROM nodes WHERE id = ?`, nodeID).
+		Scan(&status, &role, &clusterID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return Job{}, ErrNotFound
+		}
+		return Job{}, err
+	}
+	if status != K3sInstalled && status != K3sFailed {
+		return Job{}, ErrBusy
+	}
+	if role == K3sServer && clusterID.Valid {
+		var agents int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM nodes WHERE cluster_id = ? AND id != ? AND k3s_status != 'none'`,
+			clusterID.Int64, nodeID).Scan(&agents); err != nil {
+			return Job{}, err
+		}
+		if agents > 0 {
+			return Job{}, &Precondition{"uninstall k3s from the cluster's agent nodes before the server"}
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET k3s_status = ? WHERE id = ?`, K3sUninstalling, nodeID); err != nil {
+		return Job{}, err
+	}
+	job, err := insertJob(ctx, tx, nodeID, "k3s-uninstall")
+	if err != nil {
+		return Job{}, err
+	}
+	return job, tx.Commit()
+}
+
+// FinishK3sUninstall clears the node's k3s state. If it was its cluster's
+// server, the cluster forgets its server and kubeconfig so a new server can
+// be installed.
+func (s *Store) FinishK3sUninstall(ctx context.Context, nodeID int64) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE clusters SET server_node_id = NULL, kubeconfig = '' WHERE server_node_id = ?`, nodeID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx,
+		`UPDATE nodes SET k3s_role = '', k3s_status = 'none', k3s_version = '' WHERE id = ?`, nodeID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func insertJob(ctx context.Context, tx *sql.Tx, nodeID int64, kind string) (Job, error) {
+	now := time.Now().Unix()
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO jobs (node_id, kind, status, started_at) VALUES (?, ?, ?, ?)`,
+		nodeID, kind, JobRunning, now)
+	if err != nil {
+		return Job{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return Job{}, err
+	}
+	return Job{ID: id, NodeID: &nodeID, Kind: kind, Status: JobRunning, StartedAt: time.Unix(now, 0)}, nil
+}
+
+// SetNodeK3s records the k3s state of a node.
+func (s *Store) SetNodeK3s(ctx context.Context, nodeID int64, role, status, version string) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE nodes SET k3s_role = ?, k3s_status = ?, k3s_version = ? WHERE id = ?`,
+		role, status, version, nodeID)
+	return err
+}
+
+func (s *Store) AppendJobLog(ctx context.Context, id int64, text string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE jobs SET log = log || ? WHERE id = ?`, text, id)
+	return err
+}
+
+func (s *Store) FinishJob(ctx context.Context, id int64, jobErr error) error {
+	status, msg := JobSucceeded, ""
+	if jobErr != nil {
+		status, msg = JobFailed, jobErr.Error()
+	}
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE jobs SET status = ?, error = ?, finished_at = ? WHERE id = ?`,
+		status, msg, time.Now().Unix(), id)
+	return err
+}
+
+// FailInterruptedJobs marks jobs left running by a previous process as
+// failed, and marks the matching nodes failed.
+func (s *Store) FailInterruptedJobs(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx,
+		`UPDATE jobs SET status = 'failed', error = 'interrupted: minikloud restarted', finished_at = ?
+		  WHERE status = 'running'`, time.Now().Unix()); err != nil {
+		return err
+	}
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE nodes SET k3s_status = 'failed' WHERE k3s_status IN ('installing', 'uninstalling')`)
+	return err
+}
+
+func (s *Store) Job(ctx context.Context, id int64) (Job, error) {
+	var j Job
+	var nodeID, finished sql.NullInt64
+	var started int64
+	err := s.db.QueryRowContext(ctx,
+		`SELECT id, node_id, kind, status, log, error, started_at, finished_at FROM jobs WHERE id = ?`, id).
+		Scan(&j.ID, &nodeID, &j.Kind, &j.Status, &j.Log, &j.Error, &started, &finished)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Job{}, ErrNotFound
+	}
+	if err != nil {
+		return Job{}, err
+	}
+	if nodeID.Valid {
+		j.NodeID = &nodeID.Int64
+	}
+	j.StartedAt = time.Unix(started, 0)
+	if finished.Valid {
+		t := time.Unix(finished.Int64, 0)
+		j.FinishedAt = &t
+	}
+	return j, nil
+}
+
+// LatestJobIDs maps node id to its most recent job id.
+func (s *Store) LatestJobIDs(ctx context.Context) (map[int64]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT node_id, MAX(id) FROM jobs WHERE node_id IS NOT NULL GROUP BY node_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]int64{}
+	for rows.Next() {
+		var n, j int64
+		if err := rows.Scan(&n, &j); err != nil {
+			return nil, err
+		}
+		out[n] = j
+	}
+	return out, rows.Err()
+}

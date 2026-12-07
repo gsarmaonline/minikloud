@@ -1,0 +1,280 @@
+package nodes
+
+import (
+	"context"
+	"errors"
+	"net"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"minikloud/internal/store"
+)
+
+// addNode creates a node on the fake server with minikloud's key installed.
+func addNode(t *testing.T, m *Manager, st *store.Store, fake *fakeSSHServer, name, host, user string) store.Node {
+	t.Helper()
+	_, port := splitAddr(t, fake.addr)
+	n, err := st.CreateNode(context.Background(), store.Node{Name: name, Host: host, Port: port, Username: user})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.InstallKey(context.Background(), n.ID, fake.password); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func newCluster(t *testing.T, st *store.Store, name string) store.Cluster {
+	t.Helper()
+	token, err := NewClusterToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := st.CreateCluster(context.Background(), name, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func waitJob(t *testing.T, st *store.Store, id int64) store.Job {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		j, err := st.Job(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.Status != store.JobRunning {
+			return j
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("job %d did not finish", id)
+	return store.Job{}
+}
+
+func node(t *testing.T, st *store.Store, id int64) store.Node {
+	t.Helper()
+	n, err := st.Node(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestK3sClusterLifecycle(t *testing.T) {
+	fake := startFakeSSH(t, "pw")
+	m, st, _ := setup(t, fake) // setup's node is unused here
+	ctx := context.Background()
+
+	server := addNode(t, m, st, fake, "cp-1", "localhost", "ubuntu")
+	agent := addNode(t, m, st, fake, "worker-1", "127.0.0.1", "root")
+
+	// A node outside any cluster cannot get k3s.
+	if _, err := m.StartK3sInstall(ctx, server.ID); !errors.Is(err, store.ErrNoCluster) {
+		t.Fatalf("install without cluster: %v", err)
+	}
+
+	prod := newCluster(t, st, "prod")
+	for _, n := range []store.Node{server, agent} {
+		if err := st.SetNodeCluster(ctx, n.ID, &prod.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// First node becomes the server.
+	job, err := m.StartK3sInstall(ctx, server.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := waitJob(t, st, job.ID); j.Status != store.JobSucceeded {
+		t.Fatalf("server install: %s %s\n%s", j.Status, j.Error, j.Log)
+	} else {
+		if strings.Contains(j.Log, prod.Token) || strings.Contains(j.Log, "client-key-data") {
+			t.Fatalf("job log leaks a secret:\n%s", j.Log)
+		}
+	}
+	got := node(t, st, server.ID)
+	if got.K3sRole != store.K3sServer || got.K3sStatus != store.K3sInstalled || got.K3sVersion != "v1.31.4+k3s1" {
+		t.Fatalf("server node: %+v", got)
+	}
+	c, _ := st.Cluster(ctx, prod.ID)
+	if !strings.Contains(c.Kubeconfig, "server: https://localhost:6443") ||
+		!strings.Contains(c.Kubeconfig, "current-context: prod") {
+		t.Fatalf("kubeconfig not rewritten:\n%s", c.Kubeconfig)
+	}
+	// Non-root users go through sudo.
+	if !containsCommand(fake, "sudo -n sh -s") {
+		t.Fatalf("no sudo used for non-root user: %v", fake.commands)
+	}
+
+	// Second node joins as an agent and waits for Ready.
+	job, err = m.StartK3sInstall(ctx, agent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := waitJob(t, st, job.ID); j.Status != store.JobSucceeded || !strings.Contains(j.Log, "worker-1 is Ready") {
+		t.Fatalf("agent install: %s %s\n%s", j.Status, j.Error, j.Log)
+	}
+	if got := node(t, st, agent.ID); got.K3sRole != store.K3sAgent || got.K3sStatus != store.K3sInstalled {
+		t.Fatalf("agent node: %+v", got)
+	}
+
+	// Nodes with k3s cannot move, be deleted, or have their cluster deleted.
+	var pre *store.Precondition
+	if err := st.SetNodeCluster(ctx, agent.ID, nil); !errors.As(err, &pre) {
+		t.Fatalf("move installed node: %v", err)
+	}
+	if err := st.DeleteNode(ctx, agent.ID); !errors.Is(err, store.ErrK3sPresent) {
+		t.Fatalf("delete installed node: %v", err)
+	}
+	if err := st.DeleteCluster(ctx, prod.ID); !errors.Is(err, store.ErrClusterInUse) {
+		t.Fatalf("delete cluster in use: %v", err)
+	}
+	// The server cannot go before its agents.
+	if _, err := m.StartK3sUninstall(ctx, server.ID); !errors.As(err, &pre) {
+		t.Fatalf("uninstall server with agents: %v", err)
+	}
+
+	// Uninstall agent, then server.
+	job, _ = m.StartK3sUninstall(ctx, agent.ID)
+	if j := waitJob(t, st, job.ID); j.Status != store.JobSucceeded {
+		t.Fatalf("agent uninstall: %s %s", j.Status, j.Error)
+	}
+	if fake.k8sNodes["worker-1"] {
+		t.Fatal("agent's node object was not deleted from the cluster")
+	}
+	job, _ = m.StartK3sUninstall(ctx, server.ID)
+	if j := waitJob(t, st, job.ID); j.Status != store.JobSucceeded {
+		t.Fatalf("server uninstall: %s %s", j.Status, j.Error)
+	}
+	c, _ = st.Cluster(ctx, prod.ID)
+	if c.ServerNodeID != nil || c.Kubeconfig != "" {
+		t.Fatalf("cluster still has a server: %+v", c)
+	}
+	if got := node(t, st, server.ID); got.K3sStatus != store.K3sNone || got.K3sRole != "" {
+		t.Fatalf("server node after uninstall: %+v", got)
+	}
+	if err := st.DeleteCluster(ctx, prod.ID); err != nil {
+		t.Fatalf("delete empty cluster: %v", err)
+	}
+	if got := node(t, st, agent.ID); got.ClusterID != nil {
+		t.Fatal("node still points at the deleted cluster")
+	}
+}
+
+func TestK3sClustersAreIndependent(t *testing.T) {
+	fake := startFakeSSH(t, "pw")
+	m, st, _ := setup(t, fake)
+	ctx := context.Background()
+
+	a := addNode(t, m, st, fake, "a-1", "127.0.0.1", "root")
+	b := addNode(t, m, st, fake, "b-1", "127.0.0.1", "root")
+	ca, cb := newCluster(t, st, "alpha"), newCluster(t, st, "beta")
+	st.SetNodeCluster(ctx, a.ID, &ca.ID)
+	st.SetNodeCluster(ctx, b.ID, &cb.ID)
+
+	for _, n := range []store.Node{a, b} {
+		job, err := m.StartK3sInstall(ctx, n.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitJob(t, st, job.ID)
+		if got := node(t, st, n.ID); got.K3sRole != store.K3sServer {
+			t.Fatalf("%s: role %q, want server", n.Name, got.K3sRole)
+		}
+	}
+}
+
+func TestK3sAgentWaitsForServer(t *testing.T) {
+	fake := startFakeSSH(t, "pw")
+	m, st, _ := setup(t, fake)
+	ctx := context.Background()
+
+	fake.failInstall = true
+	s1 := addNode(t, m, st, fake, "s-1", "127.0.0.1", "root")
+	a1 := addNode(t, m, st, fake, "a-1", "127.0.0.1", "root")
+	c := newCluster(t, st, "c")
+	st.SetNodeCluster(ctx, s1.ID, &c.ID)
+	st.SetNodeCluster(ctx, a1.ID, &c.ID)
+
+	job, _ := m.StartK3sInstall(ctx, s1.ID)
+	j := waitJob(t, st, job.ID)
+	if j.Status != store.JobFailed || j.Error != "download failed" {
+		t.Fatalf("failed install: %s %q", j.Status, j.Error)
+	}
+	if got := node(t, st, s1.ID); got.K3sStatus != store.K3sFailed {
+		t.Fatalf("status %q, want failed", got.K3sStatus)
+	}
+
+	// The agent must wait for a working server.
+	var pre *store.Precondition
+	if _, err := m.StartK3sInstall(ctx, a1.ID); !errors.As(err, &pre) {
+		t.Fatalf("agent before server: %v", err)
+	}
+
+	// Retrying the failed server keeps it the server, and works.
+	fake.mu.Lock()
+	fake.failInstall = false
+	fake.mu.Unlock()
+	job, _ = m.StartK3sInstall(ctx, s1.ID)
+	if j := waitJob(t, st, job.ID); j.Status != store.JobSucceeded {
+		t.Fatalf("retry: %s %s", j.Status, j.Error)
+	}
+	if got := node(t, st, s1.ID); got.K3sRole != store.K3sServer {
+		t.Fatalf("role after retry %q", got.K3sRole)
+	}
+}
+
+func TestFailInterruptedJobs(t *testing.T) {
+	fake := startFakeSSH(t, "pw")
+	m, st, _ := setup(t, fake)
+	ctx := context.Background()
+	n := addNode(t, m, st, fake, "n-1", "127.0.0.1", "root")
+	c := newCluster(t, st, "c")
+	st.SetNodeCluster(ctx, n.ID, &c.ID)
+
+	job, _, err := st.StartK3sInstall(ctx, n.ID) // job row only; nothing runs
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FailInterruptedJobs(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if j, _ := st.Job(ctx, job.ID); j.Status != store.JobFailed {
+		t.Fatalf("job status %q", j.Status)
+	}
+	if got := node(t, st, n.ID); got.K3sStatus != store.K3sFailed {
+		t.Fatalf("node status %q", got.K3sStatus)
+	}
+}
+
+func TestParseK3sVersion(t *testing.T) {
+	if v := parseK3sVersion("k3s version v1.31.4+k3s1 (a562d090)\ngo version go1.22.9\n"); v != "v1.31.4+k3s1" {
+		t.Fatalf("got %q", v)
+	}
+}
+
+func containsCommand(f *fakeSSHServer, cmd string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.commands {
+		if c == cmd {
+			return true
+		}
+	}
+	return false
+}
+
+func splitAddr(t *testing.T, addr string) (string, int) {
+	t.Helper()
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, _ := strconv.Atoi(portStr)
+	return host, port
+}

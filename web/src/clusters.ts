@@ -1,0 +1,67 @@
+import { notifications } from '@mantine/notifications'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+
+import { api, type ClusterDetail } from './api'
+
+const busy = (d?: ClusterDetail) =>
+  d?.nodes.some((n) => n.k3s.status === 'installing' || n.k3s.status === 'uninstalling') ?? false
+
+export function useClusters() {
+  return useQuery({ queryKey: ['clusters'], queryFn: api.clusters, refetchInterval: 15_000 })
+}
+
+export function useCluster(id: number) {
+  return useQuery({
+    queryKey: ['clusters', id],
+    queryFn: () => api.cluster(id),
+    // Poll quickly while a node is being installed or uninstalled.
+    refetchInterval: (q) => (busy(q.state.data) ? 3_000 : 15_000),
+  })
+}
+
+export function useJob(id: number | null) {
+  return useQuery({
+    queryKey: ['jobs', id],
+    queryFn: () => api.job(id!),
+    enabled: id !== null,
+    refetchInterval: (q) => (q.state.data?.status === 'running' ? 1_000 : false),
+  })
+}
+
+function notifyError(err: Error) {
+  notifications.show({ color: 'red', title: 'Request failed', message: err.message })
+}
+
+/** Mutation that refreshes nodes and clusters when it settles. */
+function useInvalidating<A, R>(fn: (a: A) => Promise<R>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onError: notifyError,
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['clusters'] })
+      qc.invalidateQueries({ queryKey: ['nodes'] })
+    },
+  })
+}
+
+export const useCreateCluster = () => useInvalidating((name: string) => api.createCluster(name))
+export function useDeleteCluster() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.deleteCluster,
+    onError: notifyError,
+    onSuccess: (_, id) => {
+      // Drop the deleted cluster's query so it is not refetched (404).
+      qc.removeQueries({ queryKey: ['clusters', id], exact: true })
+      qc.invalidateQueries({ queryKey: ['clusters'], exact: true })
+      qc.invalidateQueries({ queryKey: ['nodes'] })
+    },
+  })
+}
+export const useSetNodeCluster = () =>
+  useInvalidating(({ nodeId, clusterId }: { nodeId: number; clusterId: number | null }) =>
+    api.setNodeCluster(nodeId, clusterId),
+  )
+export const useInstallK3s = () => useInvalidating((nodeId: number) => api.installK3s(nodeId))
+export const useUninstallK3s = () => useInvalidating((nodeId: number) => api.uninstallK3s(nodeId))

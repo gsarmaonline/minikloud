@@ -1,0 +1,141 @@
+# minikloud
+
+An opinionated cloud PaaS.
+
+## Stack
+
+- **Backend:** Go (standard library `net/http`), entrypoint `cmd/minikloud`.
+- **Frontend:** React + TypeScript SPA built with Vite, UI components from Mantine, data fetching with TanStack Query (`web/`).
+- **Packaging:** the built SPA is embedded into the Go binary (`web/embed.go`), so production is a single binary.
+
+## Layout
+
+```
+cmd/minikloud/      Go entrypoint
+internal/config/    environment configuration
+internal/server/    HTTP handler: JSON API under /api, auth, SPA fallback for everything else
+internal/nodes/     SSH identity and logins, node checks, key installation, k3s install/uninstall jobs
+internal/secrets/   AES-GCM encryption of stored node credentials
+internal/store/     SQLite persistence (users, sessions, nodes, clusters, jobs) and migrations
+web/                Vite + React + Mantine frontend
+web/embed.go        embeds web/dist into the binary
+```
+
+## Development
+
+Requirements: Go 1.26+, Node 24+, pnpm.
+
+```sh
+make dev     # Go API on :8080 + Vite dev server on :5173 (proxies /api to :8080)
+make test    # Go tests
+make lint    # go vet + TypeScript type-check
+make build   # build the SPA, then bin/minikloud with it embedded
+make run     # build and run the single binary on :8080
+```
+
+## Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `MINIKLOUD_ADDR` | `:8080` | Listen address |
+| `MINIKLOUD_DATA_DIR` | `data` | Directory holding the SQLite database (`minikloud.db`) |
+| `MINIKLOUD_ADMIN_USERNAME` | `admin` | Username of the bootstrap admin |
+| `MINIKLOUD_ADMIN_PASSWORD` | _(generated)_ | Password of the bootstrap admin |
+| `MINIKLOUD_SECURE_COOKIES` | `false` | Set to `true` when serving over HTTPS |
+
+## Authentication
+
+On first start, when the database has no users, minikloud creates the bootstrap admin. If
+`MINIKLOUD_ADMIN_PASSWORD` is unset, a random password is generated and printed once in the
+server log. The admin variables are ignored after that.
+
+- Passwords are hashed with bcrypt.
+- Login creates a server-side session (7 days). The browser holds an opaque token in an
+  `HttpOnly`, `SameSite=Lax` cookie; the database stores only its SHA-256 hash.
+- API `POST` requests must be `application/json`, which, with `SameSite=Lax`, blocks CSRF.
+
+API: `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`.
+
+## Nodes
+
+A node is any machine minikloud can reach over SSH (a VM, a cloud instance, a bare-metal
+server). Each node logs in with one of three methods:
+
+- **minikloud key** (default, recommended). On first start minikloud generates its own ed25519
+  key at `$MINIKLOUD_DATA_DIR/ssh/id_ed25519`. Append its public key to `~/.ssh/authorized_keys`
+  on the machine (the UI shows the one-line command), or give an SSH password once when adding
+  the node: minikloud logs in with it, installs its key, and discards the password. No secret is
+  stored for the node.
+- **Password.** minikloud stores the password and logs in with it. For a non-root user it also
+  answers `sudo` with it (through a temporary `SUDO_ASKPASS` helper that reads the password from
+  the environment), so k3s installs work without passwordless sudo. The password never appears
+  on a command line, in a file, in the root shell's environment, or in a job log.
+- **Private key.** minikloud stores your private key (OpenSSH or PEM, with an optional
+  passphrase). A non-root user needs passwordless `sudo` to install k3s.
+
+Stored passwords, keys, and passphrases are encrypted with AES-256-GCM. The key is
+`$MINIKLOUD_DATA_DIR/secret.key` (generated on first start), kept apart from the database, so a
+copy of `minikloud.db` alone does not reveal them. **Back up `secret.key` with the database**;
+without it, stored credentials cannot be read. The API never returns a stored secret; to change
+it, enter a new one under "Change SSH login".
+
+- **Trust on first use.** The host key seen on the first successful connection is saved. A
+  different key later marks the node offline with a "host key changed" error until you choose
+  "Trust new host key" (only do that after rebuilding the machine).
+- **Health.** minikloud connects to every node each minute, runs a small POSIX `sh` script, and
+  records hostname, OS, kernel, architecture, CPU count, memory, and uptime.
+
+API (all require a session):
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/ssh-key` | minikloud public key and fingerprint |
+| `GET` | `/api/nodes` | List nodes |
+| `POST` | `/api/nodes` | Add a node (`name`, `host`, `port`, `username`, `auth_method`, and `password` / `private_key` + `passphrase` / one-time `install_password`) and check it |
+| `PUT` | `/api/nodes/{id}/auth` | Change the SSH login (same auth fields plus `username`) and check it |
+| `GET` | `/api/nodes/{id}` | Get a node |
+| `DELETE` | `/api/nodes/{id}` | Remove a node (the machine is not changed) |
+| `POST` | `/api/nodes/{id}/check` | Connect now and refresh facts |
+| `POST` | `/api/nodes/{id}/install-key` | Install the minikloud key using a one-time `password` |
+| `POST` | `/api/nodes/{id}/reset-host-key` | Forget the saved host key and trust the next one |
+
+## Clusters and k3s
+
+A cluster is a named group of nodes that run one k3s (Kubernetes) cluster. Each node belongs to
+at most one cluster.
+
+- **Roles are automatic.** Within a cluster, the first node you install k3s on becomes the
+  **server** (started with `--cluster-init`, so more servers can be added later). Every other
+  node joins it as an **agent**. Agents can be installed only after the server is installed.
+- **Node requirements.** Ubuntu with systemd, x86_64 or arm64, SSH as `root`, as a password
+  login (its password is used for `sudo`), or as a user with passwordless `sudo`. Agents must reach the server's SSH host on port 6443. If `ufw` is
+  active, minikloud opens the k3s ports.
+- **Install** runs the official `get.k3s.io` installer (stable channel) as a background job.
+  The job log streams to the UI; it never contains the join token or the kubeconfig.
+  Agents are marked installed only once the server reports them `Ready`.
+- **kubeconfig.** After the server is installed, minikloud stores its admin kubeconfig, with
+  the API address set to the server's host and the cluster/context named after the cluster.
+  Download it from the cluster page.
+- **Safety rails.** A node with k3s cannot be removed or moved to another cluster, a server
+  cannot be uninstalled while agents remain, and a cluster cannot be deleted while any of its
+  nodes has k3s. Jobs interrupted by a minikloud restart are marked failed; retry them.
+
+API (all require a session):
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/clusters` | List clusters |
+| `POST` | `/api/clusters` | Create a cluster (`name`) |
+| `GET` | `/api/clusters/{id}` | Cluster with its nodes and live Kubernetes node status |
+| `DELETE` | `/api/clusters/{id}` | Delete a cluster whose nodes have no k3s |
+| `GET` | `/api/clusters/{id}/kubeconfig` | Download the admin kubeconfig |
+| `PUT` | `/api/nodes/{id}/cluster` | Move a node into a cluster (`cluster_id`, or `null` to remove) |
+| `POST` | `/api/nodes/{id}/k3s/install` | Start installing k3s; returns a job |
+| `POST` | `/api/nodes/{id}/k3s/uninstall` | Start uninstalling k3s; returns a job |
+| `GET` | `/api/jobs/{id}` | Job status and log |
+
+## Testing against a real SSH server
+
+`go test ./...` uses an in-process fake SSH server. `internal/nodes/e2e_test.go` also checks
+the sudo-with-password path against a real sshd when `MK_E2E_SSH=host:port` is set; the server
+needs a user `deploy` with password `testpass123` whose `sudo` requires that password.

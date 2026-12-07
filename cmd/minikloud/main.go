@@ -1,0 +1,114 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"minikloud/internal/config"
+	"minikloud/internal/nodes"
+	"minikloud/internal/secrets"
+	"minikloud/internal/server"
+	"minikloud/internal/store"
+	"minikloud/web"
+)
+
+func main() {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	if err := run(logger); err != nil {
+		logger.Error("fatal", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(logger *slog.Logger) error {
+	cfg := config.Load()
+
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		return err
+	}
+	st, err := store.Open(cfg.DBPath())
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	generated, err := server.EnsureAdmin(ctx, st, cfg.AdminUsername, cfg.AdminPassword)
+	if err != nil {
+		return err
+	}
+	if generated != "" {
+		logger.Warn("created admin user with a generated password; change it or set MINIKLOUD_ADMIN_PASSWORD before first start",
+			"username", cfg.AdminUsername, "password", generated)
+	}
+
+	signer, err := nodes.LoadOrCreateKey(cfg.SSHKeyPath())
+	if err != nil {
+		return err
+	}
+	box, err := secrets.LoadOrCreate(cfg.SecretKeyPath())
+	if err != nil {
+		return err
+	}
+	nm := nodes.NewManager(st, signer, box, logger)
+	logger.Info("ssh identity", "fingerprint", nm.Fingerprint(), "path", cfg.SSHKeyPath())
+
+	if err := st.FailInterruptedJobs(ctx); err != nil {
+		return err
+	}
+
+	go purgeExpiredSessions(ctx, st, logger)
+	go nm.Run(ctx, time.Minute)
+
+	srv := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           server.New(cfg, st, nm, web.Dist(), logger),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	ln, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		return err
+	}
+	logger.Info("minikloud listening", "addr", ln.Addr().String(), "data_dir", cfg.DataDir)
+
+	errc := make(chan error, 1)
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errc <- err
+		}
+	}()
+
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return srv.Shutdown(shutdownCtx)
+}
+
+func purgeExpiredSessions(ctx context.Context, st *store.Store, logger *slog.Logger) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := st.DeleteExpiredSessions(ctx); err != nil {
+				logger.Error("purge expired sessions", "err", err)
+			}
+		}
+	}
+}
