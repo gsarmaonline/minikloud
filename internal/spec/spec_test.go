@@ -1,6 +1,7 @@
 package spec
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -191,5 +192,40 @@ func TestUnknownField(t *testing.T) {
 	_, err := Parse([]byte("name: shop\nextra: true\n"))
 	if err == nil {
 		t.Fatal("accepted an unknown field")
+	}
+}
+
+func TestDomains(t *testing.T) {
+	const base = `
+name: shop
+services:
+  web:
+    image: x
+    port: 80
+    domains: [%s]
+  other:
+    image: x
+    port: 81
+    domains: [%s]
+`
+	for _, tc := range []struct{ web, other, want string }{
+		{"shop.example.com", "api.example.com", ""},
+		{"Shop.example.com", "", "not a lowercase host name"},
+		{"localhost", "", "not a lowercase host name"},
+		{"a.example.com", "a.example.com", "used by services"},
+		{"-a.example.com", "", "not a lowercase host name"},
+	} {
+		s, err := Parse([]byte(fmt.Sprintf(base, tc.web, tc.other)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = s.Validate()
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%q %q: %v, want %q", tc.web, tc.other, err, tc.want)
+		}
+	}
+	s, _ := Parse([]byte("name: a\nservices:\n  w:\n    image: x\n    domains: [a.example.com]\n"))
+	if err := s.Validate(); err == nil || !strings.Contains(err.Error(), "no port") {
+		t.Errorf("domain without a port: %v", err)
 	}
 }

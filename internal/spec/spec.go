@@ -146,19 +146,22 @@ type Spec struct {
 // fields on Spec apply to every process; a service value wins when both set
 // the same name.
 type Service struct {
-	Image      string            `yaml:"image,omitempty"`
-	Command    []string          `yaml:"command,omitempty"`
-	Entrypoint []string          `yaml:"entrypoint,omitempty"`
-	Port       int               `yaml:"port,omitempty"`
-	Expose     []int             `yaml:"expose,omitempty"`
-	Health     *Health           `yaml:"health,omitempty"`
-	Replicas   int               `yaml:"replicas,omitempty"`
-	Size       Size              `yaml:"size,omitempty"`
-	Schedule   string            `yaml:"schedule,omitempty"`
-	DependsOn  []string          `yaml:"depends_on,omitempty"`
-	Config     map[string]string `yaml:"config,omitempty"`
-	Secrets    map[string]string `yaml:"secrets,omitempty"`
-	Files      []File            `yaml:"files,omitempty"`
+	Image      string   `yaml:"image,omitempty"`
+	Command    []string `yaml:"command,omitempty"`
+	Entrypoint []string `yaml:"entrypoint,omitempty"`
+	Port       int      `yaml:"port,omitempty"`
+	Expose     []int    `yaml:"expose,omitempty"`
+	// Domains are the host names that reach this web process from outside
+	// the cluster. They need DNS that points at the cluster's nodes.
+	Domains   []string          `yaml:"domains,omitempty"`
+	Health    *Health           `yaml:"health,omitempty"`
+	Replicas  int               `yaml:"replicas,omitempty"`
+	Size      Size              `yaml:"size,omitempty"`
+	Schedule  string            `yaml:"schedule,omitempty"`
+	DependsOn []string          `yaml:"depends_on,omitempty"`
+	Config    map[string]string `yaml:"config,omitempty"`
+	Secrets   map[string]string `yaml:"secrets,omitempty"`
+	Files     []File            `yaml:"files,omitempty"`
 }
 
 // Kind is the process kind implied by the fields that are set.
@@ -206,6 +209,7 @@ type Attachment struct {
 }
 
 var (
+	hostName = regexp.MustCompile(`^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z]([-a-z0-9]{0,61}[a-z0-9])?$`)
 	dnsLabel = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 	envName  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	majorNum = regexp.MustCompile(`^[0-9]+$`)
@@ -255,6 +259,15 @@ func (s Spec) Validate() error {
 		}
 	}
 	problems = append(problems, cycles(s.Services)...)
+	owner := map[string]string{}
+	for _, name := range names {
+		for _, d := range s.Services[name].Domains {
+			if prev, ok := owner[d]; ok {
+				problems = append(problems, fmt.Sprintf("domain %q is used by services %q and %q", d, prev, name))
+			}
+			owner[d] = name
+		}
+	}
 
 	attachments := make([]string, 0, len(s.Attachments))
 	for name := range s.Attachments {
@@ -329,6 +342,14 @@ func validateService(name string, svc Service) Problems {
 		}
 		if svc.Health.Path != "" && !strings.HasPrefix(svc.Health.Path, "/") {
 			problems = append(problems, prefix+fmt.Sprintf(" has health path %q", svc.Health.Path))
+		}
+	}
+	if len(svc.Domains) > 0 && svc.Port == 0 {
+		problems = append(problems, prefix+" has domains and no port")
+	}
+	for _, d := range svc.Domains {
+		if len(d) > 253 || !hostName.MatchString(d) {
+			problems = append(problems, prefix+fmt.Sprintf(" has domain %q, which is not a lowercase host name", d))
 		}
 	}
 	for _, f := range svc.Files {

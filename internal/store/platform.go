@@ -157,11 +157,12 @@ func (s *Store) StartPlatformJob(ctx context.Context, clusterID int64) (Job, err
 	return Job{ID: id, ClusterID: &clusterID, Kind: JobPlatformApply, Status: JobRunning, StartedAt: time.Unix(now, 0)}, nil
 }
 
-// LatestClusterJob returns the most recent cluster-wide job, or ErrNotFound.
+// LatestClusterJob returns the most recent platform job of a cluster, or
+// ErrNotFound.
 func (s *Store) LatestClusterJob(ctx context.Context, clusterID int64) (Job, error) {
 	var id int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT COALESCE(MAX(id), 0) FROM jobs WHERE cluster_id = ?`, clusterID).Scan(&id)
+		`SELECT COALESCE(MAX(id), 0) FROM jobs WHERE cluster_id = ? AND kind = ?`, clusterID, JobPlatformApply).Scan(&id)
 	if err != nil {
 		return Job{}, err
 	}

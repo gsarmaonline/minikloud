@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"minikloud/internal/config"
+	"minikloud/internal/deploy"
 	"minikloud/internal/nodes"
 	"minikloud/internal/platform"
 	"minikloud/internal/secrets"
@@ -66,13 +67,16 @@ func run(logger *slog.Logger) error {
 	if err := st.FailInterruptedJobs(ctx); err != nil {
 		return err
 	}
+	if err := st.FailInterruptedApps(ctx); err != nil {
+		return err
+	}
 
 	go purgeExpiredSessions(ctx, st, logger)
 	go nm.Run(ctx, time.Minute)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           server.New(cfg, st, nm, platform.NewEngine(st, nm, logger), web.Dist(), logger),
+		Handler:           server.New(cfg, st, nm, platform.NewEngine(st, nm, logger), deploy.NewEngine(st, nm, box, logger), web.Dist(), logger),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ln, err := net.Listen("tcp", cfg.Addr)

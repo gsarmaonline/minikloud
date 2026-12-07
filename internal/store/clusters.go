@@ -32,6 +32,7 @@ type Job struct {
 	ID         int64
 	NodeID     *int64
 	ClusterID  *int64
+	AppID      *int64
 	Kind       string
 	Status     string
 	Log        string
@@ -127,6 +128,13 @@ func (s *Store) DeleteCluster(ctx context.Context, id int64) error {
 	}
 	if busy > 0 {
 		return ErrClusterInUse
+	}
+	var apps int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM apps WHERE cluster_id = ?`, id).Scan(&apps); err != nil {
+		return err
+	}
+	if apps > 0 {
+		return &Precondition{Msg: "delete the apps of this cluster first"}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET cluster_id = NULL WHERE cluster_id = ?`, id); err != nil {
 		return err
@@ -347,11 +355,11 @@ func (s *Store) FailInterruptedJobs(ctx context.Context) error {
 
 func (s *Store) Job(ctx context.Context, id int64) (Job, error) {
 	var j Job
-	var nodeID, clusterID, finished sql.NullInt64
+	var nodeID, clusterID, appID, finished sql.NullInt64
 	var started int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, node_id, cluster_id, kind, status, log, error, started_at, finished_at FROM jobs WHERE id = ?`, id).
-		Scan(&j.ID, &nodeID, &clusterID, &j.Kind, &j.Status, &j.Log, &j.Error, &started, &finished)
+		`SELECT id, node_id, cluster_id, app_id, kind, status, log, error, started_at, finished_at FROM jobs WHERE id = ?`, id).
+		Scan(&j.ID, &nodeID, &clusterID, &appID, &j.Kind, &j.Status, &j.Log, &j.Error, &started, &finished)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Job{}, ErrNotFound
 	}
@@ -363,6 +371,9 @@ func (s *Store) Job(ctx context.Context, id int64) (Job, error) {
 	}
 	if clusterID.Valid {
 		j.ClusterID = &clusterID.Int64
+	}
+	if appID.Valid {
+		j.AppID = &appID.Int64
 	}
 	j.StartedAt = time.Unix(started, 0)
 	if finished.Valid {

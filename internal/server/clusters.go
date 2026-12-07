@@ -35,6 +35,7 @@ type clusterDetail struct {
 type jobView struct {
 	ID         int64      `json:"id"`
 	NodeID     *int64     `json:"node_id"`
+	AppID      *int64     `json:"app_id"`
 	Kind       string     `json:"kind"`
 	Status     string     `json:"status"`
 	Log        string     `json:"log"`
@@ -44,7 +45,7 @@ type jobView struct {
 }
 
 func toJobView(j store.Job) jobView {
-	return jobView{ID: j.ID, NodeID: j.NodeID, Kind: j.Kind, Status: j.Status, Log: j.Log,
+	return jobView{ID: j.ID, NodeID: j.NodeID, AppID: j.AppID, Kind: j.Kind, Status: j.Status, Log: j.Log,
 		Error: j.Error, StartedAt: j.StartedAt, FinishedAt: j.FinishedAt}
 }
 

@@ -1,0 +1,116 @@
+// Package deploy turns an app spec into Kubernetes objects and applies them
+// to a cluster.
+//
+// Each app gets a namespace, app-<name>. Processes become Deployments (web and
+// worker) and CronJobs, data attachments become StatefulSets with a volume,
+// and the release command becomes a Job that must succeed before the
+// processes change. Everything is applied through the cluster's k3s server
+// with kubectl, the way the platform bundle is.
+package deploy
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"minikloud/internal/spec"
+)
+
+// ErrInvalid is wrapped by errors caused by the spec, which the user can fix.
+var ErrInvalid = errors.New("invalid app")
+
+func invalid(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
+}
+
+// maxName keeps "app-" plus the name inside the 63 characters of a namespace.
+const maxName = 59
+
+// Namespace is where an app runs.
+func Namespace(app string) string { return "app-" + app }
+
+var nonIdent = regexp.MustCompile(`[^a-z0-9]+`)
+
+// Prepare returns the spec with the attachment settings the user left out
+// filled in: a user name, a database name, and a generated password where
+// the engine needs one. It never changes a value that is set, so preparing a
+// prepared spec returns it unchanged.
+func Prepare(s spec.Spec) (spec.Spec, error) {
+	if err := s.Validate(); err != nil {
+		return spec.Spec{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if len(s.Name) > maxName {
+		return spec.Spec{}, invalid("name %q is longer than %d characters", s.Name, maxName)
+	}
+	out := s
+	out.Attachments = make(map[string]spec.Attachment, len(s.Attachments))
+	for name, a := range s.Attachments {
+		if a.Engine == spec.EnginePostgres {
+			if a.Username == "" {
+				a.Username = "app"
+			}
+			if a.Database == "" {
+				a.Database = strings.Trim(nonIdent.ReplaceAllString(s.Name, "_"), "_")
+			}
+			if a.Password == "" {
+				pw, err := randomHex(24)
+				if err != nil {
+					return spec.Spec{}, err
+				}
+				a.Password = pw
+			}
+		}
+		out.Attachments[name] = a
+	}
+	return out, nil
+}
+
+func randomHex(n int) (string, error) {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// MergeSecrets fills the secret values and attachment passwords that next
+// leaves empty from prev. The public form of a spec has no secret values,
+// so an edited copy of it keeps the stored ones.
+func MergeSecrets(prev, next spec.Spec) spec.Spec {
+	fill := func(old, cur map[string]string) map[string]string {
+		if len(cur) == 0 {
+			return cur
+		}
+		out := make(map[string]string, len(cur))
+		for k, v := range cur {
+			if v == "" {
+				v = old[k]
+			}
+			out[k] = v
+		}
+		return out
+	}
+	next.Secrets = fill(prev.Secrets, next.Secrets)
+	if len(next.Services) > 0 {
+		svcs := make(map[string]spec.Service, len(next.Services))
+		for name, svc := range next.Services {
+			svc.Secrets = fill(prev.Services[name].Secrets, svc.Secrets)
+			svcs[name] = svc
+		}
+		next.Services = svcs
+	}
+	if len(next.Attachments) > 0 {
+		atts := make(map[string]spec.Attachment, len(next.Attachments))
+		for name, a := range next.Attachments {
+			if old, ok := prev.Attachments[name]; ok && a.Password == "" && old.Engine == a.Engine {
+				a.Password = old.Password
+			}
+			atts[name] = a
+		}
+		next.Attachments = atts
+	}
+	return next
+}

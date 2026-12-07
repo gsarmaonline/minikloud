@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"minikloud/internal/config"
+	"minikloud/internal/deploy"
 	"minikloud/internal/nodes"
 	"minikloud/internal/platform"
 	"minikloud/internal/store"
@@ -20,13 +21,14 @@ type Server struct {
 	store    *store.Store
 	nodes    *nodes.Manager
 	platform *platform.Engine
+	deploy   *deploy.Engine
 	logger   *slog.Logger
 }
 
 // New returns the HTTP handler: JSON API under /api/, and the SPA for
 // everything else.
-func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Engine, dist fs.FS, logger *slog.Logger) http.Handler {
-	s := &Server{cfg: cfg, store: st, nodes: nm, platform: pe, logger: logger}
+func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Engine, de *deploy.Engine, dist fs.FS, logger *slog.Logger) http.Handler {
+	s := &Server{cfg: cfg, store: st, nodes: nm, platform: pe, deploy: de, logger: logger}
 
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/health", health)
@@ -55,6 +57,16 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("GET /api/clusters/{id}/platform", s.requireAuth(s.getPlatform))
 	api.HandleFunc("PUT /api/clusters/{id}/platform/addons", s.requireAuth(s.setPlatformAddons))
 	api.HandleFunc("POST /api/clusters/{id}/platform/apply", s.requireAuth(s.applyPlatform))
+	api.HandleFunc("GET /api/clusters/{id}/platform/health", s.requireAuth(s.platformHealth))
+
+	api.HandleFunc("POST /api/compose/import", s.requireAuth(s.importCompose))
+	api.HandleFunc("GET /api/apps", s.requireAuth(s.listApps))
+	api.HandleFunc("POST /api/apps", s.requireAuth(s.createApp))
+	api.HandleFunc("GET /api/apps/{id}", s.requireAuth(s.getApp))
+	api.HandleFunc("PUT /api/apps/{id}/spec", s.requireAuth(s.updateAppSpec))
+	api.HandleFunc("POST /api/apps/{id}/deploy", s.requireAuth(s.deployApp))
+	api.HandleFunc("GET /api/apps/{id}/status", s.requireAuth(s.appStatus))
+	api.HandleFunc("DELETE /api/apps/{id}", s.requireAuth(s.deleteApp))
 
 	api.HandleFunc("GET /api/jobs/{id}", s.requireAuth(s.getJob))
 	api.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {

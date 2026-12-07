@@ -11,6 +11,7 @@ import (
 	"testing/fstest"
 
 	"minikloud/internal/config"
+	"minikloud/internal/deploy"
 	"minikloud/internal/nodes"
 	"minikloud/internal/platform"
 	"minikloud/internal/secrets"
@@ -34,7 +35,7 @@ func newTestServer(t *testing.T, dist fstest.MapFS) (http.Handler, *store.Store)
 		t.Fatal(err)
 	}
 	nm := nodes.NewManager(st, signer, box, logger)
-	h := New(config.Config{}, st, nm, platform.NewEngine(st, nm, logger), dist, logger)
+	h := New(config.Config{}, st, nm, platform.NewEngine(st, nm, logger), deploy.NewEngine(st, nm, box, logger), dist, logger)
 	return h, st
 }
 
