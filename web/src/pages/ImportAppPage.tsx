@@ -1,8 +1,10 @@
 import {
+  ActionIcon,
   Alert,
   Badge,
   Button,
   Card,
+  FileInput,
   Group,
   List,
   Select,
@@ -12,7 +14,7 @@ import {
   TextInput,
   Title,
 } from '@mantine/core'
-import { IconArrowLeft } from '@tabler/icons-react'
+import { IconArrowLeft, IconX } from '@tabler/icons-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
@@ -88,6 +90,9 @@ export function ImportAppPage() {
   const [name, setName] = useState('')
   const [file, setFile] = useState('')
   const [dotenv, setDotenv] = useState('')
+  // Files the compose file refers to: env files, extended files, bind-mounted
+  // config. The path is relative to the compose file, as it is written there.
+  const [extras, setExtras] = useState<{ path: string; content: string }[]>([])
   const [result, setResult] = useState<ComposeImport | null>(null)
   const [spec, setSpec] = useState('')
   const [clusterId, setClusterId] = useState<string | null>(null)
@@ -98,6 +103,7 @@ export function ImportAppPage() {
         name: name.trim() || undefined,
         files: [{ name: 'compose.yaml', content: file }],
         env: dotenv.trim() ? parseEnv(dotenv) : undefined,
+        extra: extras.length > 0 ? Object.fromEntries(extras.map((x) => [x.path.trim(), x.content])) : undefined,
       },
       {
         onSuccess: (r) => {
@@ -155,10 +161,51 @@ export function ImportAppPage() {
               value={dotenv}
               onChange={(e) => setDotenv(e.currentTarget.value)}
             />
-            <Text size="xs" c="dimmed">
-              Files the compose file refers to, such as env files and bind-mounted config, are not uploaded here.
-              The review lists what it could not read.
-            </Text>
+            <Stack gap="xs">
+              <FileInput
+                label="Other files"
+                description="Files the compose file refers to: env_file, extends, and bind-mounted config. Text files only."
+                placeholder="Choose files"
+                multiple
+                clearable
+                value={[]}
+                onChange={async (files) => {
+                  const read = await Promise.all(files.map(async (f) => ({ path: f.name, content: await f.text() })))
+                  setExtras((prev) => [...prev, ...read])
+                }}
+              />
+              {extras.map((x, i) => (
+                <Group key={i} gap="xs" wrap="nowrap" align="flex-end">
+                  <TextInput
+                    label={i === 0 ? 'Path in the compose file' : undefined}
+                    aria-label="Path in the compose file"
+                    style={{ flex: 1 }}
+                    value={x.path}
+                    onChange={(e) =>
+                      setExtras((prev) => prev.map((y, j) => (j === i ? { ...y, path: e.currentTarget.value } : y)))
+                    }
+                    description={i === 0 ? undefined : undefined}
+                  />
+                  <Text size="xs" c="dimmed" w={70} ta="right">
+                    {x.content.length} chars
+                  </Text>
+                  <ActionIcon
+                    variant="subtle"
+                    color="gray"
+                    aria-label={`Remove ${x.path}`}
+                    onClick={() => setExtras((prev) => prev.filter((_, j) => j !== i))}
+                  >
+                    <IconX size={16} />
+                  </ActionIcon>
+                </Group>
+              ))}
+              {extras.length > 0 && (
+                <Text size="xs" c="dimmed">
+                  Set each path to exactly how the compose file writes it, for example <code>./config/app.conf</code>
+                  . The review lists anything it still could not read.
+                </Text>
+              )}
+            </Stack>
             <Group justify="flex-end">
               <Button onClick={convert} loading={importer.isPending} disabled={file.trim() === ''}>
                 Convert

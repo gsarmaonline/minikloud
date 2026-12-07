@@ -94,5 +94,14 @@ export function useSetPlatformAddons(clusterId: number) {
     onSuccess: (p) => qc.setQueryData(['clusters', clusterId, 'platform'], p),
   })
 }
+export function useSetTLS(clusterId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ email, staging }: { email: string; staging: boolean }) =>
+      api.setTLS(clusterId, email, staging),
+    onError: notifyError,
+    onSuccess: (p) => qc.setQueryData(['clusters', clusterId, 'platform'], p),
+  })
+}
 export const useApplyPlatform = (clusterId: number) =>
   usePlatformMutation(clusterId, () => api.applyPlatform(clusterId))

@@ -137,6 +137,7 @@ func TestPlanActions(t *testing.T) {
 		"cert-manager":              ActionUpdate,
 		"victoria-logs":             ActionRemove,
 		"victoria-metrics":          ActionAbsent,
+		"letsencrypt":               ActionAbsent,
 		"grafana":                   ActionInstall,
 		"buildkit":                  ActionInstall,
 		"system-upgrade-controller": ActionInstall,
@@ -351,5 +352,32 @@ func TestDiskCheckScript(t *testing.T) {
 	}
 	if out := run("30720"); out != "" {
 		t.Fatalf("warning at 30 GB: %q", out)
+	}
+}
+
+// The cleanup deletes what the cluster lists as evicted, in every namespace
+// it is given. kq is replaced by a function, so no cluster is needed.
+func TestCleanEvictedScript(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh")
+	}
+	script := cleanEvictedScript([]string{"argocd", "zot"})
+	// Run the real script with its kubectl wrapper swapped for a fake.
+	script = strings.Replace(script, `kq() { k3s kubectl "$@" </dev/null; }`,
+		`kq() { if [ "$3" = get ]; then echo "old-pod"; else echo "kubectl $*"; fi; }`, 1)
+	cmd := exec.Command(sh, "-s")
+	cmd.Stdin = strings.NewReader(script)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{"kubectl -n argocd delete pod old-pod", "kubectl -n zot delete pod old-pod"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("no %q in:\n%s", want, out)
+		}
+	}
+	if !strings.Contains(script, `.status.reason=="Evicted"`) {
+		t.Error("the script does not select evicted pods")
 	}
 }

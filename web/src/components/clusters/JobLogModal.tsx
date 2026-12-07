@@ -10,6 +10,8 @@ const titles: Record<string, string> = {
   'k3s-uninstall': 'Uninstall k3s',
   'platform-apply': 'Apply platform',
   'app-deploy': 'Deploy app',
+  'app-backup': 'Back up',
+  'app-restore': 'Restore from backup',
 }
 
 export function JobLogModal({

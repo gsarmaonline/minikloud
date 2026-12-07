@@ -1,11 +1,13 @@
 import { Alert, Button, Card, Group, Loader, Stack, Text, Textarea, Title } from '@mantine/core'
 import { modals } from '@mantine/modals'
 import { IconArrowLeft, IconFileText, IconRocket, IconTrash } from '@tabler/icons-react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { useApp, useAppStatus, useDeleteApp, useDeployApp, useUpdateAppSpec } from '../apps'
 import { AppStatusBadge } from '../components/apps/AppStatusBadge'
+import { BackupsCard } from '../components/apps/BackupsCard'
 import { WorkloadTable } from '../components/apps/WorkloadTable'
 import { JobLogModal } from '../components/clusters/JobLogModal'
 import { formatRelative } from '../format'
@@ -13,6 +15,7 @@ import { formatRelative } from '../format'
 export function AppDetailPage() {
   const id = Number(useParams().id)
   const navigate = useNavigate()
+  const qc = useQueryClient()
   const { data: app, isPending, isError, error } = useApp(id)
   const live = app !== undefined && app.status !== 'draft'
   const status = useAppStatus(id, live)
@@ -150,6 +153,8 @@ export function AppDetailPage() {
         </Card>
       )}
 
+      <BackupsCard app={app} onShowLog={setJobId} />
+
       <Card withBorder padding="lg">
         <Stack>
           <div>
@@ -182,7 +187,15 @@ export function AppDetailPage() {
         </Stack>
       </Card>
 
-      <JobLogModal jobId={jobId} nodeName={app.name} onClose={() => setJobId(null)} />
+      <JobLogModal
+        jobId={jobId}
+        nodeName={app.name}
+        onClose={() => {
+          setJobId(null)
+          // A backup or restore may have finished while the log was open.
+          qc.invalidateQueries({ queryKey: ['apps', id] })
+        }}
+      />
     </Stack>
   )
 }

@@ -46,6 +46,18 @@ type Component struct {
 	// Exactly one of Helm and Manifest is set.
 	Helm     *Helm
 	Manifest string // file name under manifests/
+	// Template makes the manifest a text/template that runs with Settings.
+	Template bool
+
+	// When makes a required component depend on a setting of the cluster:
+	// "acme" means the cluster has a Let's Encrypt email.
+	When string
+	// KeepNamespace leaves the namespace alone when the component is
+	// removed, because it is shared with another component.
+	KeepNamespace bool
+	// WaitFor is a kubectl resource, such as clusterissuer/letsencrypt, that
+	// must be Ready before the component counts as healthy.
+	WaitFor string
 }
 
 // Helm is a chart from a Helm repository.
@@ -60,6 +72,10 @@ type Helm struct {
 // Settings is what a values template can see.
 type Settings struct {
 	enabled map[string]bool
+	// ACMEEmail is the Let's Encrypt contact of the cluster; ACMEStaging
+	// selects the staging service.
+	ACMEEmail   string
+	ACMEStaging bool
 }
 
 // On reports whether a component is part of the cluster's desired state.
@@ -77,7 +93,7 @@ func (b Bundle) Lookup(name string) (Component, bool) {
 
 // Current is the bundle minikloud applies.
 var Current = Bundle{
-	Version: "2026.12.1",
+	Version: "2026.12.2",
 	Components: []Component{
 		{
 			Name:        "cert-manager",
@@ -112,6 +128,18 @@ dex:
   enabled: false
 `,
 			},
+		},
+		{
+			Name:          "letsencrypt",
+			Title:         "Let's Encrypt issuer",
+			Description:   "Issues free TLS certificates for app domains. Installed when a contact email is set.",
+			When:          "acme",
+			Namespace:     "cert-manager",
+			KeepNamespace: true,
+			Version:       "1",
+			Manifest:      "letsencrypt.yaml",
+			Template:      true,
+			WaitFor:       "clusterissuer/letsencrypt",
 		},
 		{
 			Name:        "system-upgrade-controller",

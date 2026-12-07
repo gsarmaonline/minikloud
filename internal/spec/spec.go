@@ -206,6 +206,45 @@ type Attachment struct {
 	Username string `yaml:"username,omitempty"`
 	Password string `yaml:"password,omitempty"`
 	Database string `yaml:"database,omitempty"`
+	// Backup tunes the scheduled backup. Without it, a Postgres or Redis
+	// attachment is backed up every night and the last 7 backups are kept.
+	Backup *Backup `yaml:"backup,omitempty"`
+}
+
+// Backup defaults, used where an attachment does not set them.
+const (
+	DefaultBackupSchedule = "0 2 * * *"
+	DefaultBackupKeep     = 7
+	maxBackupKeep         = 365
+)
+
+// Backup is the backup policy of one attachment. Backups are files on a
+// volume in the app's namespace, so they are deleted with the app.
+type Backup struct {
+	// Schedule is a five-field cron expression in UTC.
+	Schedule string `yaml:"schedule,omitempty"`
+	// Keep is how many backups to keep; the oldest are deleted.
+	Keep int `yaml:"keep,omitempty"`
+	// Off turns scheduled backups off for this attachment.
+	Off bool `yaml:"off,omitempty"`
+}
+
+// BackupPolicy is the schedule and retention an attachment runs with, and
+// whether it is backed up at all. Only engines minikloud can create are.
+func (a Attachment) BackupPolicy() (schedule string, keep int, on bool) {
+	if !a.Engine.Provisionable() || (a.Backup != nil && a.Backup.Off) {
+		return "", 0, false
+	}
+	schedule, keep = DefaultBackupSchedule, DefaultBackupKeep
+	if a.Backup != nil {
+		if a.Backup.Schedule != "" {
+			schedule = a.Backup.Schedule
+		}
+		if a.Backup.Keep > 0 {
+			keep = a.Backup.Keep
+		}
+	}
+	return schedule, keep, true
 }
 
 var (
@@ -281,6 +320,14 @@ func (s Spec) Validate() error {
 		}
 		if !a.Engine.known() {
 			problems = append(problems, fmt.Sprintf("attachment %q has unknown engine %q", name, a.Engine))
+		}
+		if b := a.Backup; b != nil {
+			if b.Schedule != "" && !validCron(b.Schedule) {
+				problems = append(problems, fmt.Sprintf("attachment %q has backup schedule %q", name, b.Schedule))
+			}
+			if b.Keep < 0 || b.Keep > maxBackupKeep {
+				problems = append(problems, fmt.Sprintf("attachment %q keeps %d backups; use 1 to %d", name, b.Keep, maxBackupKeep))
+			}
 		}
 		if a.Version != "" && !majorNum.MatchString(a.Version) {
 			problems = append(problems, fmt.Sprintf("attachment %q version %q is not a major version", name, a.Version))

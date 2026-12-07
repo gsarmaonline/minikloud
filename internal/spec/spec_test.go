@@ -229,3 +229,38 @@ services:
 		t.Errorf("domain without a port: %v", err)
 	}
 }
+
+func TestBackupPolicy(t *testing.T) {
+	parse := func(text string) Spec {
+		t.Helper()
+		s, err := Parse([]byte("name: a\nattachments:\n  db:\n    engine: postgres\n    version: \"16\"\n" + text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	sched, keep, on := parse("").Attachments["db"].BackupPolicy()
+	if sched != DefaultBackupSchedule || keep != DefaultBackupKeep || !on {
+		t.Fatalf("defaults: %q %d %v", sched, keep, on)
+	}
+	sched, keep, on = parse("    backup:\n      schedule: \"30 4 * * 1\"\n      keep: 3\n").Attachments["db"].BackupPolicy()
+	if sched != "30 4 * * 1" || keep != 3 || !on {
+		t.Fatalf("custom: %q %d %v", sched, keep, on)
+	}
+	if _, _, on := parse("    backup:\n      off: true\n").Attachments["db"].BackupPolicy(); on {
+		t.Fatal("off was ignored")
+	}
+	if _, _, on := (Attachment{Engine: EngineMySQL}).BackupPolicy(); on {
+		t.Fatal("an engine minikloud cannot create is backed up")
+	}
+	for _, bad := range []string{"    backup:\n      schedule: nightly\n", "    backup:\n      keep: -1\n", "    backup:\n      keep: 400\n"} {
+		if err := parse(bad).Validate(); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	// A spec with a backup block survives a round trip.
+	out, err := Marshal(parse("    backup:\n      keep: 3\n"))
+	if err != nil || !strings.Contains(string(out), "keep: 3") {
+		t.Fatalf("marshal: %v\n%s", err, out)
+	}
+}

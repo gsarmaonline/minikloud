@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"regexp"
+	"strings"
 
 	"minikloud/internal/platform"
 	"minikloud/internal/store"
@@ -20,6 +22,9 @@ type componentView struct {
 	// Installed is the recorded version; empty when not installed.
 	Installed string          `json:"installed"`
 	Action    platform.Action `json:"action"`
+	// Conditional components are installed only while a cluster setting,
+	// such as the certificate email, is set.
+	Conditional bool `json:"conditional"`
 }
 
 type platformView struct {
@@ -31,6 +36,10 @@ type platformView struct {
 	// Ready is false until the cluster has a healthy k3s server.
 	Ready   bool     `json:"ready"`
 	LastJob *jobView `json:"last_job"`
+	// ACMEEmail is the Let's Encrypt contact; empty means apps are served
+	// over HTTP only.
+	ACMEEmail   string `json:"acme_email"`
+	ACMEStaging bool   `json:"acme_staging"`
 }
 
 func (s *Server) platformView(r *http.Request, clusterID int64) (platformView, error) {
@@ -48,13 +57,14 @@ func (s *Server) platformView(r *http.Request, clusterID int64) (platformView, e
 		v.Components = append(v.Components, componentView{
 			Name: st.Name, Title: st.Title, Description: st.Description, Optional: st.Optional,
 			Enabled: st.Enabled, Namespace: st.Namespace, Version: st.Version,
-			Installed: st.Installed, Action: st.Action,
+			Installed: st.Installed, Action: st.Action, Conditional: st.When != "",
 		})
 	}
 	c, err := s.store.Cluster(ctx, clusterID)
 	if err != nil {
 		return platformView{}, err
 	}
+	v.ACMEEmail, v.ACMEStaging = c.ACMEEmail, c.ACMEStaging
 	if server, err := s.nodes.ServerNode(ctx, c); err == nil {
 		v.Ready = server.K3sStatus == store.K3sInstalled
 	}
@@ -117,4 +127,37 @@ func (s *Server) applyPlatform(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logger.Info("platform apply started", "cluster", id, "job", job.ID)
 	writeJSON(w, http.StatusAccepted, toJobView(job))
+}
+
+var emailRe = regexp.MustCompile(`^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$`)
+
+// setTLS sets the Let's Encrypt contact of a cluster. It changes the desired
+// state only: the issuer appears in the platform plan, and apps get
+// certificates when the platform is applied and they are deployed again.
+func (s *Server) setTLS(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Email   string `json:"email"`
+		Staging bool   `json:"staging"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	req.Email = strings.TrimSpace(req.Email)
+	if req.Email != "" && (len(req.Email) > 254 || !emailRe.MatchString(req.Email)) {
+		writeError(w, http.StatusBadRequest, "enter an email address, or leave it empty to turn TLS off")
+		return
+	}
+	if s.nodeErr(w, "set tls", s.store.SetClusterTLS(r.Context(), id, req.Email, req.Staging && req.Email != "")) {
+		return
+	}
+	v, err := s.platformView(r, id)
+	if s.nodeErr(w, "get platform", err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
 }

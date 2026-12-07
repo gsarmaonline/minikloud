@@ -50,7 +50,7 @@ func (e *Engine) Plan(ctx context.Context, clusterID int64) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	return e.bundle.MakePlan(c.PlatformBundle, addons, installed)
+	return e.bundle.MakePlanFor(c.PlatformBundle, addons, TLS{Email: c.ACMEEmail, Staging: c.ACMEStaging}, installed)
 }
 
 // SetAddons chooses the optional components of a cluster. It changes the
@@ -118,5 +118,14 @@ func (e *Engine) apply(ctx context.Context, log io.Writer, clusterID int64, plan
 			return err
 		}
 	}
+	// Evicted pods from an earlier disk-pressure episode only add noise. This
+	// is housekeeping: a failure to clean up does not fail the apply.
+	var namespaces []string
+	for _, s := range plan.Steps {
+		if s.Enabled && !slices.Contains(namespaces, s.Namespace) {
+			namespaces = append(namespaces, s.Namespace)
+		}
+	}
+	_ = e.runner.RunOnServer(ctx, clusterID, cleanEvictedScript(namespaces), log)
 	return e.store.SetPlatformBundle(ctx, clusterID, plan.Bundle)
 }

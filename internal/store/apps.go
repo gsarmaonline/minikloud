@@ -8,8 +8,12 @@ import (
 	"time"
 )
 
-// JobAppDeploy is the kind of a job that deploys an app.
-const JobAppDeploy = "app-deploy"
+// Kinds of job that run against an app.
+const (
+	JobAppDeploy  = "app-deploy"
+	JobAppBackup  = "app-backup"
+	JobAppRestore = "app-restore"
+)
 
 // App statuses.
 const (
@@ -135,6 +139,17 @@ func affected(res sql.Result, err error) error {
 // k3s server, and one job runs per cluster at a time (a platform apply
 // included). The app is marked as deploying in the same step.
 func (s *Store) StartAppJob(ctx context.Context, appID int64) (Job, error) {
+	return s.startAppJob(ctx, appID, JobAppDeploy, true)
+}
+
+// StartAppOp creates a job that works on a deployed app without changing its
+// status: a backup or a restore. The same cluster rules apply, and the app
+// must have been deployed.
+func (s *Store) StartAppOp(ctx context.Context, appID int64, kind string) (Job, error) {
+	return s.startAppJob(ctx, appID, kind, false)
+}
+
+func (s *Store) startAppJob(ctx context.Context, appID int64, kind string, deploying bool) (Job, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Job{}, err
@@ -144,6 +159,12 @@ func (s *Store) StartAppJob(ctx context.Context, appID int64) (Job, error) {
 	app, err := scanApp(tx.QueryRowContext(ctx, `SELECT `+appColumns+` FROM apps WHERE id = ?`, appID))
 	if err != nil {
 		return Job{}, err
+	}
+	if !deploying && app.DeployedAt == nil {
+		return Job{}, &Precondition{Msg: "the app has not been deployed yet"}
+	}
+	if !deploying && app.Status == AppDeploying {
+		return Job{}, &Precondition{Msg: "the app is being deployed; wait for that to finish"}
 	}
 	c, err := scanCluster(tx.QueryRowContext(ctx, `SELECT `+clusterColumns+` FROM clusters WHERE id = ?`, app.ClusterID))
 	if err != nil {
@@ -174,7 +195,7 @@ func (s *Store) StartAppJob(ctx context.Context, appID int64) (Job, error) {
 	now := time.Now().Unix()
 	res, err := tx.ExecContext(ctx,
 		`INSERT INTO jobs (cluster_id, app_id, kind, status, started_at) VALUES (?, ?, ?, ?, ?)`,
-		c.ID, appID, JobAppDeploy, JobRunning, now)
+		c.ID, appID, kind, JobRunning, now)
 	if err != nil {
 		return Job{}, err
 	}
@@ -182,13 +203,15 @@ func (s *Store) StartAppJob(ctx context.Context, appID int64) (Job, error) {
 	if err != nil {
 		return Job{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE apps SET status = ? WHERE id = ?`, AppDeploying, appID); err != nil {
-		return Job{}, err
+	if deploying {
+		if _, err := tx.ExecContext(ctx, `UPDATE apps SET status = ? WHERE id = ?`, AppDeploying, appID); err != nil {
+			return Job{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return Job{}, err
 	}
-	return Job{ID: id, ClusterID: &c.ID, AppID: &appID, Kind: JobAppDeploy, Status: JobRunning,
+	return Job{ID: id, ClusterID: &c.ID, AppID: &appID, Kind: kind, Status: JobRunning,
 		StartedAt: time.Unix(now, 0)}, nil
 }
 

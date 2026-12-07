@@ -19,6 +19,10 @@ type Cluster struct {
 	CreatedAt    time.Time
 	// PlatformBundle is the bundle version last applied completely.
 	PlatformBundle string
+	// ACMEEmail turns on TLS for app domains; ACMEStaging uses the Let's
+	// Encrypt staging service, whose certificates browsers do not trust.
+	ACMEEmail   string
+	ACMEStaging bool
 }
 
 // Job statuses.
@@ -53,13 +57,13 @@ type Precondition struct{ Msg string }
 
 func (p *Precondition) Error() string { return p.Msg }
 
-const clusterColumns = `id, name, token, kubeconfig, server_node_id, created_at, platform_bundle`
+const clusterColumns = `id, name, token, kubeconfig, server_node_id, created_at, platform_bundle, acme_email, acme_staging`
 
 func scanCluster(row interface{ Scan(...any) error }) (Cluster, error) {
 	var c Cluster
 	var server sql.NullInt64
-	var created int64
-	if err := row.Scan(&c.ID, &c.Name, &c.Token, &c.Kubeconfig, &server, &created, &c.PlatformBundle); err != nil {
+	var created, staging int64
+	if err := row.Scan(&c.ID, &c.Name, &c.Token, &c.Kubeconfig, &server, &created, &c.PlatformBundle, &c.ACMEEmail, &staging); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Cluster{}, ErrNotFound
 		}
@@ -69,6 +73,7 @@ func scanCluster(row interface{ Scan(...any) error }) (Cluster, error) {
 		c.ServerNodeID = &server.Int64
 	}
 	c.CreatedAt = time.Unix(created, 0)
+	c.ACMEStaging = staging != 0
 	return c, nil
 }
 
@@ -399,4 +404,16 @@ func (s *Store) LatestJobIDs(ctx context.Context) (map[int64]int64, error) {
 		out[n] = j
 	}
 	return out, rows.Err()
+}
+
+// SetClusterTLS sets the Let's Encrypt contact of a cluster. An empty email
+// turns TLS off. Nothing changes on the cluster until the platform is
+// applied.
+func (s *Store) SetClusterTLS(ctx context.Context, clusterID int64, email string, staging bool) error {
+	flag := 0
+	if staging {
+		flag = 1
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE clusters SET acme_email = ?, acme_staging = ? WHERE id = ?`, email, flag, clusterID)
+	return affected(res, err)
 }

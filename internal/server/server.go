@@ -56,6 +56,7 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("GET /api/clusters/{id}/kubeconfig", s.requireAuth(s.clusterKubeconfig))
 	api.HandleFunc("GET /api/clusters/{id}/platform", s.requireAuth(s.getPlatform))
 	api.HandleFunc("PUT /api/clusters/{id}/platform/addons", s.requireAuth(s.setPlatformAddons))
+	api.HandleFunc("PUT /api/clusters/{id}/tls", s.requireAuth(s.setTLS))
 	api.HandleFunc("POST /api/clusters/{id}/platform/apply", s.requireAuth(s.applyPlatform))
 	api.HandleFunc("GET /api/clusters/{id}/platform/health", s.requireAuth(s.platformHealth))
 
@@ -65,6 +66,9 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("GET /api/apps/{id}", s.requireAuth(s.getApp))
 	api.HandleFunc("PUT /api/apps/{id}/spec", s.requireAuth(s.updateAppSpec))
 	api.HandleFunc("POST /api/apps/{id}/deploy", s.requireAuth(s.deployApp))
+	api.HandleFunc("GET /api/apps/{id}/backups", s.requireAuth(s.listBackups))
+	api.HandleFunc("POST /api/apps/{id}/backups", s.requireAuth(s.backupNow))
+	api.HandleFunc("POST /api/apps/{id}/backups/restore", s.requireAuth(s.restoreBackup))
 	api.HandleFunc("GET /api/apps/{id}/status", s.requireAuth(s.appStatus))
 	api.HandleFunc("DELETE /api/apps/{id}", s.requireAuth(s.deleteApp))
 

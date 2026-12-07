@@ -87,6 +87,8 @@ export type PlatformComponent = {
   /** Recorded version; empty when not installed. */
   installed: string
   action: PlatformAction
+  /** Installed only while a cluster setting, such as the certificate email, is set. */
+  conditional: boolean
 }
 
 export type Platform = {
@@ -98,6 +100,9 @@ export type Platform = {
   unknown: string[]
   ready: boolean
   last_job: Job | null
+  /** Let's Encrypt contact; empty means apps are served over HTTP only. */
+  acme_email: string
+  acme_staging: boolean
 }
 
 export type Workload = {
@@ -161,6 +166,18 @@ export type App = {
   problem?: string
   last_job_id?: number | null
 }
+
+export type BackupSetting = {
+  attachment: string
+  engine: string
+  enabled: boolean
+  schedule?: string
+  keep?: number
+}
+
+export type BackupFile = { attachment: string; name: string; size: number; taken_at: string }
+
+export type Backups = { settings: BackupSetting[]; backups: BackupFile[]; error?: string }
 
 export type AppWorkloads = { workloads: Workload[]; error?: string }
 
@@ -256,6 +273,8 @@ export const api = {
     request<Platform>('PUT', `/api/clusters/${clusterId}/platform/addons`, { addons }),
   applyPlatform: (clusterId: number) =>
     request<Job>('POST', `/api/clusters/${clusterId}/platform/apply`, {}),
+  setTLS: (clusterId: number, email: string, staging: boolean) =>
+    request<Platform>('PUT', `/api/clusters/${clusterId}/tls`, { email, staging }),
   platformHealth: (clusterId: number) =>
     request<PlatformHealth>('GET', `/api/clusters/${clusterId}/platform/health`),
 
@@ -267,5 +286,10 @@ export const api = {
   updateAppSpec: (id: number, spec: string) => request<App>('PUT', `/api/apps/${id}/spec`, { spec }),
   deployApp: (id: number) => request<Job>('POST', `/api/apps/${id}/deploy`, {}),
   appStatus: (id: number) => request<AppWorkloads>('GET', `/api/apps/${id}/status`),
+  backups: (id: number) => request<Backups>('GET', `/api/apps/${id}/backups`),
+  backupNow: (id: number, attachment: string) =>
+    request<Job>('POST', `/api/apps/${id}/backups`, { attachment }),
+  restoreBackup: (id: number, attachment: string, file: string) =>
+    request<Job>('POST', `/api/apps/${id}/backups/restore`, { attachment, file }),
   deleteApp: (id: number) => request<void>('DELETE', `/api/apps/${id}`),
 }

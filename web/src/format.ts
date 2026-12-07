@@ -9,6 +9,13 @@ export function formatDisk(freeMb?: number, totalMb?: number) {
   return `${gb(freeMb ?? 0)} free of ${gb(totalMb)}`
 }
 
+export function formatBytes(n: number) {
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
+  return `${(n / 1024 / 1024 / 1024).toFixed(1)} GB`
+}
+
 export function formatUptime(s?: number) {
   if (!s) return undefined
   const d = Math.floor(s / 86400)

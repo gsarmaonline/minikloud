@@ -23,8 +23,10 @@ const (
 	roleProcess = "process" // Deployments, CronJobs and their Services
 	roleConfig  = "config"  // ConfigMaps and Secrets of the processes
 	roleData    = "data"    // attachments: never pruned
+	roleBackup  = "backup"  // backup CronJobs: removed when the policy is
 
-	dataVolume = "5Gi"
+	dataVolume   = "5Gi"
+	backupVolume = "5Gi"
 )
 
 type obj = map[string]any
@@ -57,6 +59,21 @@ type Plan struct {
 // Render builds the plan for a prepared spec. It refuses a spec that is not
 // ready to deploy.
 func Render(s spec.Spec) (Plan, error) {
+	return RenderWith(s, Options{})
+}
+
+// Options are the settings of the cluster an app is rendered for.
+type Options struct {
+	// TLS asks for a certificate for every domain, from the cluster's
+	// letsencrypt issuer.
+	TLS bool
+}
+
+// IssuerName is the cert-manager ClusterIssuer the platform installs.
+const IssuerName = "letsencrypt"
+
+// RenderWith is Render for a cluster with its own settings.
+func RenderWith(s spec.Spec, opts Options) (Plan, error) {
 	if err := s.Ready(); err != nil {
 		return Plan{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
@@ -87,7 +104,7 @@ func Render(s spec.Spec) (Plan, error) {
 		}
 	}
 
-	r := &renderer{s: s, ns: Namespace(s.Name), keep: map[string][]string{}}
+	r := &renderer{s: s, ns: Namespace(s.Name), keep: map[string][]string{}, tls: opts.TLS}
 	var base []obj
 	base = append(base, obj{
 		"apiVersion": "v1", "kind": "Namespace",
@@ -179,6 +196,7 @@ type renderer struct {
 	keep      map[string][]string
 	appConfig bool
 	appSecret bool
+	tls       bool
 }
 
 func (r *renderer) labels(role string, extra map[string]string) obj {
@@ -293,7 +311,75 @@ func (r *renderer) attachment(name string, a spec.Attachment) ([]obj, map[string
 				},
 			}},
 		}}
-	return []obj{secret, service, set}, vars
+	out := []obj{secret, service, set}
+	if schedule, keep, on := a.BackupPolicy(); on {
+		out = append(out, r.backupObjects(name, a, schedule, keep)...)
+	}
+	return out, vars
+}
+
+// backupObjects is the volume that holds the backups of an attachment and
+// the CronJob that writes them. The volume is not pruned with the CronJob:
+// turning the schedule off keeps the backups already taken.
+func (r *renderer) backupObjects(name string, a spec.Attachment, schedule string, keep int) []obj {
+	file := fmt.Sprintf("/backups/%s-$ts", name)
+	var image, script string
+	switch a.Engine {
+	case spec.EnginePostgres:
+		image = "postgres:" + a.Version
+		script = fmt.Sprintf(`set -eu
+ts=$(date -u +%%Y%%m%%dT%%H%%M%%SZ)
+f=%[1]s.dump
+PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -Fc -h %[2]s -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f "$f.partial"
+mv "$f.partial" "$f"
+echo "Backed up to $f ($(wc -c < "$f") bytes)"
+ls -1t /backups/%[2]s-*.dump | tail -n +%[3]d | xargs -r rm -f
+`, file, name, keep+1)
+	default: // redis
+		image = "redis:" + a.Version
+		script = fmt.Sprintf(`set -eu
+ts=$(date -u +%%Y%%m%%dT%%H%%M%%SZ)
+f=%[1]s.rdb
+if [ -n "${REDIS_PASSWORD:-}" ]; then export REDISCLI_AUTH="$REDIS_PASSWORD"; fi
+redis-cli -h %[2]s --rdb "$f.partial"
+mv "$f.partial" "$f"
+echo "Backed up to $f ($(wc -c < "$f") bytes)"
+ls -1t /backups/%[2]s-*.rdb | tail -n +%[3]d | xargs -r rm -f
+`, file, name, keep+1)
+	}
+	job := name + "-backup"
+	r.keep["cronjob-backup"] = append(r.keep["cronjob-backup"], job)
+	claim := obj{"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": r.meta(name+"-backups", roleData, nil),
+		"spec": obj{
+			"accessModes": []string{"ReadWriteOnce"},
+			"resources":   obj{"requests": obj{"storage": backupVolume}},
+		}}
+	cron := obj{"apiVersion": "batch/v1", "kind": "CronJob", "metadata": r.meta(job, roleBackup, nil),
+		"spec": obj{
+			"schedule":                   schedule,
+			"concurrencyPolicy":          "Forbid",
+			"successfulJobsHistoryLimit": 1,
+			"failedJobsHistoryLimit":     3,
+			"jobTemplate": obj{"spec": obj{
+				"backoffLimit": 1,
+				"template": obj{
+					"metadata": obj{"labels": obj{labelApp: r.s.Name, labelProcess: job}},
+					"spec": obj{
+						"restartPolicy":      "Never",
+						"enableServiceLinks": false,
+						"containers": []obj{{
+							"name":         "backup",
+							"image":        image,
+							"command":      []string{"sh", "-c", script},
+							"envFrom":      []obj{{"secretRef": obj{"name": name + "-credentials"}}},
+							"volumeMounts": []obj{{"name": "backups", "mountPath": "/backups"}},
+						}},
+						"volumes": []obj{{"name": "backups", "persistentVolumeClaim": obj{"claimName": name + "-backups"}}},
+					},
+				},
+			}},
+		}}
+	return []obj{claim, cron}
 }
 
 type processObjects struct {
@@ -462,9 +548,13 @@ func (r *renderer) ingress(name string, svc spec.Service) obj {
 			"backend": obj{"service": obj{"name": name, "port": obj{"number": svc.Port}}},
 		}}}})
 	}
-	return obj{"apiVersion": "networking.k8s.io/v1", "kind": "Ingress",
-		"metadata": r.meta(name, roleProcess, map[string]string{labelProcess: name}),
-		"spec":     obj{"rules": rules}}
+	meta := r.meta(name, roleProcess, map[string]string{labelProcess: name})
+	spec0 := obj{"rules": rules}
+	if r.tls {
+		meta["annotations"] = obj{"cert-manager.io/cluster-issuer": IssuerName}
+		spec0["tls"] = []obj{{"hosts": svc.Domains, "secretName": name + "-tls"}}
+	}
+	return obj{"apiVersion": "networking.k8s.io/v1", "kind": "Ingress", "metadata": meta, "spec": spec0}
 }
 
 func servicePorts(svc spec.Service) []int {

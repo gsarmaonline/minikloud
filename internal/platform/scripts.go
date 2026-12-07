@@ -103,6 +103,9 @@ k3s kubectl apply --server-side --force-conflicts --field-manager=minikloud -f -
 wait_rollout %[3]s
 `, eof, strings.TrimRight(r.YAML, "\n"), r.Namespace)
 	}
+	if r.WaitFor != "" {
+		fmt.Fprintf(&b, "echo \"Waiting for %[1]s to be ready\"\nkq wait --for=condition=Ready %[1]s --timeout=180s\n", r.WaitFor)
+	}
 	fmt.Fprintf(&b, "echo \"%s is healthy\"\n", r.Title)
 	return b.String()
 }
@@ -124,10 +127,10 @@ k3s kubectl delete --ignore-not-found --timeout=600s -f - <<'%[1]s'
 %[1]s
 `, eof, strings.TrimRight(r.YAML, "\n"))
 	}
-	fmt.Fprintf(&b, `
-kq delete namespace %[1]s --ignore-not-found --timeout=600s
-echo "%[2]s is removed"
-`, r.Namespace, r.Title)
+	if !r.KeepNamespace {
+		fmt.Fprintf(&b, "\nkq delete namespace %s --ignore-not-found --timeout=600s\n", r.Namespace)
+	}
+	fmt.Fprintf(&b, "echo \"%s is removed\"\n", r.Title)
 	return b.String()
 }
 
@@ -139,3 +142,22 @@ if [ "${free_mb:-0}" -lt 20480 ]; then
   echo "Warning: only $((free_mb / 1024)) GB is free under /var/lib on the server. The platform pulls about 9 GB of images; the kubelet evicts pods when the disk fills."
 fi
 `
+
+// cleanEvictedScript deletes the evicted pods of the platform namespaces.
+func cleanEvictedScript(namespaces []string) string {
+	var b strings.Builder
+	b.WriteString(scriptHeader)
+	b.WriteString(`
+clean_evicted() {
+  ns=$1
+  for n in $(kq -n "$ns" get pods -o jsonpath='{range .items[?(@.status.reason=="Evicted")]}{.metadata.name}{"\n"}{end}' 2>/dev/null); do
+    echo "Removing the evicted pod $n in $ns"
+    kq -n "$ns" delete pod "$n" --ignore-not-found --timeout=60s || true
+  done
+}
+`)
+	for _, ns := range namespaces {
+		fmt.Fprintf(&b, "clean_evicted %s\n", ns)
+	}
+	return b.String()
+}

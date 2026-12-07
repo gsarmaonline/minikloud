@@ -26,6 +26,10 @@ func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
 }
 
+// maxAttachmentName leaves room for the names minikloud derives from an
+// attachment's: its volumes, backup CronJob and the Jobs made from it.
+const maxAttachmentName = 40
+
 // maxName keeps "app-" plus the name inside the 63 characters of a namespace.
 const maxName = 59
 
@@ -44,6 +48,12 @@ func Prepare(s spec.Spec) (spec.Spec, error) {
 	}
 	if len(s.Name) > maxName {
 		return spec.Spec{}, invalid("name %q is longer than %d characters", s.Name, maxName)
+	}
+	for name := range s.Attachments {
+		// Generated names add up to 21 characters ("-backup-now-", a time).
+		if len(name) > maxAttachmentName {
+			return spec.Spec{}, invalid("attachment %q is longer than %d characters", name, maxAttachmentName)
+		}
 	}
 	out := s
 	out.Attachments = make(map[string]spec.Attachment, len(s.Attachments))

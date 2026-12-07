@@ -11,13 +11,16 @@ import {
   Switch,
   Table,
   Text,
+  TextInput,
   Tooltip,
 } from '@mantine/core'
 import { modals } from '@mantine/modals'
 import { IconFileText, IconRefresh } from '@tabler/icons-react'
 
 import type { Platform, PlatformComponent } from '../../api'
-import { useApplyPlatform, usePlatform, useSetPlatformAddons } from '../../clusters'
+import { useState } from 'react'
+
+import { useApplyPlatform, usePlatform, useSetPlatformAddons, useSetTLS } from '../../clusters'
 
 const actionBadge: Record<PlatformComponent['action'], { label: string; color: string }> = {
   none: { label: 'Installed', color: 'green' },
@@ -43,10 +46,67 @@ function changeLine(c: PlatformComponent) {
     case 'update':
       return `Update the settings of ${c.title}`
     case 'remove':
-      return `Remove ${c.title} and delete its data (namespace ${c.namespace})`
+      // The issuer shares cert-manager's namespace, which stays.
+      return c.conditional
+        ? `Remove the ${c.title}. Certificates already issued keep working until they expire.`
+        : `Remove ${c.title} and delete its data (namespace ${c.namespace})`
     default:
       return null
   }
+}
+
+function CertificatesSection({ clusterId, email, staging }: { clusterId: number; email: string; staging: boolean }) {
+  const setTLS = useSetTLS(clusterId)
+  // The user's edit; null shows the saved value.
+  const [draft, setDraft] = useState<{ email: string; staging: boolean } | null>(null)
+  const value = draft ?? { email, staging }
+  const dirty = draft !== null && (draft.email.trim() !== email || (draft.email.trim() !== '' && draft.staging !== staging))
+  return (
+    <Stack gap="xs" p="md" style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}>
+      <div>
+        <Text fw={600} size="sm">
+          Certificates
+        </Text>
+        <Text size="sm" c="dimmed">
+          With a contact email, apps with domains are served over HTTPS with free Let&apos;s Encrypt
+          certificates. Each domain must point at this cluster&apos;s nodes, and ports 80 and 443 must be
+          reachable from the internet. Leave it empty to serve over HTTP only.
+        </Text>
+      </div>
+      <Group align="flex-end" gap="md">
+        <TextInput
+          label="Contact email"
+          placeholder="ops@example.com"
+          w={280}
+          value={value.email}
+          onChange={(e) => setDraft({ ...value, email: e.currentTarget.value })}
+        />
+        <Switch
+          label="Staging (untrusted test certificates)"
+          checked={value.staging}
+          disabled={value.email.trim() === ''}
+          onChange={(e) => setDraft({ ...value, staging: e.currentTarget.checked })}
+        />
+        <Button
+          size="xs"
+          disabled={!dirty}
+          loading={setTLS.isPending}
+          onClick={() =>
+            setTLS.mutate(
+              { email: value.email.trim(), staging: value.staging },
+              { onSuccess: () => setDraft(null) },
+            )
+          }
+        >
+          Save
+        </Button>
+      </Group>
+      <Text size="xs" c="dimmed">
+        Saving changes nothing on the cluster until you apply the platform. Apps then get certificates the
+        next time they are deployed.
+      </Text>
+    </Stack>
+  )
 }
 
 export function PlatformCard({
@@ -98,7 +158,7 @@ export function PlatformCard({
         </Stack>
       ),
       labels: { confirm: 'Apply', cancel: 'Cancel' },
-      confirmProps: { color: changes.some((l) => l.startsWith('Remove')) ? 'red' : undefined },
+      confirmProps: { color: changes.some((l) => l.startsWith('Remove') && l.includes('delete its data')) ? 'red' : undefined },
       onConfirm: () => apply.mutate(undefined, { onSuccess: (job) => onShowLog(job.id) }),
     })
 
@@ -195,7 +255,11 @@ export function PlatformCard({
                     </Badge>
                   </Table.Td>
                   <Table.Td>
-                    {c.optional ? (
+                    {c.conditional ? (
+                      <Text size="xs" c="dimmed">
+                        With a certificate email
+                      </Text>
+                    ) : c.optional ? (
                       <Switch
                         checked={c.enabled}
                         onChange={(e) => toggle(c, e.currentTarget.checked)}
@@ -214,6 +278,7 @@ export function PlatformCard({
           </Table.Tbody>
         </Table>
       </Table.ScrollContainer>
+      <CertificatesSection clusterId={clusterId} email={p.acme_email} staging={p.acme_staging} />
       <Text size="xs" c="dimmed" px="md" py="sm">
         Turning a component on or off changes nothing until you apply. Removing a component deletes its namespace and its
         data.

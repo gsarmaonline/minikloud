@@ -41,6 +41,12 @@ spec:
 // Render produces the manifest of a component for a cluster whose desired
 // components are enabled.
 func Render(c Component, enabled map[string]bool) (Rendered, error) {
+	return RenderWith(c, Settings{enabled: enabled})
+}
+
+// RenderWith is Render for a cluster with its own settings.
+func RenderWith(c Component, st Settings) (Rendered, error) {
+	enabled := st.enabled
 	var out string
 	switch {
 	case c.Helm != nil:
@@ -67,6 +73,17 @@ func Render(c Component, enabled map[string]bool) (Rendered, error) {
 			return Rendered{}, fmt.Errorf("component %s: %w", c.Name, err)
 		}
 		out = string(data)
+		if c.Template {
+			t, err := template.New(c.Name).Option("missingkey=error").Parse(out)
+			if err != nil {
+				return Rendered{}, fmt.Errorf("component %s manifest: %w", c.Name, err)
+			}
+			var b bytes.Buffer
+			if err := t.Execute(&b, st); err != nil {
+				return Rendered{}, fmt.Errorf("component %s manifest: %w", c.Name, err)
+			}
+			out = b.String()
+		}
 	}
 	sum := sha256.Sum256([]byte(out))
 	return Rendered{Component: c, YAML: out, Hash: hex.EncodeToString(sum[:])}, nil

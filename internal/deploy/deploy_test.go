@@ -579,3 +579,54 @@ func TestRemoveDraftAndFailure(t *testing.T) {
 		t.Fatalf("app lost after a failed remove: %v", err)
 	}
 }
+
+func TestRenderTLS(t *testing.T) {
+	s := mustSpec(t, sample)
+	ingress := func(opts Options) map[string]any {
+		plan, err := RenderWith(s, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return find(docs(t, plan.Layers[0][1].YAML), "Ingress", "web")
+	}
+	plain := ingress(Options{})
+	if plain["spec"].(map[string]any)["tls"] != nil || plain["metadata"].(map[string]any)["annotations"] != nil {
+		t.Fatalf("a plain ingress has TLS: %v", plain)
+	}
+	secure := ingress(Options{TLS: true})
+	if secure["metadata"].(map[string]any)["annotations"].(map[string]any)["cert-manager.io/cluster-issuer"] != "letsencrypt" {
+		t.Fatalf("no issuer annotation: %v", secure["metadata"])
+	}
+	tls := secure["spec"].(map[string]any)["tls"].([]any)[0].(map[string]any)
+	hosts := tls["hosts"].([]any)
+	if tls["secretName"] != "web-tls" || len(hosts) != 2 || hosts[0] != "shop.example.com" {
+		t.Fatalf("tls: %v", tls)
+	}
+}
+
+func TestDeployNeedsTheIssuer(t *testing.T) {
+	ctx := context.Background()
+	runner := &fakeRunner{done: make(chan error, 1)}
+	e, st, clusterID := newTestEngine(t, runner)
+	s, _ := spec.Parse([]byte(sample))
+	app, _ := e.Create(ctx, clusterID, s)
+	st.SetPlatformBundle(ctx, clusterID, "x")
+	if err := st.SetClusterTLS(ctx, clusterID, "ops@example.com", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Deploy(ctx, app.ID); err == nil || !strings.Contains(err.Error(), "no issuer yet") {
+		t.Fatalf("deploy without the issuer: %v", err)
+	}
+	if err := st.RecordComponent(ctx, clusterID, "letsencrypt", "1", "h"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Deploy(ctx, app.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-runner.done; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(runner.scripts[0], "cert-manager.io/cluster-issuer: letsencrypt") {
+		t.Fatal("the deployed manifests have no certificate request")
+	}
+}

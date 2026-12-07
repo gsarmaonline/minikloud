@@ -60,9 +60,26 @@ func (p Plan) Changes() int {
 // Desired returns the enabled set: every required component, plus the
 // optional ones in addons.
 func (b Bundle) Desired(addons []string) map[string]bool {
+	return b.DesiredFor(addons, TLS{})
+}
+
+// TLS is the certificate setting of a cluster.
+type TLS struct {
+	Email   string
+	Staging bool
+}
+
+// DesiredFor is Desired for a cluster with certificate settings: a component
+// that depends on them is wanted only while they are set.
+func (b Bundle) DesiredFor(addons []string, tls TLS) map[string]bool {
 	enabled := map[string]bool{}
 	for _, c := range b.Components {
-		if !c.Optional || slices.Contains(addons, c.Name) {
+		switch {
+		case c.When == "acme":
+			if tls.Email != "" {
+				enabled[c.Name] = true
+			}
+		case !c.Optional || slices.Contains(addons, c.Name):
 			enabled[c.Name] = true
 		}
 	}
@@ -71,14 +88,20 @@ func (b Bundle) Desired(addons []string) map[string]bool {
 
 // MakePlan compares a bundle with what a cluster has recorded.
 func (b Bundle) MakePlan(applied string, addons []string, installed []store.InstalledComponent) (Plan, error) {
-	enabled := b.Desired(addons)
+	return b.MakePlanFor(applied, addons, TLS{}, installed)
+}
+
+// MakePlanFor is MakePlan for a cluster with certificate settings.
+func (b Bundle) MakePlanFor(applied string, addons []string, tls TLS, installed []store.InstalledComponent) (Plan, error) {
+	enabled := b.DesiredFor(addons, tls)
+	settings := Settings{enabled: enabled, ACMEEmail: tls.Email, ACMEStaging: tls.Staging}
 	have := map[string]store.InstalledComponent{}
 	for _, ic := range installed {
 		have[ic.Component] = ic
 	}
 	p := Plan{Bundle: b.Version, Applied: applied}
 	for _, c := range b.Components {
-		r, err := Render(c, enabled)
+		r, err := RenderWith(c, settings)
 		if err != nil {
 			return Plan{}, err
 		}

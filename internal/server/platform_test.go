@@ -25,7 +25,7 @@ func TestPlatformAPI(t *testing.T) {
 		t.Fatalf("get: %d %s", rec.Code, rec.Body)
 	}
 	json.Unmarshal(rec.Body.Bytes(), &v)
-	if v.Ready || v.Applied != "" || v.LastJob != nil || len(v.Components) != 8 || v.Changes != 5 {
+	if v.Ready || v.Applied != "" || v.LastJob != nil || len(v.Components) != 9 || v.Changes != 5 {
 		t.Fatalf("new cluster: %+v", v)
 	}
 
@@ -52,5 +52,45 @@ func TestPlatformAPI(t *testing.T) {
 	}
 	if rec := do(h, "GET", base, ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("no session: %d", rec.Code)
+	}
+}
+
+func TestTLSSettingAPI(t *testing.T) {
+	h, st := newTestServer(t, nil)
+	cookie := login(t, h, st)
+	rec := do(h, "POST", "/api/clusters", `{"name":"prod"}`, cookie)
+	var c struct{ ID int64 }
+	json.Unmarshal(rec.Body.Bytes(), &c)
+	base := fmt.Sprintf("/api/clusters/%d", c.ID)
+
+	for _, bad := range []string{`{"email":"nope"}`, `{"email":"a@b"}`, `{"email":"x@example.com\nkind: Secret"}`, `{"email":"a b@example.com"}`} {
+		if rec := do(h, "PUT", base+"/tls", bad, cookie); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", bad, rec.Code, rec.Body)
+		}
+	}
+	rec = do(h, "PUT", base+"/tls", `{"email":" ops@example.com ","staging":true}`, cookie)
+	var v platformView
+	json.Unmarshal(rec.Body.Bytes(), &v)
+	if rec.Code != http.StatusOK || v.ACMEEmail != "ops@example.com" || !v.ACMEStaging || v.Changes != 6 {
+		t.Fatalf("set: %d changes=%d %s", rec.Code, v.Changes, rec.Body)
+	}
+	var issuer *componentView
+	for i := range v.Components {
+		if v.Components[i].Name == "letsencrypt" {
+			issuer = &v.Components[i]
+		}
+	}
+	if issuer == nil || !issuer.Conditional || issuer.Action != "install" {
+		t.Fatalf("issuer: %+v", issuer)
+	}
+	// Clearing the email turns staging off with it.
+	rec = do(h, "PUT", base+"/tls", `{"email":"","staging":true}`, cookie)
+	v = platformView{}
+	json.Unmarshal(rec.Body.Bytes(), &v)
+	if v.ACMEEmail != "" || v.ACMEStaging || v.Changes != 5 {
+		t.Fatalf("cleared: %+v", v)
+	}
+	if rec := do(h, "PUT", "/api/clusters/999/tls", `{"email":""}`, cookie); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown cluster: %d", rec.Code)
 	}
 }

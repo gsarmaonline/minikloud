@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"time"
 
 	"minikloud/internal/kube"
@@ -99,7 +100,22 @@ func (e *Engine) Deploy(ctx context.Context, appID int64) (store.Job, error) {
 	if err != nil {
 		return store.Job{}, err
 	}
-	plan, err := Render(s)
+	cluster, err := e.store.Cluster(ctx, app.ClusterID)
+	if err != nil {
+		return store.Job{}, err
+	}
+	opts := Options{TLS: cluster.ACMEEmail != ""}
+	if opts.TLS {
+		// A certificate request that names a missing issuer never completes.
+		installed, err := e.store.ClusterComponents(ctx, cluster.ID)
+		if err != nil {
+			return store.Job{}, err
+		}
+		if !slices.ContainsFunc(installed, func(c store.InstalledComponent) bool { return c.Component == "letsencrypt" }) {
+			return store.Job{}, &store.Precondition{Msg: "this cluster has a certificate email but no issuer yet: apply the platform to it first"}
+		}
+	}
+	plan, err := RenderWith(s, opts)
 	if err != nil {
 		return store.Job{}, err
 	}

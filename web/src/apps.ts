@@ -33,6 +33,30 @@ export function useAppStatus(id: number, enabled: boolean) {
   })
 }
 
+export function useBackups(id: number, enabled: boolean) {
+  return useQuery({ queryKey: ['apps', id, 'backups'], queryFn: () => api.backups(id), enabled })
+}
+
+/** Starts a backup or restore job; the list is refetched when the job ends. */
+export function useBackupActions(id: number) {
+  const qc = useQueryClient()
+  const refresh = () => qc.invalidateQueries({ queryKey: ['apps', id, 'backups'] })
+  return {
+    backupNow: useMutation({
+      mutationFn: (attachment: string) => api.backupNow(id, attachment),
+      onError: notifyError,
+      onSettled: refresh,
+    }),
+    restore: useMutation({
+      mutationFn: ({ attachment, file }: { attachment: string; file: string }) =>
+        api.restoreBackup(id, attachment, file),
+      onError: notifyError,
+      onSettled: refresh,
+    }),
+    refresh,
+  }
+}
+
 export const useImportCompose = () =>
   useMutation({ mutationFn: (req: ImportRequest) => api.importCompose(req), onError: notifyError })
 

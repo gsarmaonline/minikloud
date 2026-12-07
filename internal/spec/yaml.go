@@ -76,6 +76,7 @@ func (a *Attachment) UnmarshalYAML(node *yaml.Node) error {
 		Username string    `yaml:"username"`
 		Password string    `yaml:"password"`
 		Database string    `yaml:"database"`
+		Backup   *Backup   `yaml:"backup"`
 	}
 	if err := node.Decode(&fields); err != nil {
 		return err
@@ -86,6 +87,7 @@ func (a *Attachment) UnmarshalYAML(node *yaml.Node) error {
 		Username: fields.Username,
 		Password: fields.Password,
 		Database: fields.Database,
+		Backup:   fields.Backup,
 	}
 	return nil
 }

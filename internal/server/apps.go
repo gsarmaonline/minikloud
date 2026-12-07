@@ -112,13 +112,18 @@ func (s *Server) appView(ctx context.Context, a store.App, detail bool) (appView
 		return appView{}, err
 	}
 	v.Spec = string(text)
+	tls := c.ACMEEmail != ""
 	v.URLs = []string{}
 	for _, name := range sortedNames(sp.Services) {
 		for _, d := range sp.Services[name].Domains {
-			v.URLs = append(v.URLs, "http://"+d)
+			if tls {
+				v.URLs = append(v.URLs, "https://"+d)
+			} else {
+				v.URLs = append(v.URLs, "http://"+d)
+			}
 		}
 	}
-	if _, err := deploy.Render(sp); err != nil {
+	if _, err := deploy.RenderWith(sp, deploy.Options{TLS: tls}); err != nil {
 		v.Problem = err.Error()
 	}
 	id, err := s.store.LatestAppJobID(ctx, a.ID)
@@ -338,4 +343,83 @@ func sortedNames(m map[string]spec.Service) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+type backupsView struct {
+	// Settings is the backup policy of every attachment.
+	Settings []deploy.BackupSetting `json:"settings"`
+	Backups  []deploy.BackupFile    `json:"backups"`
+	// Error is set when the cluster could not be asked for the backups.
+	Error string `json:"error,omitempty"`
+}
+
+func (s *Server) listBackups(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	app, err := s.store.App(r.Context(), id)
+	if s.appErr(w, "list backups", err) {
+		return
+	}
+	sp, err := s.deploy.Spec(app)
+	if err != nil {
+		s.internalError(w, "list backups", err)
+		return
+	}
+	out := backupsView{Settings: deploy.BackupSettings(sp), Backups: []deploy.BackupFile{}}
+	if out.Settings == nil {
+		out.Settings = []deploy.BackupSetting{}
+	}
+	// A draft has no volumes to list.
+	if app.DeployedAt != nil {
+		files, err := s.deploy.Backups(r.Context(), app)
+		if err != nil {
+			out.Error = err.Error()
+		} else if files != nil {
+			out.Backups = files
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) backupNow(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Attachment string `json:"attachment"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	job, err := s.deploy.BackupNow(r.Context(), id, req.Attachment)
+	if s.appErr(w, "back up app", err) {
+		return
+	}
+	s.logger.Info("app backup started", "app", id, "attachment", req.Attachment, "job", job.ID)
+	writeJSON(w, http.StatusAccepted, toJobView(job))
+}
+
+func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Attachment string `json:"attachment"`
+		File       string `json:"file"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	job, err := s.deploy.Restore(r.Context(), id, req.Attachment, req.File)
+	if s.appErr(w, "restore app", err) {
+		return
+	}
+	s.logger.Info("app restore started", "app", id, "attachment", req.Attachment, "file", req.File, "job", job.ID)
+	writeJSON(w, http.StatusAccepted, toJobView(job))
 }

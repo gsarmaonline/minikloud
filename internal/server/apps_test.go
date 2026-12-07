@@ -123,6 +123,22 @@ services:
 		t.Fatalf("rename: %d %s", rec.Code, rec.Body)
 	}
 
+	// Backups: the policy shows for a draft, and nothing can run before a deploy.
+	rec = do(h, "GET", base+"/backups", "", cookie)
+	var bv backupsView
+	json.Unmarshal(rec.Body.Bytes(), &bv)
+	if rec.Code != http.StatusOK || len(bv.Settings) != 1 || !bv.Settings[0].Enabled || bv.Settings[0].Keep != 7 || len(bv.Backups) != 0 {
+		t.Fatalf("backups: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "POST", base+"/backups", `{"attachment":"db"}`, cookie); rec.Code != http.StatusConflict {
+		t.Fatalf("backup before deploy: %d %s", rec.Code, rec.Body)
+	}
+	for _, body := range []string{`{"attachment":"db","file":"../x"}`, `{"attachment":"nope","file":"nope-1.dump"}`} {
+		if rec := do(h, "POST", base+"/backups/restore", body, cookie); rec.Code != http.StatusBadRequest {
+			t.Fatalf("restore %s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+
 	// No k3s server in this cluster.
 	if rec := do(h, "POST", base+"/deploy", `{}`, cookie); rec.Code != http.StatusConflict {
 		t.Fatalf("deploy: %d %s", rec.Code, rec.Body)

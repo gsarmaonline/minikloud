@@ -64,6 +64,31 @@ wait_release() {
 }
 `
 
+// waitJob waits for a Job to finish, and shows its log when it fails.
+const waitJob = `
+wait_job() {
+  ns=$1 name=$2 limit=$3 waited=0
+  while :; do
+    line=$(kq -n "$ns" get job "$name" -o jsonpath='{.status.succeeded},{.status.failed}' || true)
+    ok=${line%%,*}
+    failed=${line##*,}
+    if [ "${ok:-0}" -ge 1 ]; then return 0; fi
+    if [ "${failed:-0}" -ge 1 ]; then
+      kq -n "$ns" logs "job/$name" --tail=100 || true
+      echo "$name failed; its output is above"
+      return 1
+    fi
+    if [ "$waited" -ge "$limit" ]; then
+      kq -n "$ns" logs "job/$name" --tail=100 || true
+      echo "$name did not finish in $limit seconds"
+      return 1
+    fi
+    sleep 3
+    waited=$((waited + 3))
+  done
+}
+`
+
 // prune deletes the objects of a kind that carry the selector and are not in
 // the list of names to keep.
 const prune = `
@@ -79,6 +104,18 @@ prune() {
 }
 `
 
+// cleanEvicted deletes the pods the kubelet evicted from a namespace. They
+// are finished records, and after a disk-pressure episode there can be dozens.
+const cleanEvicted = `
+clean_evicted() {
+  ns=$1
+  for n in $(kq -n "$ns" get pods -o jsonpath='{range .items[?(@.status.reason=="Evicted")]}{.metadata.name}{"\n"}{end}' 2>/dev/null); do
+    echo "Removing the evicted pod $n"
+    kq -n "$ns" delete pod "$n" --ignore-not-found --timeout=60s || true
+  done
+}
+`
+
 func apply(yaml string) string {
 	return fmt.Sprintf("k3s kubectl apply -f - <<'%[1]s'\n%[2]s\n%[1]s\n", eof, strings.TrimRight(yaml, "\n"))
 }
@@ -90,6 +127,7 @@ func (p Plan) Script() (string, error) {
 	b.WriteString(waitRollout)
 	b.WriteString(waitRelease)
 	b.WriteString(prune)
+	b.WriteString(cleanEvicted)
 	ns := p.Namespace
 
 	all := p.Base + p.Release
@@ -134,11 +172,13 @@ func (p Plan) Script() (string, error) {
 		{"cronjob", process, "cronjob"},
 		{"service", process, "service"},
 		{"ingress", process, "ingress"},
+		{"cronjob", "minikloud.io/app,minikloud.io/role=backup", "cronjob-backup"},
 		{"configmap", config, "configmap"},
 		{"secret", config, "secret"},
 	} {
 		fmt.Fprintf(&b, "prune %s %s '%s' %s\n", ns, k.kind, k.sel, strings.Join(p.Keep[k.key], " "))
 	}
+	fmt.Fprintf(&b, "clean_evicted %s\n", ns)
 	b.WriteString("echo 'The app is deployed'\n")
 	return b.String(), nil
 }
