@@ -72,6 +72,8 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("POST /api/apps/{id}/backups", s.requireAuth(s.backupNow))
 	api.HandleFunc("POST /api/apps/{id}/backups/restore", s.requireAuth(s.restoreBackup))
 	api.HandleFunc("GET /api/apps/{id}/status", s.requireAuth(s.appStatus))
+	api.HandleFunc("GET /api/apps/{id}/pods", s.requireAuth(s.appPods))
+	api.HandleFunc("GET /api/apps/{id}/logs", s.requireAuth(s.appLogs))
 	api.HandleFunc("DELETE /api/apps/{id}", s.requireAuth(s.deleteApp))
 
 	api.HandleFunc("GET /api/jobs/{id}", s.requireAuth(s.getJob))

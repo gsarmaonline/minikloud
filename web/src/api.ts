@@ -202,6 +202,22 @@ export type Backups = { settings: BackupSetting[]; backups: BackupFile[]; error?
 
 export type AppWorkloads = { workloads: Workload[]; error?: string }
 
+export type Pod = {
+  name: string
+  process: string
+  phase: string
+  reason?: string
+  ready: boolean
+  restarts: number
+  started_at?: string
+  node?: string
+  containers: string[]
+  milli_cpu?: number
+  memory_bytes?: number
+}
+
+export type AppPods = { pods: Pod[]; error?: string }
+
 export type AuthMethod = 'minikloud_key' | 'password' | 'private_key'
 
 /** How minikloud logs in to a node. Secrets are write-only. */
@@ -310,6 +326,12 @@ export const api = {
   updateAppSpec: (id: number, spec: string) => request<App>('PUT', `/api/apps/${id}/spec`, { spec }),
   deployApp: (id: number) => request<Job>('POST', `/api/apps/${id}/deploy`, {}),
   appStatus: (id: number) => request<AppWorkloads>('GET', `/api/apps/${id}/status`),
+  appPods: (id: number) => request<AppPods>('GET', `/api/apps/${id}/pods`),
+  appLogs: (id: number, pod: string, container: string, tail: number, previous: boolean) =>
+    request<{ log: string }>(
+      'GET',
+      `/api/apps/${id}/logs?${new URLSearchParams({ pod, container, tail: String(tail), previous: String(previous) })}`,
+    ),
   backups: (id: number) => request<Backups>('GET', `/api/apps/${id}/backups`),
   backupNow: (id: number, attachment: string) =>
     request<Job>('POST', `/api/apps/${id}/backups`, { attachment }),

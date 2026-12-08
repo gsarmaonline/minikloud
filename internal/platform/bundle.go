@@ -93,7 +93,7 @@ func (b Bundle) Lookup(name string) (Component, bool) {
 
 // Current is the bundle minikloud applies.
 var Current = Bundle{
-	Version: "2026.12.2",
+	Version: "2026.12.3",
 	Components: []Component{
 		{
 			Name:        "cert-manager",
@@ -168,6 +168,15 @@ pvc:
   storage: 20Gi
 `,
 			},
+		},
+		{
+			Name:          "registry-proxy",
+			Title:         "Registry proxy",
+			Description:   "Lets the nodes pull the images minikloud builds, as localhost:5000.",
+			Namespace:     "minikloud-registry",
+			KeepNamespace: true,
+			Version:       "1",
+			Manifest:      "registry-proxy.yaml",
 		},
 		{
 			Name:        "buildkit",

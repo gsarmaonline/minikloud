@@ -8,6 +8,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { useApp, useAppStatus, useDeleteApp, useDeployApp, useUpdateAppSpec } from '../apps'
 import { AppStatusBadge } from '../components/apps/AppStatusBadge'
 import { BackupsCard } from '../components/apps/BackupsCard'
+import { PodsCard } from '../components/apps/PodsCard'
 import { WorkloadTable } from '../components/apps/WorkloadTable'
 import { JobLogModal } from '../components/clusters/JobLogModal'
 import { formatRelative } from '../format'
@@ -153,6 +154,8 @@ export function AppDetailPage() {
         </Card>
       )}
 
+      {live && <PodsCard appId={id} />}
+
       <BackupsCard app={app} onShowLog={setJobId} />
 
       <Card withBorder padding="lg">
@@ -162,8 +165,9 @@ export function AppDetailPage() {
             <Text size="sm" c="dimmed">
               Secret values and database passwords are kept by minikloud and are not shown. Leave a value empty to
               keep it, or type a new one to replace it. Add <code>domains: [app.example.com]</code> to a web service to serve
-              it over HTTP on port 80 of the cluster's nodes; DNS must point at them. Changes apply on the next
-              deploy.
+              it over HTTP on port 80 of the cluster's nodes; DNS must point at them. Replace a service's
+              <code>image</code> with <code>build: {'{'}repo: https://github.com/org/repo, ref: main{'}'}</code> to
+              build it from the repository's Dockerfile on each deploy. Changes apply on the next deploy.
             </Text>
           </div>
           <Textarea

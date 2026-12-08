@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -465,4 +466,60 @@ func (s *Server) setOffsite(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logger.Info("offsite backups set", "cluster", id, "enabled", v.Enabled)
 	writeJSON(w, http.StatusOK, v)
+}
+
+type podsView struct {
+	Pods []kube.Pod `json:"pods"`
+	// Error is set when the cluster could not be read, so the page can still
+	// show the rest.
+	Error string `json:"error,omitempty"`
+}
+
+func (s *Server) appPods(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	app, err := s.store.App(r.Context(), id)
+	if s.appErr(w, "app pods", err) {
+		return
+	}
+	out := podsView{Pods: []kube.Pod{}}
+	if app.DeployedAt != nil || app.Status != store.AppDraft {
+		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+		defer cancel()
+		pods, err := s.deploy.Pods(ctx, app)
+		if err != nil {
+			out.Error = err.Error()
+		} else {
+			out.Pods = pods
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+type logsView struct {
+	Log string `json:"log"`
+}
+
+// appLogs returns the last lines of one container of one pod. It is a plain
+// read, not a stream; the page asks again to follow a log.
+func (s *Server) appLogs(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	app, err := s.store.App(r.Context(), id)
+	if s.appErr(w, "app logs", err) {
+		return
+	}
+	q := r.URL.Query()
+	tail, _ := strconv.Atoi(q.Get("tail"))
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	log, err := s.deploy.Logs(ctx, app, q.Get("pod"), q.Get("container"), tail, q.Get("previous") == "true")
+	if s.appErr(w, "app logs", err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, logsView{Log: log})
 }

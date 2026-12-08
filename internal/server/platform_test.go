@@ -28,7 +28,7 @@ func TestPlatformAPI(t *testing.T) {
 		t.Fatalf("get: %d %s", rec.Code, rec.Body)
 	}
 	json.Unmarshal(rec.Body.Bytes(), &v)
-	if v.Ready || v.Applied != "" || v.LastJob != nil || len(v.Components) != 9 || v.Changes != 5 {
+	if v.Ready || v.Applied != "" || v.LastJob != nil || len(v.Components) != 10 || v.Changes != 6 {
 		t.Fatalf("new cluster: %+v", v)
 	}
 
@@ -37,7 +37,7 @@ func TestPlatformAPI(t *testing.T) {
 		t.Fatalf("addons: %d %s", rec.Code, rec.Body)
 	}
 	json.Unmarshal(rec.Body.Bytes(), &v)
-	if v.Changes != 7 {
+	if v.Changes != 8 {
 		t.Fatalf("with two add-ons: %d changes", v.Changes)
 	}
 	for _, body := range []string{`{"addons":["argo-cd"]}`, `{"addons":["nope"]}`} {
@@ -74,7 +74,7 @@ func TestTLSSettingAPI(t *testing.T) {
 	rec = do(h, "PUT", base+"/tls", `{"email":" ops@example.com ","staging":true}`, cookie)
 	var v platformView
 	json.Unmarshal(rec.Body.Bytes(), &v)
-	if rec.Code != http.StatusOK || v.ACMEEmail != "ops@example.com" || !v.ACMEStaging || v.Changes != 6 {
+	if rec.Code != http.StatusOK || v.ACMEEmail != "ops@example.com" || !v.ACMEStaging || v.Changes != 7 {
 		t.Fatalf("set: %d changes=%d %s", rec.Code, v.Changes, rec.Body)
 	}
 	var issuer *componentView
@@ -90,7 +90,7 @@ func TestTLSSettingAPI(t *testing.T) {
 	rec = do(h, "PUT", base+"/tls", `{"email":"","staging":true}`, cookie)
 	v = platformView{}
 	json.Unmarshal(rec.Body.Bytes(), &v)
-	if v.ACMEEmail != "" || v.ACMEStaging || v.Changes != 5 {
+	if v.ACMEEmail != "" || v.ACMEStaging || v.Changes != 6 {
 		t.Fatalf("cleared: %+v", v)
 	}
 	if rec := do(h, "PUT", "/api/clusters/999/tls", `{"email":""}`, cookie); rec.Code != http.StatusNotFound {

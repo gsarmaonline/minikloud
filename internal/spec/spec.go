@@ -146,7 +146,10 @@ type Spec struct {
 // fields on Spec apply to every process; a service value wins when both set
 // the same name.
 type Service struct {
-	Image      string   `yaml:"image,omitempty"`
+	Image string `yaml:"image,omitempty"`
+	// Build makes minikloud build the image from a Git repository on each
+	// deploy, instead of pulling Image. Set one of the two.
+	Build      *Build   `yaml:"build,omitempty"`
 	Command    []string `yaml:"command,omitempty"`
 	Entrypoint []string `yaml:"entrypoint,omitempty"`
 	Port       int      `yaml:"port,omitempty"`
@@ -162,6 +165,22 @@ type Service struct {
 	Config    map[string]string `yaml:"config,omitempty"`
 	Secrets   map[string]string `yaml:"secrets,omitempty"`
 	Files     []File            `yaml:"files,omitempty"`
+}
+
+// Build says how to build a service's image from a Git repository. The build
+// runs in the cluster, from the repository's Dockerfile.
+type Build struct {
+	// Repo is an http(s) URL of a Git repository.
+	Repo string `yaml:"repo"`
+	// Ref is a branch, tag or commit. Empty is the default branch.
+	Ref string `yaml:"ref,omitempty"`
+	// Dir is the build context inside the repository. Empty is the root.
+	Dir string `yaml:"dir,omitempty"`
+	// Dockerfile is its path inside Dir. Empty is "Dockerfile".
+	Dockerfile string `yaml:"dockerfile,omitempty"`
+	// Token is an access token for a private repository. Like a secret, it
+	// is kept by minikloud and left out of the public form of the spec.
+	Token string `yaml:"token,omitempty"`
 }
 
 // Kind is the process kind implied by the fields that are set.
@@ -253,6 +272,11 @@ var (
 	envName  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	majorNum = regexp.MustCompile(`^[0-9]+$`)
 	cronChar = regexp.MustCompile(`^[0-9*/,-]+$`)
+	// These reach a shell and a URL fragment, so they are kept narrow.
+	buildRepo = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%+@-]+)+/?$`)
+	buildRef  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
+	buildPath = regexp.MustCompile(`^[A-Za-z0-9._][A-Za-z0-9._/-]{0,199}$`)
+	buildTok  = regexp.MustCompile(`^[A-Za-z0-9._~+/=-]{1,500}$`)
 )
 
 // Problems is a validation failure listing everything wrong with a spec.
@@ -371,6 +395,7 @@ func validateService(name string, svc Service) Problems {
 			problems = append(problems, prefix+fmt.Sprintf(" exposes its own port %d", p))
 		}
 	}
+	problems = append(problems, validateBuild(prefix, svc)...)
 	if svc.Schedule != "" && svc.Port != 0 {
 		problems = append(problems, prefix+" is a cron process and also publishes a port")
 	}
@@ -413,6 +438,32 @@ func validateService(name string, svc Service) Problems {
 		if dep == name {
 			problems = append(problems, prefix+" depends on itself")
 		}
+	}
+	return problems
+}
+
+func validateBuild(prefix string, svc Service) Problems {
+	b := svc.Build
+	if b == nil {
+		return nil
+	}
+	var problems Problems
+	if svc.Image != "" {
+		problems = append(problems, prefix+" has both an image and a build")
+	}
+	if !buildRepo.MatchString(b.Repo) {
+		problems = append(problems, prefix+fmt.Sprintf(" builds from %q; use an http(s) repository URL such as https://github.com/org/repo.git", b.Repo))
+	}
+	if b.Ref != "" && (!buildRef.MatchString(b.Ref) || strings.Contains(b.Ref, "..")) {
+		problems = append(problems, prefix+fmt.Sprintf(" builds ref %q, which is not a branch, tag or commit name", b.Ref))
+	}
+	for what, p := range map[string]string{"dir": b.Dir, "dockerfile": b.Dockerfile} {
+		if p != "" && (!buildPath.MatchString(p) || strings.Contains(p, "..") || strings.HasPrefix(p, "/")) {
+			problems = append(problems, prefix+fmt.Sprintf(" has build %s %q; use a path inside the repository", what, p))
+		}
+	}
+	if b.Token != "" && !buildTok.MatchString(b.Token) {
+		problems = append(problems, prefix+" has a build token with characters an access token does not use")
 	}
 	return problems
 }
@@ -502,8 +553,8 @@ func (s Spec) Ready() error {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if s.Services[name].Image == "" {
-			problems = append(problems, fmt.Sprintf("service %q has no image", name))
+		if svc := s.Services[name]; svc.Image == "" && svc.Build == nil {
+			problems = append(problems, fmt.Sprintf("service %q has no image or build", name))
 		}
 	}
 	attachments := make([]string, 0, len(s.Attachments))

@@ -1,0 +1,211 @@
+package kube
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Pod is one pod of an app with the numbers an operator looks at first.
+type Pod struct {
+	Name string `json:"name"`
+	// Process is the minikloud.io/process label: a service, a database, a
+	// backup or the release command.
+	Process string `json:"process"`
+	Phase   string `json:"phase"`
+	// Reason is why a pod is not running well, such as CrashLoopBackOff,
+	// OOMKilled or ImagePullBackOff. Empty when nothing is wrong.
+	Reason     string   `json:"reason,omitempty"`
+	Ready      bool     `json:"ready"`
+	Restarts   int      `json:"restarts"`
+	StartedAt  string   `json:"started_at,omitempty"`
+	Node       string   `json:"node,omitempty"`
+	Containers []string `json:"containers"`
+	// MilliCPU and MemoryBytes come from the metrics server; they are nil
+	// when it has no sample yet, so a missing number is not shown as zero.
+	MilliCPU    *int64 `json:"milli_cpu,omitempty"`
+	MemoryBytes *int64 `json:"memory_bytes,omitempty"`
+}
+
+const topMarker = "@@top"
+
+// PodsScript prints the pods of a namespace as JSON, then a marker line, then
+// `kubectl top pods` rows. A missing metrics server is not an error: the top
+// part is then empty.
+func PodsScript(namespace string) string {
+	return fmt.Sprintf(`set -u
+err=$(mktemp)
+trap 'rm -f "$err"' EXIT
+k3s kubectl -n %[1]s get pods -o json </dev/null 2>"$err" || { tail -n 1 "$err"; exit 1; }
+echo %[2]s
+k3s kubectl -n %[1]s top pods --no-headers </dev/null 2>/dev/null || true
+`, namespace, topMarker)
+}
+
+type podList struct {
+	Items []struct {
+		Metadata struct {
+			Name   string            `json:"name"`
+			Labels map[string]string `json:"labels"`
+		} `json:"metadata"`
+		Spec struct {
+			NodeName   string `json:"nodeName"`
+			Containers []struct {
+				Name string `json:"name"`
+			} `json:"containers"`
+		} `json:"spec"`
+		Status struct {
+			Phase     string `json:"phase"`
+			Reason    string `json:"reason"`
+			StartTime string `json:"startTime"`
+			// Init containers matter: a pod stuck in one is not ready.
+			InitContainerStatuses []containerStatus `json:"initContainerStatuses"`
+			ContainerStatuses     []containerStatus `json:"containerStatuses"`
+			Conditions            []struct {
+				Type   string `json:"type"`
+				Status string `json:"status"`
+			} `json:"conditions"`
+		} `json:"status"`
+	} `json:"items"`
+}
+
+type containerStatus struct {
+	RestartCount int `json:"restartCount"`
+	State        struct {
+		Waiting    *struct{ Reason string } `json:"waiting"`
+		Terminated *struct{ Reason string } `json:"terminated"`
+	} `json:"state"`
+	LastState struct {
+		Terminated *struct{ Reason string } `json:"terminated"`
+	} `json:"lastState"`
+}
+
+// ParsePods reads the output of PodsScript, sorted by process and name.
+func ParsePods(out []byte) ([]Pod, error) {
+	data, top, _ := strings.Cut(string(out), "\n"+topMarker+"\n")
+	var l podList
+	if err := json.Unmarshal([]byte(data), &l); err != nil {
+		return nil, fmt.Errorf("read pods: %w", err)
+	}
+	usage := parseTop(top)
+	pods := make([]Pod, 0, len(l.Items))
+	for _, it := range l.Items {
+		p := Pod{
+			Name:      it.Metadata.Name,
+			Process:   it.Metadata.Labels["minikloud.io/process"],
+			Phase:     it.Status.Phase,
+			Reason:    it.Status.Reason,
+			StartedAt: it.Status.StartTime,
+			Node:      it.Spec.NodeName,
+		}
+		for _, c := range it.Spec.Containers {
+			p.Containers = append(p.Containers, c.Name)
+		}
+		for _, c := range it.Status.Conditions {
+			if c.Type == "Ready" {
+				p.Ready = c.Status == "True"
+			}
+		}
+		for _, c := range append(append([]containerStatus{}, it.Status.InitContainerStatuses...), it.Status.ContainerStatuses...) {
+			p.Restarts += c.RestartCount
+			switch {
+			case c.State.Waiting != nil && c.State.Waiting.Reason != "" && c.State.Waiting.Reason != "PodInitializing":
+				p.Reason = c.State.Waiting.Reason
+			case c.State.Terminated != nil && c.State.Terminated.Reason != "" && c.State.Terminated.Reason != "Completed":
+				p.Reason = c.State.Terminated.Reason
+			case p.Reason == "" && c.LastState.Terminated != nil && c.LastState.Terminated.Reason == "OOMKilled":
+				p.Reason = "OOMKilled"
+			}
+		}
+		if u, ok := usage[p.Name]; ok {
+			cpu, mem := u.cpu, u.mem
+			p.MilliCPU, p.MemoryBytes = &cpu, &mem
+		}
+		pods = append(pods, p)
+	}
+	sort.Slice(pods, func(i, j int) bool {
+		if pods[i].Process != pods[j].Process {
+			return pods[i].Process < pods[j].Process
+		}
+		return pods[i].Name < pods[j].Name
+	})
+	return pods, nil
+}
+
+type sample struct{ cpu, mem int64 }
+
+// parseTop reads `kubectl top pods --no-headers` rows: name, "12m", "34Mi".
+// A row that does not parse is skipped.
+func parseTop(s string) map[string]sample {
+	out := map[string]sample{}
+	for _, line := range strings.Split(s, "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3 {
+			continue
+		}
+		cpu, ok1 := parseCPU(f[1])
+		mem, ok2 := parseMemory(f[2])
+		if ok1 && ok2 {
+			out[f[0]] = sample{cpu, mem}
+		}
+	}
+	return out
+}
+
+func parseCPU(s string) (int64, bool) {
+	if v, ok := strings.CutSuffix(s, "m"); ok {
+		n, err := strconv.ParseInt(v, 10, 64)
+		return n, err == nil
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	return int64(f * 1000), err == nil
+}
+
+func parseMemory(s string) (int64, bool) {
+	units := []struct {
+		suffix string
+		mult   int64
+	}{{"Ki", 1 << 10}, {"Mi", 1 << 20}, {"Gi", 1 << 30}, {"Ti", 1 << 40}, {"K", 1000}, {"M", 1000000}, {"G", 1000000000}}
+	for _, u := range units {
+		if v, ok := strings.CutSuffix(s, u.suffix); ok {
+			n, err := strconv.ParseInt(v, 10, 64)
+			return n * u.mult, err == nil
+		}
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	return n, err == nil
+}
+
+var (
+	podName       = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$`)
+	containerName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+)
+
+// MaxLogLines bounds how much of a log one request reads.
+const MaxLogLines = 2000
+
+// LogsScript prints the last lines of one container of one pod. previous
+// reads the container that ran before the last restart, which is where a
+// crash is explained. The names are checked, because they reach a shell.
+func LogsScript(namespace, pod, container string, tail int, previous bool) (string, error) {
+	if !podName.MatchString(pod) {
+		return "", fmt.Errorf("invalid pod name %q", pod)
+	}
+	if container != "" && !containerName.MatchString(container) {
+		return "", fmt.Errorf("invalid container name %q", container)
+	}
+	if tail < 1 || tail > MaxLogLines {
+		tail = 200
+	}
+	args := fmt.Sprintf("-n %s logs %s --tail=%d --timestamps", namespace, pod, tail)
+	if container != "" {
+		args += " -c " + container
+	}
+	if previous {
+		args += " --previous"
+	}
+	return fmt.Sprintf("k3s kubectl %s </dev/null 2>&1\n", args), nil
+}

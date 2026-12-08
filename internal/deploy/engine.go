@@ -118,7 +118,22 @@ func (e *Engine) Deploy(ctx context.Context, appID int64) (store.Job, error) {
 			return store.Job{}, &store.Precondition{Msg: "this cluster has a certificate email but no issuer yet: apply the platform to it first"}
 		}
 	}
-	plan, err := RenderWith(s, opts)
+	built, steps, err := planBuilds(s, buildTag(time.Now()))
+	if err != nil {
+		return store.Job{}, err
+	}
+	if len(steps) > 0 {
+		installed, err := e.store.ClusterComponents(ctx, cluster.ID)
+		if err != nil {
+			return store.Job{}, err
+		}
+		for _, name := range buildComponents {
+			if !slices.ContainsFunc(installed, func(c store.InstalledComponent) bool { return c.Component == name }) {
+				return store.Job{}, &store.Precondition{Msg: fmt.Sprintf("this app builds from Git, and %s is not installed on the cluster: apply the platform to it first", name)}
+			}
+		}
+	}
+	plan, err := RenderWith(built, opts)
 	if err != nil {
 		return store.Job{}, err
 	}
@@ -131,6 +146,11 @@ func (e *Engine) Deploy(ctx context.Context, appID int64) (store.Job, error) {
 		return store.Job{}, err
 	}
 	go e.runner.RunJob(job, deployTimeout, func(ctx context.Context, log io.Writer) error {
+		for _, step := range steps {
+			if err := e.runner.RunOnServer(ctx, app.ClusterID, step.Script, log); err != nil {
+				return fmt.Errorf("build %s: %w", step.Service, err)
+			}
+		}
 		fmt.Fprintf(log, "==> Deploying %s to namespace %s\n", app.Name, plan.Namespace)
 		return e.runner.RunOnServer(ctx, app.ClusterID, script, log)
 	}, func(ctx context.Context, err error) {

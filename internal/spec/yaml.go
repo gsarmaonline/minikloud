@@ -43,6 +43,11 @@ func MarshalPublic(s Spec) ([]byte, error) {
 		cleared := make(map[string]Service, len(s.Services))
 		for name, svc := range s.Services {
 			svc.Secrets = redact(svc.Secrets)
+			if svc.Build != nil && svc.Build.Token != "" {
+				b := *svc.Build
+				b.Token = ""
+				svc.Build = &b
+			}
 			cleared[name] = svc
 		}
 		s.Services = cleared

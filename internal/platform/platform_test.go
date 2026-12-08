@@ -140,6 +140,7 @@ func TestPlanActions(t *testing.T) {
 		"letsencrypt":               ActionAbsent,
 		"grafana":                   ActionInstall,
 		"buildkit":                  ActionInstall,
+		"registry-proxy":            ActionInstall,
 		"system-upgrade-controller": ActionInstall,
 	}
 	for _, s := range p.Steps {
@@ -155,7 +156,7 @@ func TestPlanActions(t *testing.T) {
 	for _, s := range p.order() {
 		order = append(order, s.Name)
 	}
-	wantOrder := []string{"victoria-logs", "cert-manager", "argo-cd", "system-upgrade-controller", "zot", "buildkit", "grafana"}
+	wantOrder := []string{"victoria-logs", "cert-manager", "argo-cd", "system-upgrade-controller", "zot", "registry-proxy", "buildkit", "grafana"}
 	if strings.Join(order, ",") != strings.Join(wantOrder, ",") {
 		t.Errorf("order = %v", order)
 	}

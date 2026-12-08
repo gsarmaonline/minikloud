@@ -108,6 +108,12 @@ func MergeSecrets(prev, next spec.Spec) spec.Spec {
 		svcs := make(map[string]spec.Service, len(next.Services))
 		for name, svc := range next.Services {
 			svc.Secrets = fill(prev.Services[name].Secrets, svc.Secrets)
+			// A saved token is shown as an empty one, so empty keeps it.
+			if b, old := svc.Build, prev.Services[name].Build; b != nil && old != nil && b.Token == "" && b.Repo == old.Repo {
+				kept := *b
+				kept.Token = old.Token
+				svc.Build = &kept
+			}
 			svcs[name] = svc
 		}
 		next.Services = svcs

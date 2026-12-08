@@ -34,3 +34,12 @@ export function formatRelative(iso: string | null) {
   if (secs < 86400) return `${Math.floor(secs / 3600)} h ago`
   return new Date(iso).toLocaleString()
 }
+
+export function formatCpu(milli?: number) {
+  if (milli === undefined) return '–'
+  return milli >= 1000 ? `${(milli / 1000).toFixed(1)} cores` : `${milli}m`
+}
+
+export function formatMemoryBytes(n?: number) {
+  return n === undefined ? '–' : formatBytes(n)
+}

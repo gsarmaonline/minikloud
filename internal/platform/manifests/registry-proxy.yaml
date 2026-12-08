@@ -1,0 +1,40 @@
+# Lets every node pull images from the zot registry as localhost:5000.
+#
+# The nodes cannot resolve cluster service names, and the registry is not
+# published on a node port because it has no authentication yet. This proxy
+# listens on the loopback of each node only and forwards to the registry
+# service. Container runtimes pull from localhost over plain HTTP.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: registry-proxy
+  namespace: minikloud-registry
+  labels:
+    app.kubernetes.io/managed-by: minikloud
+spec:
+  selector:
+    matchLabels:
+      app: registry-proxy
+  template:
+    metadata:
+      labels:
+        app: registry-proxy
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: proxy
+          image: alpine/socat:1.8.0.1
+          args:
+            - TCP-LISTEN:5000,bind=127.0.0.1,fork,reuseaddr
+            - TCP:zot.minikloud-registry.svc.cluster.local:5000
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "nc -z 127.0.0.1 5000"]
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi

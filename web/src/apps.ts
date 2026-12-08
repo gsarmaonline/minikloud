@@ -33,6 +33,31 @@ export function useAppStatus(id: number, enabled: boolean) {
   })
 }
 
+/** Pods with CPU and memory use. Each call goes to the cluster. */
+export function useAppPods(id: number, enabled: boolean) {
+  return useQuery({
+    queryKey: ['apps', id, 'pods'],
+    queryFn: () => api.appPods(id),
+    enabled,
+    refetchInterval: 10_000,
+  })
+}
+
+export function useAppLogs(
+  id: number,
+  req: { pod: string; container: string; tail: number; previous: boolean } | null,
+  follow: boolean,
+) {
+  return useQuery({
+    queryKey: ['apps', id, 'logs', req],
+    queryFn: () => api.appLogs(id, req!.pod, req!.container, req!.tail, req!.previous),
+    enabled: req !== null,
+    refetchInterval: follow ? 3_000 : false,
+    // Keep the old lines on screen while the next read is on its way.
+    placeholderData: (prev) => prev,
+  })
+}
+
 export function useBackups(id: number, enabled: boolean) {
   return useQuery({ queryKey: ['apps', id, 'backups'], queryFn: () => api.backups(id), enabled })
 }
