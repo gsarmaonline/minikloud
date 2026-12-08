@@ -67,7 +67,15 @@ type Options struct {
 	// TLS asks for a certificate for every domain, from the cluster's
 	// letsencrypt issuer.
 	TLS bool
+	// Offsite copies every backup to a bucket. Nil keeps backups on the cluster.
+	Offsite *Offsite
 }
+
+// rcloneImage uploads backups. The database images have no S3 client.
+const rcloneImage = "rclone/rclone:1.68.2"
+
+// offsiteSecret holds the bucket settings and keys of an app's backup jobs.
+const offsiteSecret = "minikloud-offsite"
 
 // IssuerName is the cert-manager ClusterIssuer the platform installs.
 const IssuerName = "letsencrypt"
@@ -104,7 +112,7 @@ func RenderWith(s spec.Spec, opts Options) (Plan, error) {
 		}
 	}
 
-	r := &renderer{s: s, ns: Namespace(s.Name), keep: map[string][]string{}, tls: opts.TLS}
+	r := &renderer{s: s, ns: Namespace(s.Name), keep: map[string][]string{}, tls: opts.TLS, offsite: opts.Offsite}
 	var base []obj
 	base = append(base, obj{
 		"apiVersion": "v1", "kind": "Namespace",
@@ -122,6 +130,12 @@ func RenderWith(s spec.Spec, opts Options) (Plan, error) {
 			attachEnv[k] = v
 		}
 		statefulSets = append(statefulSets, name)
+	}
+
+	if r.offsite != nil && len(r.keep["cronjob-backup"]) > 0 {
+		r.keep["secret-backup"] = []string{offsiteSecret}
+		base = append(base, obj{"apiVersion": "v1", "kind": "Secret",
+			"metadata": r.meta(offsiteSecret, roleBackup, nil), "type": "Opaque", "stringData": r.offsite.env()})
 	}
 
 	r.appConfig = len(s.Config) > 0
@@ -197,6 +211,7 @@ type renderer struct {
 	appConfig bool
 	appSecret bool
 	tls       bool
+	offsite   *Offsite
 }
 
 func (r *renderer) labels(role string, extra map[string]string) obj {
@@ -348,41 +363,65 @@ ls -1t /backups/%[2]s-*.rdb | tail -n +%[3]d | xargs -r rm -f
 `, file, name, keep+1)
 	}
 	job := name + "-backup"
+	dump := obj{
+		"name":         "backup",
+		"image":        image,
+		"command":      []string{"sh", "-c", script},
+		"envFrom":      []obj{{"secretRef": obj{"name": name + "-credentials"}}},
+		"volumeMounts": []obj{{"name": "backups", "mountPath": "/backups"}},
+	}
+	containers := []obj{dump}
+	var initContainers []obj
+	if r.offsite != nil {
+		// The dump runs first. The container that follows copies it to the
+		// bucket and keeps the same number of backups there as on the volume.
+		dump["name"] = "dump"
+		initContainers = []obj{dump}
+		containers = []obj{{
+			"name":         "offsite",
+			"image":        rcloneImage,
+			"command":      []string{"sh", "-c", uploadScript(r.offsite.path(r.s.Name, name), name, backupExt(a.Engine), keep)},
+			"envFrom":      []obj{{"secretRef": obj{"name": offsiteSecret}}},
+			"volumeMounts": []obj{{"name": "backups", "mountPath": "/backups", "readOnly": true}},
+		}}
+	}
 	r.keep["cronjob-backup"] = append(r.keep["cronjob-backup"], job)
 	claim := obj{"apiVersion": "v1", "kind": "PersistentVolumeClaim", "metadata": r.meta(name+"-backups", roleData, nil),
 		"spec": obj{
 			"accessModes": []string{"ReadWriteOnce"},
 			"resources":   obj{"requests": obj{"storage": backupVolume}},
 		}}
+	pod := obj{
+		"restartPolicy":      "Never",
+		"enableServiceLinks": false,
+		// Volumes are tied to the node they were created on. Running
+		// next to the database creates the backup volume on the
+		// database's node, so a restore can mount both.
+		"affinity": obj{"podAffinity": obj{"requiredDuringSchedulingIgnoredDuringExecution": []obj{{
+			"topologyKey":   "kubernetes.io/hostname",
+			"labelSelector": obj{"matchLabels": obj{labelApp: r.s.Name, labelProcess: name}},
+		}}}},
+		"containers": containers,
+		"volumes":    []obj{{"name": "backups", "persistentVolumeClaim": obj{"claimName": name + "-backups"}}},
+	}
+	if len(initContainers) > 0 {
+		pod["initContainers"] = initContainers
+	}
 	cron := obj{"apiVersion": "batch/v1", "kind": "CronJob", "metadata": r.meta(job, roleBackup, nil),
 		"spec": obj{
-			"schedule":                   schedule,
+			"schedule": schedule,
+			// A CronJob runs in the time zone of the cluster's control plane
+			// unless told otherwise. The schedule is documented as UTC.
+			"timeZone":                   "Etc/UTC",
 			"concurrencyPolicy":          "Forbid",
 			"successfulJobsHistoryLimit": 1,
 			"failedJobsHistoryLimit":     3,
 			"jobTemplate": obj{"spec": obj{
-				"backoffLimit": 1,
+				"backoffLimit":          1,
+				"activeDeadlineSeconds": 3600,
 				"template": obj{
 					"metadata": obj{"labels": obj{labelApp: r.s.Name, labelProcess: job}},
-					"spec": obj{
-						"restartPolicy":      "Never",
-						"enableServiceLinks": false,
-						// Volumes are tied to the node they were created on. Running
-						// next to the database creates the backup volume on the
-						// database's node, so a restore can mount both.
-						"affinity": obj{"podAffinity": obj{"requiredDuringSchedulingIgnoredDuringExecution": []obj{{
-							"topologyKey":   "kubernetes.io/hostname",
-							"labelSelector": obj{"matchLabels": obj{labelApp: r.s.Name, labelProcess: name}},
-						}}}},
-						"containers": []obj{{
-							"name":         "backup",
-							"image":        image,
-							"command":      []string{"sh", "-c", script},
-							"envFrom":      []obj{{"secretRef": obj{"name": name + "-credentials"}}},
-							"volumeMounts": []obj{{"name": "backups", "mountPath": "/backups"}},
-						}},
-						"volumes": []obj{{"name": "backups", "persistentVolumeClaim": obj{"claimName": name + "-backups"}}},
-					},
+					"spec":     pod,
 				},
 			}},
 		}}
@@ -693,4 +732,19 @@ func sortedKeys[M ~map[string]V, V any](m M) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// uploadScript copies the newest backup of an attachment to the bucket, then
+// deletes the oldest ones there beyond keep.
+func uploadScript(remote, attachment, ext string, keep int) string {
+	return fmt.Sprintf(`set -eu
+newest=$(ls -1t /backups/%[2]s-*%[3]s | head -n 1)
+test -n "$newest"
+rclone copyto "$newest" "%[1]s/$(basename "$newest")" --s3-no-check-bucket
+echo "Copied $(basename "$newest") to %[1]s"
+rclone lsf --files-only "%[1]s" | sort -r | tail -n +%[4]d | while read -r old; do
+  echo "Removing the old offsite backup $old"
+  rclone deletefile "%[1]s/$old"
+done
+`, remote, attachment, ext, keep+1)
 }

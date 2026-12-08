@@ -7,6 +7,7 @@ import {
   Group,
   List,
   Loader,
+  PasswordInput,
   Stack,
   Switch,
   Table,
@@ -20,7 +21,14 @@ import { IconFileText, IconRefresh } from '@tabler/icons-react'
 import type { Platform, PlatformComponent } from '../../api'
 import { useState } from 'react'
 
-import { useApplyPlatform, usePlatform, useSetPlatformAddons, useSetTLS } from '../../clusters'
+import {
+  useApplyPlatform,
+  useOffsite,
+  usePlatform,
+  useSetOffsite,
+  useSetPlatformAddons,
+  useSetTLS,
+} from '../../clusters'
 
 const actionBadge: Record<PlatformComponent['action'], { label: string; color: string }> = {
   none: { label: 'Installed', color: 'green' },
@@ -104,6 +112,135 @@ function CertificatesSection({ clusterId, email, staging }: { clusterId: number;
       <Text size="xs" c="dimmed">
         Saving changes nothing on the cluster until you apply the platform. Apps then get certificates the
         next time they are deployed.
+      </Text>
+    </Stack>
+  )
+}
+
+const emptyOffsite = {
+  endpoint: '',
+  region: '',
+  bucket: '',
+  prefix: '',
+  access_key_id: '',
+  secret_access_key: '',
+}
+
+function OffsiteSection({ clusterId }: { clusterId: number }) {
+  const { data, isPending } = useOffsite(clusterId)
+  const set = useSetOffsite(clusterId)
+  // The user's edit; null shows what is saved.
+  const [draft, setDraft] = useState<typeof emptyOffsite | null>(null)
+  if (isPending || !data) return null
+  const saved = { ...emptyOffsite, ...data, secret_access_key: '' }
+  const v = draft ?? saved
+  const edit = (patch: Partial<typeof emptyOffsite>) => setDraft({ ...v, ...patch })
+  const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(saved)
+  const canSave = dirty && v.bucket.trim() !== '' && v.access_key_id.trim() !== '' && (v.endpoint.trim() !== '' || v.region.trim() !== '')
+  return (
+    <Stack gap="xs" p="md" style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}>
+      <div>
+        <Group gap="xs">
+          <Text fw={600} size="sm">
+            Offsite backups
+          </Text>
+          <Badge variant="light" color={data.enabled ? 'green' : 'gray'}>
+            {data.enabled ? 'on' : 'off'}
+          </Badge>
+        </Group>
+        <Text size="sm" c="dimmed">
+          Copy every backup to an S3-compatible bucket (AWS S3, Backblaze B2, Cloudflare R2, MinIO and others), so
+          they survive the loss of the cluster. Each database writes under <code>folder/app/database/</code> and
+          keeps as many backups there as its retention says. Backups are not encrypted before they are uploaded, so
+          use a private bucket.
+        </Text>
+      </div>
+      <Group align="flex-start" gap="md">
+        <TextInput
+          label="Bucket"
+          placeholder="my-backups"
+          w={200}
+          value={v.bucket}
+          onChange={(e) => edit({ bucket: e.currentTarget.value })}
+        />
+        <TextInput
+          label="Region"
+          description="AWS S3 or similar"
+          placeholder="eu-west-1"
+          w={160}
+          value={v.region}
+          onChange={(e) => edit({ region: e.currentTarget.value })}
+        />
+        <TextInput
+          label="Endpoint"
+          description="Empty for AWS S3. Use https unless it is on a private network."
+          placeholder="https://s3.example.com"
+          w={280}
+          value={v.endpoint}
+          onChange={(e) => edit({ endpoint: e.currentTarget.value })}
+        />
+        <TextInput
+          label="Folder"
+          description="Optional"
+          placeholder="minikloud"
+          w={160}
+          value={v.prefix}
+          onChange={(e) => edit({ prefix: e.currentTarget.value })}
+        />
+      </Group>
+      <Group align="flex-end" gap="md">
+        <TextInput
+          label="Access key id"
+          w={240}
+          value={v.access_key_id}
+          onChange={(e) => edit({ access_key_id: e.currentTarget.value })}
+        />
+        <PasswordInput
+          label="Secret access key"
+          placeholder={data.enabled ? 'Unchanged' : ''}
+          w={280}
+          value={v.secret_access_key}
+          onChange={(e) => edit({ secret_access_key: e.currentTarget.value })}
+        />
+        <Button
+          size="xs"
+          disabled={!canSave}
+          loading={set.isPending}
+          onClick={() =>
+            set.mutate(
+              { ...v, bucket: v.bucket.trim(), region: v.region.trim(), endpoint: v.endpoint.trim(), prefix: v.prefix.trim() },
+              { onSuccess: () => setDraft(null) },
+            )
+          }
+        >
+          Save
+        </Button>
+        {data.enabled && (
+          <Button
+            size="xs"
+            variant="default"
+            color="red"
+            loading={set.isPending}
+            onClick={() =>
+              modals.openConfirmModal({
+                title: 'Turn off offsite backups?',
+                children: (
+                  <Text size="sm">
+                    New backups stay on the cluster only. What is already in the bucket is not deleted.
+                  </Text>
+                ),
+                labels: { confirm: 'Turn off', cancel: 'Cancel' },
+                onConfirm: () => set.mutate({}, { onSuccess: () => setDraft(null) }),
+              })
+            }
+          >
+            Turn off
+          </Button>
+        )}
+      </Group>
+      <Text size="xs" c="dimmed">
+        Apps use this from their next deploy. The bucket is checked when the first backup is uploaded: a wrong key or
+        bucket shows up in the log of Back up now.
       </Text>
     </Stack>
   )
@@ -279,6 +416,7 @@ export function PlatformCard({
         </Table>
       </Table.ScrollContainer>
       <CertificatesSection clusterId={clusterId} email={p.acme_email} staging={p.acme_staging} />
+      <OffsiteSection clusterId={clusterId} />
       <Text size="xs" c="dimmed" px="md" py="sm">
         Turning a component on or off changes nothing until you apply. Removing a component deletes its namespace and its
         data.

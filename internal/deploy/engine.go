@@ -105,6 +105,9 @@ func (e *Engine) Deploy(ctx context.Context, appID int64) (store.Job, error) {
 		return store.Job{}, err
 	}
 	opts := Options{TLS: cluster.ACMEEmail != ""}
+	if opts.Offsite, err = e.offsiteOf(cluster); err != nil {
+		return store.Job{}, err
+	}
 	if opts.TLS {
 		// A certificate request that names a missing issuer never completes.
 		installed, err := e.store.ClusterComponents(ctx, cluster.ID)

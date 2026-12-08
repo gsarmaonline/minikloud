@@ -1,7 +1,7 @@
 import { notifications } from '@mantine/notifications'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { api, type ClusterDetail } from './api'
+import { api, type ClusterDetail, type OffsiteInput } from './api'
 
 const busy = (d?: ClusterDetail) =>
   d?.nodes.some((n) => n.k3s.status === 'installing' || n.k3s.status === 'uninstalling') ?? false
@@ -94,6 +94,19 @@ export function useSetPlatformAddons(clusterId: number) {
     onSuccess: (p) => qc.setQueryData(['clusters', clusterId, 'platform'], p),
   })
 }
+export function useOffsite(clusterId: number) {
+  return useQuery({ queryKey: ['clusters', clusterId, 'offsite'], queryFn: () => api.offsite(clusterId) })
+}
+
+export function useSetOffsite(clusterId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (input: Partial<OffsiteInput>) => api.setOffsite(clusterId, input),
+    onError: notifyError,
+    onSuccess: (t) => qc.setQueryData(['clusters', clusterId, 'offsite'], t),
+  })
+}
+
 export function useSetTLS(clusterId: number) {
   const qc = useQueryClient()
   return useMutation({

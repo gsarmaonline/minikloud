@@ -175,9 +175,30 @@ export type BackupSetting = {
   keep?: number
 }
 
-export type BackupFile = { attachment: string; name: string; size: number; taken_at: string }
+export type BackupFile = {
+  attachment: string
+  name: string
+  size: number
+  taken_at: string
+  /** On the cluster's volume. */
+  local: boolean
+  /** In the offsite bucket. */
+  offsite: boolean
+}
 
-export type Backups = { settings: BackupSetting[]; backups: BackupFile[]; error?: string }
+/** Where a cluster copies backups to; the secret key is never returned. */
+export type OffsiteTarget = {
+  enabled: boolean
+  endpoint: string
+  region: string
+  bucket: string
+  prefix: string
+  access_key_id: string
+}
+
+export type OffsiteInput = Omit<OffsiteTarget, 'enabled'> & { secret_access_key: string }
+
+export type Backups = { settings: BackupSetting[]; backups: BackupFile[]; error?: string; offsite: boolean }
 
 export type AppWorkloads = { workloads: Workload[]; error?: string }
 
@@ -273,6 +294,9 @@ export const api = {
     request<Platform>('PUT', `/api/clusters/${clusterId}/platform/addons`, { addons }),
   applyPlatform: (clusterId: number) =>
     request<Job>('POST', `/api/clusters/${clusterId}/platform/apply`, {}),
+  offsite: (clusterId: number) => request<OffsiteTarget>('GET', `/api/clusters/${clusterId}/offsite`),
+  setOffsite: (clusterId: number, input: Partial<OffsiteInput>) =>
+    request<OffsiteTarget>('PUT', `/api/clusters/${clusterId}/offsite`, input),
   setTLS: (clusterId: number, email: string, staging: boolean) =>
     request<Platform>('PUT', `/api/clusters/${clusterId}/tls`, { email, staging }),
   platformHealth: (clusterId: number) =>

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"minikloud/internal/compose"
@@ -351,6 +352,8 @@ type backupsView struct {
 	Backups  []deploy.BackupFile    `json:"backups"`
 	// Error is set when the cluster could not be asked for the backups.
 	Error string `json:"error,omitempty"`
+	// Offsite is true when the cluster copies backups to a bucket.
+	Offsite bool `json:"offsite"`
 }
 
 func (s *Server) listBackups(w http.ResponseWriter, r *http.Request) {
@@ -368,6 +371,9 @@ func (s *Server) listBackups(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := backupsView{Settings: deploy.BackupSettings(sp), Backups: []deploy.BackupFile{}}
+	if off, err := s.deploy.Offsite(r.Context(), app.ClusterID); err == nil {
+		out.Offsite = off.Enabled
+	}
 	if out.Settings == nil {
 		out.Settings = []deploy.BackupSetting{}
 	}
@@ -422,4 +428,41 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logger.Info("app restore started", "app", id, "attachment", req.Attachment, "file", req.File, "job", job.ID)
 	writeJSON(w, http.StatusAccepted, toJobView(job))
+}
+
+func (s *Server) getOffsite(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	v, err := s.deploy.Offsite(r.Context(), id)
+	if s.appErr(w, "get offsite", err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// setOffsite sets the bucket a cluster's backups are copied to. An empty
+// secret keeps the stored one, and an empty request turns it off. Apps use it
+// from their next deploy.
+func (s *Server) setOffsite(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req deploy.Offsite
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	for _, f := range []*string{&req.Endpoint, &req.Region, &req.Bucket, &req.Prefix, &req.AccessKeyID} {
+		*f = strings.TrimSpace(*f)
+	}
+	req.Prefix = strings.Trim(req.Prefix, "/")
+	v, err := s.deploy.SetOffsite(r.Context(), id, req)
+	if s.appErr(w, "set offsite", err) {
+		return
+	}
+	s.logger.Info("offsite backups set", "cluster", id, "enabled", v.Enabled)
+	writeJSON(w, http.StatusOK, v)
 }

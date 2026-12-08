@@ -31,6 +31,10 @@ type BackupFile struct {
 	Name       string    `json:"name"`
 	Size       int64     `json:"size"`
 	TakenAt    time.Time `json:"taken_at"`
+	// Local is true when the backup is on the cluster, Offsite when it is in
+	// the bucket. A backup in both has both.
+	Local   bool `json:"local"`
+	Offsite bool `json:"offsite"`
 }
 
 // BackupSettings lists the backup policy of every attachment of a spec.
@@ -62,6 +66,14 @@ func (e *Engine) Backups(ctx context.Context, app store.App) ([]BackupFile, erro
 		return nil, err
 	}
 	ns := Namespace(app.Name)
+	cluster, err := e.store.Cluster(ctx, app.ClusterID)
+	if err != nil {
+		return nil, err
+	}
+	off, err := e.offsiteOf(cluster)
+	if err != nil {
+		return nil, err
+	}
 	var b strings.Builder
 	b.WriteString(header)
 	b.WriteString(waitJob)
@@ -89,6 +101,22 @@ if kq -n %[2]s get pvc %[1]s-backups >/dev/null 2>&1; then
   kq -n %[2]s delete job backup-ls-%[1]s --ignore-not-found --timeout=60s >/dev/null
 fi
 `, name, ns, applyQuiet(job))
+		if off != nil {
+			// What the bucket has, which may be more than the volume does.
+			rjob, err := encode(rcloneJob(ns, "backup-rls-"+name, "", fmt.Sprintf(
+				`rclone lsf --files-only --format "ps" --separator " " %s | while read -r n s; do echo "REMOTE $n $s"; done`,
+				shellQuote(off.path(app.Name, name)))))
+			if err != nil {
+				return nil, err
+			}
+			fmt.Fprintf(&b, `if kq -n %[2]s get secret %[4]s >/dev/null 2>&1; then
+  kq -n %[2]s delete job backup-rls-%[1]s --ignore-not-found --timeout=60s >/dev/null
+%[3]s  wait_job %[2]s backup-rls-%[1]s 180
+  kq -n %[2]s logs job/backup-rls-%[1]s
+  kq -n %[2]s delete job backup-rls-%[1]s --ignore-not-found --timeout=60s >/dev/null
+fi
+`, name, ns, applyQuiet(rjob), offsiteSecret)
+		}
 	}
 	if !have {
 		return nil, nil
@@ -125,7 +153,13 @@ func parseBackups(out string) []BackupFile {
 			if err1 != nil || err2 != nil {
 				continue
 			}
-			files = append(files, BackupFile{Attachment: att, Name: f[1], Size: size, TakenAt: time.Unix(mtime, 0).UTC()})
+			files = merge(files, BackupFile{Attachment: att, Name: f[1], Size: size, TakenAt: time.Unix(mtime, 0).UTC(), Local: true})
+		case len(f) == 3 && f[0] == "REMOTE" && att != "":
+			size, err := strconv.ParseInt(f[2], 10, 64)
+			if err != nil || !backupFileName.MatchString(f[1]) {
+				continue
+			}
+			files = merge(files, BackupFile{Attachment: att, Name: f[1], Size: size, TakenAt: timeOfName(f[1]), Offsite: true})
 		}
 	}
 	sort.SliceStable(files, func(i, j int) bool {
@@ -230,6 +264,21 @@ func (e *Engine) Restore(ctx context.Context, appID int64, attachment, file stri
 		}
 	}
 
+	cluster, err := e.store.Cluster(ctx, app.ClusterID)
+	if err != nil {
+		return store.Job{}, err
+	}
+	off, err := e.offsiteOf(cluster)
+	if err != nil {
+		return store.Job{}, err
+	}
+	fetch := ""
+	if off != nil {
+		if fetch, err = e.fetchScript(ns, app.Name, off, attachment, file); err != nil {
+			return store.Job{}, err
+		}
+	}
+
 	var b strings.Builder
 	b.WriteString(header)
 	b.WriteString(waitJob)
@@ -251,11 +300,11 @@ same_node() {
   b=$(kq -n "$ns" get pvc "$2" -o jsonpath='{.metadata.annotations.volume\.kubernetes\.io/selected-node}' || true)
   [ -z "$a" ] || [ -z "$b" ] || [ "$a" = "$b" ]
 }
-%[4]secho "==> Stopping the app's processes"
+%[4]s%[5]secho "==> Stopping the app's processes"
 trap restart EXIT
 for p in $scaled; do kq -n "$ns" scale "deployment/${p%%%%:*}" --replicas=0; done
 for p in $scaled; do kq -n "$ns" wait --for=delete pod -l "minikloud.io/process=${p%%%%:*}" --timeout=180s || true; done
-`, ns, shellQuote(strings.Join(scaled, " ")), attachment, sameNode(a.Engine, attachment))
+`, ns, shellQuote(strings.Join(scaled, " ")), attachment, sameNode(a.Engine, attachment), fetch)
 
 	var restore string
 	switch a.Engine {
@@ -359,4 +408,78 @@ func sameNode(e spec.Engine, attachment string) string {
   exit 1
 fi
 `, attachment)
+}
+
+// merge adds a backup to a list, or marks the one already there as being in
+// both places.
+func merge(files []BackupFile, b BackupFile) []BackupFile {
+	for i := range files {
+		if files[i].Attachment == b.Attachment && files[i].Name == b.Name {
+			files[i].Local = files[i].Local || b.Local
+			files[i].Offsite = files[i].Offsite || b.Offsite
+			if b.Local {
+				files[i].TakenAt = b.TakenAt
+			}
+			return files
+		}
+	}
+	return append(files, b)
+}
+
+var nameTime = regexp.MustCompile(`-(\d{8}T\d{6}Z)\.[a-z]+$`)
+
+// timeOfName reads the time a backup was taken from its name, which has it
+// in UTC. The bucket's own times are when the copy was made.
+func timeOfName(name string) time.Time {
+	m := nameTime.FindStringSubmatch(name)
+	if m == nil {
+		return time.Time{}
+	}
+	t, err := time.Parse("20060102T150405Z", m[1])
+	if err != nil {
+		return time.Time{}
+	}
+	return t
+}
+
+// rcloneJob is a one-off Job with the offsite settings in its environment.
+// With an attachment it also mounts that attachment's backup volume, to write.
+func rcloneJob(ns, name, attachment, script string) obj {
+	c := obj{
+		"name":    "op",
+		"image":   rcloneImage,
+		"command": []string{"sh", "-c", script},
+		"envFrom": []obj{{"secretRef": obj{"name": offsiteSecret}}},
+	}
+	podSpec := obj{"restartPolicy": "Never", "enableServiceLinks": false, "containers": []obj{c}}
+	if attachment != "" {
+		c["volumeMounts"] = []obj{{"name": "backups", "mountPath": "/backups"}}
+		podSpec["volumes"] = []obj{{"name": "backups", "persistentVolumeClaim": obj{"claimName": attachment + "-backups"}}}
+	}
+	return obj{"apiVersion": "batch/v1", "kind": "Job",
+		"metadata": obj{"name": name, "namespace": ns, "labels": obj{labelManaged: "minikloud", labelRole: roleBackup}},
+		"spec":     obj{"backoffLimit": 0, "ttlSecondsAfterFinished": 3600, "template": obj{"spec": podSpec}}}
+}
+
+// fetchScript brings a backup that is only in the bucket onto the volume
+// before a restore.
+func (e *Engine) fetchScript(ns string, app string, off *Offsite, attachment, file string) (string, error) {
+	job, err := encode(rcloneJob(ns, "restore-fetch-"+attachment, attachment, fmt.Sprintf(
+		`set -eu
+if [ -f /backups/%[1]s ]; then echo "%[1]s is already on the volume"; exit 0; fi
+rclone copyto %[2]s /backups/%[1]s.partial
+mv /backups/%[1]s.partial /backups/%[1]s
+echo "Fetched %[1]s from the bucket"
+`, file, shellQuote(off.path(app, attachment)+"/"+file))))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(`if kq -n "$ns" get secret %[4]s >/dev/null 2>&1; then
+  echo "==> Getting %[1]s from the bucket if it is not on the volume"
+  kq -n "$ns" delete job restore-fetch-%[2]s --ignore-not-found --timeout=60s
+%[3]s  wait_job "$ns" restore-fetch-%[2]s 1800
+  kq -n "$ns" logs job/restore-fetch-%[2]s --tail=5
+  kq -n "$ns" delete job restore-fetch-%[2]s --ignore-not-found --timeout=60s
+fi
+`, file, attachment, apply(job), offsiteSecret), nil
 }

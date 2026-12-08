@@ -23,6 +23,8 @@ type Cluster struct {
 	// Encrypt staging service, whose certificates browsers do not trust.
 	ACMEEmail   string
 	ACMEStaging bool
+	// Offsite is the sealed offsite backup target; empty when there is none.
+	Offsite []byte
 }
 
 // Job statuses.
@@ -57,13 +59,13 @@ type Precondition struct{ Msg string }
 
 func (p *Precondition) Error() string { return p.Msg }
 
-const clusterColumns = `id, name, token, kubeconfig, server_node_id, created_at, platform_bundle, acme_email, acme_staging`
+const clusterColumns = `id, name, token, kubeconfig, server_node_id, created_at, platform_bundle, acme_email, acme_staging, offsite`
 
 func scanCluster(row interface{ Scan(...any) error }) (Cluster, error) {
 	var c Cluster
 	var server sql.NullInt64
 	var created, staging int64
-	if err := row.Scan(&c.ID, &c.Name, &c.Token, &c.Kubeconfig, &server, &created, &c.PlatformBundle, &c.ACMEEmail, &staging); err != nil {
+	if err := row.Scan(&c.ID, &c.Name, &c.Token, &c.Kubeconfig, &server, &created, &c.PlatformBundle, &c.ACMEEmail, &staging, &c.Offsite); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Cluster{}, ErrNotFound
 		}
@@ -415,5 +417,16 @@ func (s *Store) SetClusterTLS(ctx context.Context, clusterID int64, email string
 		flag = 1
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE clusters SET acme_email = ?, acme_staging = ? WHERE id = ?`, email, flag, clusterID)
+	return affected(res, err)
+}
+
+// SetClusterOffsite stores the sealed offsite backup target of a cluster.
+// Empty clears it. Nothing changes on the cluster until its apps are
+// deployed again.
+func (s *Store) SetClusterOffsite(ctx context.Context, clusterID int64, sealed []byte) error {
+	if sealed == nil {
+		sealed = []byte{}
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE clusters SET offsite = ? WHERE id = ?`, sealed, clusterID)
 	return affected(res, err)
 }

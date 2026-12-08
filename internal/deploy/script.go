@@ -181,6 +181,7 @@ func (p Plan) Script() (string, error) {
 		{"service", process, "service"},
 		{"ingress", process, "ingress"},
 		{"cronjob", "minikloud.io/app,minikloud.io/role=backup", "cronjob-backup"},
+		{"secret", "minikloud.io/app,minikloud.io/role=backup", "secret-backup"},
 		{"configmap", config, "configmap"},
 		{"secret", config, "secret"},
 	} {

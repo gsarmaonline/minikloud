@@ -25,7 +25,7 @@ func TestRenderBackups(t *testing.T) {
 	}
 	cron := find(base, "CronJob", "db-backup")
 	cspec := cron["spec"].(map[string]any)
-	if cspec["schedule"] != spec.DefaultBackupSchedule || cspec["concurrencyPolicy"] != "Forbid" {
+	if cspec["schedule"] != spec.DefaultBackupSchedule || cspec["concurrencyPolicy"] != "Forbid" || cspec["timeZone"] != "Etc/UTC" {
 		t.Fatalf("db schedule: %v", cspec)
 	}
 	pod := cspec["jobTemplate"].(map[string]any)["spec"].(map[string]any)["template"].(map[string]any)["spec"].(map[string]any)

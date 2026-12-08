@@ -49,8 +49,9 @@ export function BackupsCard({ app, onShowLog }: { app: App; onShowLog: (jobId: n
         <div>
           <Text fw={600}>Backups</Text>
           <Text size="sm" c="dimmed">
-            Dumps are kept on a volume in the app&apos;s namespace. They survive a redeploy and are deleted
-            with the app, so copy the ones you need elsewhere.
+            {data.offsite
+              ? 'Dumps are kept on a volume in the app’s namespace and copied to the cluster’s offsite bucket. The ones in the bucket stay when the app is deleted.'
+              : 'Dumps are kept on a volume in the app’s namespace. They survive a redeploy and are deleted with the app. Set up offsite backups on the cluster page to keep a copy elsewhere.'}
           </Text>
         </div>
         <Button size="xs" variant="subtle" color="gray" onClick={refresh}>
@@ -117,6 +118,7 @@ export function BackupsCard({ app, onShowLog }: { app: App; onShowLog: (jobId: n
                 <Table.Th>Backup</Table.Th>
                 <Table.Th>Taken</Table.Th>
                 <Table.Th>Size</Table.Th>
+                <Table.Th>Where</Table.Th>
                 <Table.Th />
               </Table.Tr>
             </Table.Thead>
@@ -137,6 +139,20 @@ export function BackupsCard({ app, onShowLog }: { app: App; onShowLog: (jobId: n
                     <Text size="sm" c="dimmed">
                       {formatBytes(b.size)}
                     </Text>
+                  </Table.Td>
+                  <Table.Td>
+                    <Group gap={4}>
+                      {b.local && (
+                        <Badge variant="light" color="gray" size="sm">
+                          cluster
+                        </Badge>
+                      )}
+                      {b.offsite && (
+                        <Badge variant="light" color="blue" size="sm">
+                          bucket
+                        </Badge>
+                      )}
+                    </Group>
                   </Table.Td>
                   <Table.Td>
                     <Group justify="flex-end">

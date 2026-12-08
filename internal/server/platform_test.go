@@ -4,7 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
+
+	"minikloud/internal/deploy"
 )
 
 func TestPlatformAPI(t *testing.T) {
@@ -91,6 +94,58 @@ func TestTLSSettingAPI(t *testing.T) {
 		t.Fatalf("cleared: %+v", v)
 	}
 	if rec := do(h, "PUT", "/api/clusters/999/tls", `{"email":""}`, cookie); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown cluster: %d", rec.Code)
+	}
+}
+
+func TestOffsiteAPI(t *testing.T) {
+	h, st := newTestServer(t, nil)
+	cookie := login(t, h, st)
+	rec := do(h, "POST", "/api/clusters", `{"name":"prod"}`, cookie)
+	var c struct{ ID int64 }
+	json.Unmarshal(rec.Body.Bytes(), &c)
+	url := fmt.Sprintf("/api/clusters/%d/offsite", c.ID)
+
+	rec = do(h, "GET", url, "", cookie)
+	var v deploy.OffsiteView
+	json.Unmarshal(rec.Body.Bytes(), &v)
+	if rec.Code != http.StatusOK || v.Enabled {
+		t.Fatalf("new cluster: %d %s", rec.Code, rec.Body)
+	}
+	for _, bad := range []string{
+		`{"bucket":"my-backups","access_key_id":"AK","secret_access_key":"s"}`,
+		`{"region":"eu-west-1","bucket":"BAD","access_key_id":"AK","secret_access_key":"s"}`,
+		`{"region":"eu-west-1","bucket":"my-backups","prefix":"../x","access_key_id":"AK","secret_access_key":"s"}`,
+		`{"region":"eu-west-1","bucket":"my-backups","access_key_id":"AK"}`,
+	} {
+		if rec := do(h, "PUT", url, bad, cookie); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s", bad, rec.Code, rec.Body)
+		}
+	}
+	rec = do(h, "PUT", url, `{"region":" eu-west-1 ","bucket":"my-backups","prefix":"/minikloud/","access_key_id":"AKIAEXAMPLE","secret_access_key":"s3cr3t"}`, cookie)
+	v = deploy.OffsiteView{}
+	json.Unmarshal(rec.Body.Bytes(), &v)
+	if rec.Code != http.StatusOK || !v.Enabled || v.Region != "eu-west-1" || v.Prefix != "minikloud" {
+		t.Fatalf("set: %d %s", rec.Code, rec.Body)
+	}
+	// The secret is never returned.
+	if strings.Contains(rec.Body.String(), "s3cr3t") {
+		t.Fatalf("the secret is in the response: %s", rec.Body)
+	}
+	if rec := do(h, "GET", url, "", cookie); strings.Contains(rec.Body.String(), "s3cr3t") || !strings.Contains(rec.Body.String(), "AKIAEXAMPLE") {
+		t.Fatalf("get: %s", rec.Body)
+	}
+	// Changing the bucket does not need the secret again.
+	if rec := do(h, "PUT", url, `{"region":"eu-west-1","bucket":"other-bucket","access_key_id":"AKIAEXAMPLE"}`, cookie); rec.Code != http.StatusOK {
+		t.Fatalf("change: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "PUT", url, `{}`, cookie); rec.Code != http.StatusOK {
+		t.Fatalf("clear: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "GET", url, "", cookie); strings.Contains(rec.Body.String(), `"enabled":true`) {
+		t.Fatalf("still on: %s", rec.Body)
+	}
+	if rec := do(h, "GET", "/api/clusters/999/offsite", "", cookie); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown cluster: %d", rec.Code)
 	}
 }
