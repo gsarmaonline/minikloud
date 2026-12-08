@@ -84,7 +84,7 @@ func (e *Engine) Backups(ctx context.Context, app store.App) ([]BackupFile, erro
 			continue
 		}
 		have = true
-		job, err := encode(opJob(ns, "backup-ls-"+name, name, a, `for f in /backups/*; do
+		job, err := encode(opJob(ns, "backup-ls-"+name, name, a, app.Name, `for f in /backups/*; do
   [ -f "$f" ] || continue
   case "$f" in *.partial) continue ;; esac
   echo "FILE $(basename "$f") $(stat -c '%s %Y' "$f")"
@@ -173,28 +173,40 @@ func parseBackups(out string) []BackupFile {
 
 // opJob is a one-off Job that mounts an attachment's backup volume, with the
 // credentials of the attachment in its environment.
-func opJob(ns, name, attName string, a spec.Attachment, script string, writable bool) obj {
+//
+// near is the app whose running data service the Job must share a node with,
+// or "" for a Job that starts while the service is stopped. A backup volume
+// belongs to the node it was first mounted on, so a Job that mounts it from
+// another node leaves the volume on the wrong node for the schedule's pods.
+func opJob(ns, name, attName string, a spec.Attachment, near, script string, writable bool) obj {
 	image := string(a.Engine) + ":" + a.Version
+	podSpec := obj{
+		"restartPolicy":      "Never",
+		"enableServiceLinks": false,
+		"containers": []obj{{
+			"name":    "op",
+			"image":   image,
+			"command": []string{"sh", "-c", script},
+			"envFrom": []obj{{"secretRef": obj{"name": attName + "-credentials"}}},
+			"volumeMounts": []obj{
+				{"name": "backups", "mountPath": "/backups", "readOnly": !writable},
+			},
+		}},
+		"volumes": []obj{{"name": "backups", "persistentVolumeClaim": obj{"claimName": attName + "-backups"}}},
+	}
+	if near != "" {
+		podSpec["affinity"] = obj{"podAffinity": obj{"requiredDuringSchedulingIgnoredDuringExecution": []obj{{
+			"topologyKey":   "kubernetes.io/hostname",
+			"labelSelector": obj{"matchLabels": obj{labelApp: near, labelProcess: attName}},
+		}}}}
+	}
 	return obj{"apiVersion": "batch/v1", "kind": "Job",
 		"metadata": obj{"name": name, "namespace": ns,
 			"labels": obj{labelManaged: "minikloud", labelRole: roleBackup}},
 		"spec": obj{
 			"backoffLimit":            0,
 			"ttlSecondsAfterFinished": 3600,
-			"template": obj{"spec": obj{
-				"restartPolicy":      "Never",
-				"enableServiceLinks": false,
-				"containers": []obj{{
-					"name":    "op",
-					"image":   image,
-					"command": []string{"sh", "-c", script},
-					"envFrom": []obj{{"secretRef": obj{"name": attName + "-credentials"}}},
-					"volumeMounts": []obj{
-						{"name": "backups", "mountPath": "/backups", "readOnly": !writable},
-					},
-				}},
-				"volumes": []obj{{"name": "backups", "persistentVolumeClaim": obj{"claimName": attName + "-backups"}}},
-			}},
+			"template":                obj{"spec": podSpec},
 		}}
 }
 
@@ -314,7 +326,7 @@ test -f /backups/%[1]s
 PGPASSWORD="$POSTGRES_PASSWORD" pg_restore --single-transaction --clean --if-exists --no-owner -h %[2]s -U "$POSTGRES_USER" -d "$POSTGRES_DB" /backups/%[1]s
 echo "Restored %[1]s"
 `, file, attachment)
-		job := opJob(ns, "restore-"+attachment, attachment, a, restore, false)
+		job := opJob(ns, "restore-"+attachment, attachment, a, app.Name, restore, false)
 		text, err := encode(job)
 		if err != nil {
 			return store.Job{}, err
@@ -352,7 +364,7 @@ redis-cli -p 6399 shutdown nosave 2>/dev/null || true
 chown -R "$(stat -c %%u:%%g /data)" /data
 echo "Restored %[1]s"
 `, file)
-		job := opJob(ns, "restore-"+attachment, attachment, a, restore, false)
+		job := opJob(ns, "restore-"+attachment, attachment, a, "", restore, false)
 		// This Job also needs the data volume of the (stopped) Redis.
 		spec0 := job["spec"].(obj)["template"].(obj)["spec"].(obj)
 		c := spec0["containers"].([]obj)[0]

@@ -225,3 +225,26 @@ func TestRestoreRefusesBadInput(t *testing.T) {
 		t.Fatalf("a long attachment name: %v", err)
 	}
 }
+
+// A backup volume belongs to the node it is first mounted on. A Job that
+// mounts it from another node than the database strands it there, and the
+// scheduled backups then never start.
+func TestOpJobRunsNextToTheDatabase(t *testing.T) {
+	a := spec.Attachment{Engine: spec.EnginePostgres, Version: "16"}
+	affinity := func(job obj) any {
+		tpl := job["spec"].(obj)["template"].(obj)["spec"].(obj)
+		return tpl["affinity"]
+	}
+	near := affinity(opJob("ns", "backup-ls-db", "db", a, "shop", "true", false))
+	if near == nil {
+		t.Fatal("a job that runs while the database is up has no pod affinity")
+	}
+	terms := near.(obj)["podAffinity"].(obj)["requiredDuringSchedulingIgnoredDuringExecution"].([]obj)
+	match := terms[0]["labelSelector"].(obj)["matchLabels"].(obj)
+	if match[labelApp] != "shop" || match[labelProcess] != "db" || terms[0]["topologyKey"] != "kubernetes.io/hostname" {
+		t.Errorf("affinity = %v", terms[0])
+	}
+	if affinity(opJob("ns", "restore-cache", "cache", a, "", "true", false)) != nil {
+		t.Error("a job that runs while the service is stopped must not wait for its pod")
+	}
+}
