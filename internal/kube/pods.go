@@ -42,9 +42,9 @@ func PodsScript(namespace string) string {
 	return fmt.Sprintf(`set -u
 err=$(mktemp)
 trap 'rm -f "$err"' EXIT
-k3s kubectl -n %[1]s get pods -o json </dev/null 2>"$err" || { tail -n 1 "$err"; exit 1; }
+kubectl -n %[1]s get pods -o json </dev/null 2>"$err" || { tail -n 1 "$err"; exit 1; }
 echo %[2]s
-k3s kubectl -n %[1]s top pods --no-headers </dev/null 2>/dev/null || true
+kubectl -n %[1]s top pods --no-headers </dev/null 2>/dev/null || true
 `, namespace, topMarker)
 }
 
@@ -54,7 +54,7 @@ func AllPodsScript() string {
 	return `set -u
 err=$(mktemp)
 trap 'rm -f "$err"' EXIT
-k3s kubectl get pods -A -l minikloud.io/app -o json </dev/null 2>"$err" || { tail -n 1 "$err"; exit 1; }
+kubectl get pods -A -l minikloud.io/app -o json </dev/null 2>"$err" || { tail -n 1 "$err"; exit 1; }
 `
 }
 
@@ -223,5 +223,5 @@ func LogsScript(namespace, pod, container string, tail int, previous bool) (stri
 	if previous {
 		args += " --previous"
 	}
-	return fmt.Sprintf("k3s kubectl %s </dev/null 2>&1\n", args), nil
+	return fmt.Sprintf("kubectl %s </dev/null 2>&1\n", args), nil
 }

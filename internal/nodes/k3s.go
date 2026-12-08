@@ -68,9 +68,13 @@ func (m *Manager) StartK3sUninstall(ctx context.Context, nodeID int64) (store.Jo
 	return job, nil
 }
 
+// kubectlOnServer lets scripts call plain kubectl: k3s ships it as a
+// subcommand, and its symlink is not on the PATH that sudo gives a script.
+const kubectlOnServer = "kubectl() { k3s kubectl \"$@\"; }\n"
+
 // RunOnServer runs a root shell script on the k3s server node of a cluster,
-// streaming its output to log. The script should merge stderr into stdout
-// (exec 2>&1); on failure its last output line is the error.
+// streaming its output to log. The script may call kubectl, and should merge
+// stderr into stdout (exec 2>&1); on failure its last output line is the error.
 func (m *Manager) RunOnServer(ctx context.Context, clusterID int64, script string, log io.Writer) error {
 	c, err := m.store.Cluster(ctx, clusterID)
 	if err != nil {
@@ -85,7 +89,7 @@ func (m *Manager) RunOnServer(ctx context.Context, clusterID int64, script strin
 		return err
 	}
 	defer client.Close()
-	return m.runScript(ctx, client, server, script, log)
+	return m.runScript(ctx, client, server, kubectlOnServer+script, log)
 }
 
 // ServerNode returns the k3s server node of a cluster.

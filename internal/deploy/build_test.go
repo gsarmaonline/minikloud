@@ -417,7 +417,7 @@ func TestCleanupScript(t *testing.T) {
 		}
 	}
 	old := "sha256:" + strings.Repeat("b", 64)
-	write("k3s", "#!/bin/sh\necho 10.0.0.9\n")
+	write("kubectl", "#!/bin/sh\necho 10.0.0.9\n")
 	write("curl", `#!/bin/sh
 case "$*" in
   *_catalog*) echo '{"repositories":["app-shop/web","app-shop/api","app-other/web"]}' ;;

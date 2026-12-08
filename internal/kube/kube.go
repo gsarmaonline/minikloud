@@ -39,7 +39,7 @@ func GetScript(namespace string) string {
 	return fmt.Sprintf(`set -u
 err=$(mktemp)
 trap 'rm -f "$err"' EXIT
-k3s kubectl get deployment,statefulset,daemonset,cronjob %s -o json </dev/null 2>"$err" || { tail -n 1 "$err"; exit 1; }
+kubectl get deployment,statefulset,daemonset,cronjob %s -o json </dev/null 2>"$err" || { tail -n 1 "$err"; exit 1; }
 `, scope)
 }
 

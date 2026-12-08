@@ -365,7 +365,7 @@ func TestCleanEvictedScript(t *testing.T) {
 	}
 	script := cleanEvictedScript([]string{"argocd", "zot"})
 	// Run the real script with its kubectl wrapper swapped for a fake.
-	script = strings.Replace(script, `kq() { k3s kubectl "$@" </dev/null; }`,
+	script = strings.Replace(script, `kq() { kubectl "$@" </dev/null; }`,
 		`kq() { if [ "$3" = get ]; then echo "old-pod"; else echo "kubectl $*"; fi; }`, 1)
 	cmd := exec.Command(sh, "-s")
 	cmd.Stdin = strings.NewReader(script)

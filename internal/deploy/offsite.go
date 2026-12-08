@@ -306,12 +306,12 @@ echo "OK: wrote and deleted a test file in %[2]s"
 		return "", err
 	}
 	return fmt.Sprintf(`set -u
-kq() { k3s kubectl -n %[1]s "$@"; }
+kq() { kubectl -n %[1]s "$@"; }
 cleanup() { kq delete job/minikloud-offsite-test secret/%[2]s --ignore-not-found --wait=false >/dev/null 2>&1 </dev/null || true; }
 trap cleanup EXIT
 cleanup
 sleep 1
-k3s kubectl apply -f - <<'EOF1'
+kubectl apply -f - <<'EOF1'
 %[3]s
 ---
 %[4]s

@@ -14,7 +14,7 @@ const eof = "MINIKLOUD_MANIFEST_EOF"
 
 const header = `set -eu
 exec 2>&1
-kq() { k3s kubectl "$@" </dev/null; }
+kq() { kubectl "$@" </dev/null; }
 `
 
 // waitRollout waits for a workload, and on failure shows why.
@@ -125,7 +125,7 @@ clean_evicted() {
 `
 
 func apply(yaml string) string {
-	return fmt.Sprintf("k3s kubectl apply -f - <<'%[1]s'\n%[2]s\n%[1]s\n", eof, strings.TrimRight(yaml, "\n"))
+	return fmt.Sprintf("kubectl apply -f - <<'%[1]s'\n%[2]s\n%[1]s\n", eof, strings.TrimRight(yaml, "\n"))
 }
 
 // Script applies a plan and waits until it is healthy.

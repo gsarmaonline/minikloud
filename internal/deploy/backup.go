@@ -133,7 +133,7 @@ fi
 // applyQuiet is apply without the "created" line, which would end up in the
 // output that is parsed.
 func applyQuiet(yaml string) string {
-	return fmt.Sprintf("k3s kubectl apply -f - >/dev/null <<'%[1]s'\n%[2]s\n%[1]s\n", eof, strings.TrimRight(yaml, "\n"))
+	return fmt.Sprintf("kubectl apply -f - >/dev/null <<'%[1]s'\n%[2]s\n%[1]s\n", eof, strings.TrimRight(yaml, "\n"))
 }
 
 // parseBackups reads the "ATT name" and "FILE name size mtime" lines of the

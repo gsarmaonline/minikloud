@@ -11,8 +11,10 @@ import (
 // Cluster is a k3s cluster: a named group of nodes. Within a cluster, the
 // first node to get k3s becomes the server and the rest join as agents.
 type Cluster struct {
-	ID           int64
-	Name         string
+	ID   int64
+	Name string
+	// Kind is how the cluster is reached; see the Kind constants.
+	Kind         string
 	Token        string // k3s join token (secret)
 	Kubeconfig   string // admin kubeconfig (secret); empty until the server is installed
 	ServerNodeID *int64
@@ -28,6 +30,12 @@ type Cluster struct {
 	// AlertURL is the sealed webhook alerts are sent to; empty when off.
 	AlertURL []byte
 }
+
+// Cluster kinds.
+const (
+	// KindK3s is a cluster minikloud builds: k3s on SSH nodes.
+	KindK3s = "k3s"
+)
 
 // Job statuses.
 const (
@@ -61,13 +69,13 @@ type Precondition struct{ Msg string }
 
 func (p *Precondition) Error() string { return p.Msg }
 
-const clusterColumns = `id, name, token, kubeconfig, server_node_id, created_at, platform_bundle, acme_email, acme_staging, offsite, alert_url`
+const clusterColumns = `id, name, kind, token, kubeconfig, server_node_id, created_at, platform_bundle, acme_email, acme_staging, offsite, alert_url`
 
 func scanCluster(row interface{ Scan(...any) error }) (Cluster, error) {
 	var c Cluster
 	var server sql.NullInt64
 	var created, staging int64
-	if err := row.Scan(&c.ID, &c.Name, &c.Token, &c.Kubeconfig, &server, &created, &c.PlatformBundle, &c.ACMEEmail, &staging, &c.Offsite, &c.AlertURL); err != nil {
+	if err := row.Scan(&c.ID, &c.Name, &c.Kind, &c.Token, &c.Kubeconfig, &server, &created, &c.PlatformBundle, &c.ACMEEmail, &staging, &c.Offsite, &c.AlertURL); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Cluster{}, ErrNotFound
 		}

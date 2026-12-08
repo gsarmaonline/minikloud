@@ -164,10 +164,10 @@ func buildScript(service string, b spec.Build, pushRef string) (string, error) {
 	}
 	var sb strings.Builder
 	sb.WriteString(`set -eu
-bk() { k3s kubectl -n ` + buildNamespace + ` exec deploy/buildkitd -- "$@" </dev/null; }
+bk() { kubectl -n ` + buildNamespace + ` exec deploy/buildkitd -- "$@" </dev/null; }
 `)
 	fmt.Fprintf(&sb, "echo %s\n", shellQuote(fmt.Sprintf("==> Building %s from %s", service, buildContext(b))))
-	sb.WriteString("k3s kubectl -n " + buildNamespace + " rollout status deploy/buildkitd --timeout=180s </dev/null\n")
+	sb.WriteString("kubectl -n " + buildNamespace + " rollout status deploy/buildkitd --timeout=180s </dev/null\n")
 	secret := ""
 	if b.Token != "" {
 		eof, err := heredocMarker()
@@ -176,7 +176,7 @@ bk() { k3s kubectl -n ` + buildNamespace + ` exec deploy/buildkitd -- "$@" </dev
 		}
 		// The heredoc adds a newline, which the pod strips.
 		fmt.Fprintf(&sb, `trap 'bk rm -f /tmp/git-token >/dev/null 2>&1 || true' EXIT
-k3s kubectl -n %s exec -i deploy/buildkitd -- sh -c 'umask 077; tr -d "\n" > /tmp/git-token' <<'%s'
+kubectl -n %s exec -i deploy/buildkitd -- sh -c 'umask 077; tr -d "\n" > /tmp/git-token' <<'%s'
 %s
 %s
 `, buildNamespace, eof, b.Token, eof)
@@ -216,7 +216,7 @@ func cleanupScript(app string, keep []string) string {
 		}
 	}
 	return fmt.Sprintf(`set -u
-ip=$(k3s kubectl -n minikloud-registry get svc zot -o jsonpath='{.spec.clusterIP}' </dev/null 2>/dev/null || true)
+ip=$(kubectl -n minikloud-registry get svc zot -o jsonpath='{.spec.clusterIP}' </dev/null 2>/dev/null || true)
 if [ -z "$ip" ]; then echo "No registry on this cluster"; exit 0; fi
 reg="http://$ip:5000"
 keep=" %[2]s "

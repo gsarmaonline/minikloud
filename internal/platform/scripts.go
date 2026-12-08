@@ -15,7 +15,7 @@ const eof = "MINIKLOUD_MANIFEST_EOF"
 
 const scriptHeader = `set -eu
 exec 2>&1
-kq() { k3s kubectl "$@" </dev/null; }
+kq() { kubectl "$@" </dev/null; }
 `
 
 // waitHelm waits for the k3s Helm controller's install job of a chart.
@@ -78,7 +78,7 @@ func applyScript(r Rendered) string {
 	if r.Helm != nil {
 		fmt.Fprintf(&b, `
 since=$(date +%%s)
-if ! out=$(k3s kubectl apply -f - <<'%[1]s'
+if ! out=$(kubectl apply -f - <<'%[1]s'
 %[2]s
 %[1]s
 ); then
@@ -97,7 +97,7 @@ wait_rollout %[4]s
 		// Server-side apply: the CRDs of some manifests are too large for
 		// the last-applied annotation of a client-side apply.
 		fmt.Fprintf(&b, `
-k3s kubectl apply --server-side --force-conflicts --field-manager=minikloud -f - <<'%[1]s'
+kubectl apply --server-side --force-conflicts --field-manager=minikloud -f - <<'%[1]s'
 %[2]s
 %[1]s
 wait_rollout %[3]s
@@ -129,7 +129,7 @@ kq -n kube-system delete helmchart %[1]s --ignore-not-found --timeout=600s
 `, r.Name)
 	} else {
 		fmt.Fprintf(&b, `
-k3s kubectl delete --ignore-not-found --timeout=600s -f - <<'%[1]s'
+kubectl delete --ignore-not-found --timeout=600s -f - <<'%[1]s'
 %[2]s
 %[1]s
 `, eof, strings.TrimRight(r.YAML, "\n"))

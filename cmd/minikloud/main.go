@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"minikloud/internal/backend"
 	"minikloud/internal/config"
 	"minikloud/internal/deploy"
 	"minikloud/internal/nodes"
@@ -62,6 +63,8 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 	nm := nodes.NewManager(st, signer, box, logger)
+	// Every cluster is reached through the backend of its kind.
+	runner := backend.NewRouter(st, nm, map[string]backend.Runner{store.KindK3s: nm})
 	logger.Info("ssh identity", "fingerprint", nm.Fingerprint(), "path", cfg.SSHKeyPath())
 
 	if err := st.FailInterruptedJobs(ctx); err != nil {
@@ -71,14 +74,14 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
-	de := deploy.NewEngine(st, nm, box, logger)
+	de := deploy.NewEngine(st, runner, box, logger)
 	go purgeExpiredSessions(ctx, st, logger)
 	go de.RunAlerts(ctx, 2*time.Minute)
 	go nm.Run(ctx, time.Minute)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           server.New(cfg, st, nm, platform.NewEngine(st, nm, logger), de, web.Dist(), logger),
+		Handler:           server.New(cfg, st, nm, platform.NewEngine(st, runner, logger), de, web.Dist(), logger),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ln, err := net.Listen("tcp", cfg.Addr)
