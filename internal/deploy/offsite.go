@@ -23,6 +23,12 @@ type Offsite struct {
 	Prefix          string `json:"prefix,omitempty"`
 	AccessKeyID     string `json:"access_key_id"`
 	SecretAccessKey string `json:"secret_access_key"`
+	// Encrypt encrypts backups, and the names of the files, before they leave
+	// the cluster, with rclone's crypt. Whoever has the bucket cannot read
+	// them, and neither can you without EncryptionPassword: keep it elsewhere
+	// too, because it is the only way back to the data.
+	Encrypt            bool   `json:"encrypt,omitempty"`
+	EncryptionPassword string `json:"encryption_password,omitempty"`
 }
 
 // OffsiteView is an Offsite without its secret.
@@ -33,6 +39,7 @@ type OffsiteView struct {
 	Bucket      string `json:"bucket"`
 	Prefix      string `json:"prefix"`
 	AccessKeyID string `json:"access_key_id"`
+	Encrypt     bool   `json:"encrypt"`
 }
 
 var (
@@ -41,6 +48,9 @@ var (
 	prefixRe = regexp.MustCompile(`^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$`)
 	keyIDRe  = regexp.MustCompile(`^[A-Za-z0-9+/=_.-]{1,128}$`)
 	secretRe = regexp.MustCompile(`^[\x21-\x7e]{1,256}$`)
+	// A long passphrase may have spaces; control characters would not survive
+	// the environment.
+	passphraseRe = regexp.MustCompile(`^[\x20-\x7e]{12,256}$`)
 )
 
 // Validate checks every field. The values end up in shell scripts and in
@@ -71,6 +81,9 @@ func (o Offsite) Validate() error {
 	if !secretRe.MatchString(o.SecretAccessKey) {
 		return invalid("enter the secret access key")
 	}
+	if o.Encrypt && !passphraseRe.MatchString(o.EncryptionPassword) {
+		return invalid("the encryption password needs 12 to 256 printable characters")
+	}
 	return nil
 }
 
@@ -80,12 +93,28 @@ func (o Offsite) path(app, attachment string) string {
 	if o.Prefix != "" {
 		p = o.Prefix + "/" + p
 	}
+	if o.Encrypt {
+		// The crypted remote already points at the bucket and folder.
+		return cryptRemote + ":" + app + "/" + attachment
+	}
 	return "offsite:" + o.Bucket + "/" + p
+}
+
+// cryptRemote is the name of the rclone remote that encrypts what it writes to
+// the offsite remote.
+const cryptRemote = "crypted"
+
+// root is the bucket and folder that the backups of every app are under.
+func (o Offsite) root() string {
+	if o.Prefix != "" {
+		return "offsite:" + o.Bucket + "/" + o.Prefix
+	}
+	return "offsite:" + o.Bucket
 }
 
 // env is the rclone settings, as the variables rclone reads for a remote
 // named "offsite".
-func (o Offsite) env() map[string]string {
+func (o Offsite) env() (map[string]string, error) {
 	env := map[string]string{
 		"RCLONE_CONFIG_OFFSITE_TYPE":              "s3",
 		"RCLONE_CONFIG_OFFSITE_PROVIDER":          "Other",
@@ -107,11 +136,22 @@ func (o Offsite) env() map[string]string {
 	if o.Region != "" {
 		env["RCLONE_CONFIG_OFFSITE_REGION"] = o.Region
 	}
-	return env
+	if o.Encrypt {
+		pass, err := obscure(o.EncryptionPassword)
+		if err != nil {
+			return nil, err
+		}
+		env["RCLONE_CONFIG_CRYPTED_TYPE"] = "crypt"
+		env["RCLONE_CONFIG_CRYPTED_REMOTE"] = o.root()
+		env["RCLONE_CONFIG_CRYPTED_PASSWORD"] = pass
+		env["RCLONE_CONFIG_CRYPTED_FILENAME_ENCRYPTION"] = "standard"
+		env["RCLONE_CONFIG_CRYPTED_DIRECTORY_NAME_ENCRYPTION"] = "true"
+	}
+	return env, nil
 }
 
 func (o Offsite) view() OffsiteView {
-	return OffsiteView{Enabled: true, Endpoint: o.Endpoint, Region: o.Region, Bucket: o.Bucket, Prefix: o.Prefix, AccessKeyID: o.AccessKeyID}
+	return OffsiteView{Enabled: true, Endpoint: o.Endpoint, Region: o.Region, Bucket: o.Bucket, Prefix: o.Prefix, AccessKeyID: o.AccessKeyID, Encrypt: o.Encrypt}
 }
 
 // offsiteOf opens the offsite target of a cluster; nil when it has none.
@@ -154,6 +194,18 @@ func (e *Engine) resolveOffsite(c store.Cluster, in Offsite) (Offsite, error) {
 		if old != nil {
 			in.SecretAccessKey = old.SecretAccessKey
 		}
+	}
+	if in.Encrypt && in.EncryptionPassword == "" {
+		old, err := e.offsiteOf(c)
+		if err != nil {
+			return Offsite{}, err
+		}
+		if old != nil {
+			in.EncryptionPassword = old.EncryptionPassword
+		}
+	}
+	if !in.Encrypt {
+		in.EncryptionPassword = ""
 	}
 	return in, in.Validate()
 }
@@ -224,25 +276,32 @@ func (e *Engine) TestOffsite(ctx context.Context, clusterID int64, in Offsite) (
 const offsiteTestNamespace = "default"
 
 func offsiteTestScript(o Offsite) (string, error) {
-	root := "offsite:" + o.Bucket
-	if o.Prefix != "" {
-		root += "/" + o.Prefix
+	// With encryption the test goes through the crypted remote, so it proves
+	// the password works, and the raw listing shows what the bucket holds.
+	root := o.root()
+	target := root
+	if o.Encrypt {
+		target = cryptRemote + ":"
+	}
+	env, err := o.env()
+	if err != nil {
+		return "", err
 	}
 	secret, err := encode(obj{"apiVersion": "v1", "kind": "Secret",
 		"metadata":   obj{"name": offsiteSecret, "namespace": offsiteTestNamespace},
 		"type":       "Opaque",
-		"stringData": o.env()})
+		"stringData": env})
 	if err != nil {
 		return "", err
 	}
 	job, err := encode(rcloneJob(offsiteTestNamespace, "minikloud-offsite-test", "", fmt.Sprintf(
 		`set -eu
-f=%s/.minikloud-test-$(date +%%s)
+f=%[1]s%[3]s.minikloud-test-$(date +%%s)
 echo "minikloud connection test" > /tmp/t
 rclone copyto /tmp/t "$f" --s3-no-check-bucket
-rclone deletefile "$f"
-echo "OK: wrote and deleted a test file in %s"
-`, root, root)))
+%[4]srclone deletefile "$f"
+echo "OK: wrote and deleted a test file in %[2]s"
+`, target, root, sep(o.Encrypt), rawList(o))))
 	if err != nil {
 		return "", err
 	}
@@ -268,4 +327,23 @@ done
 kq logs job/minikloud-offsite-test </dev/null 2>&1 | grep -v 'Config file' | tail -n 20
 [ -n "$ok" ] || { echo "error: the test did not succeed"; exit 1; }
 `, offsiteTestNamespace, offsiteSecret, strings.TrimSpace(secret), strings.TrimSpace(job)), nil
+}
+
+// sep joins the test file name to its folder: the crypted remote's root
+// already ends in a colon.
+func sep(encrypted bool) string {
+	if encrypted {
+		return ""
+	}
+	return "/"
+}
+
+// rawList is a script line that shows the names the bucket holds, which with
+// encryption are not the names the backups have.
+func rawList(o Offsite) string {
+	if !o.Encrypt {
+		return ""
+	}
+	return fmt.Sprintf(`echo "Stored in the bucket as:"; rclone lsf --files-only %s | head -n 3
+`, shellQuote(o.root()))
 }

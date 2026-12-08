@@ -134,8 +134,12 @@ func RenderWith(s spec.Spec, opts Options) (Plan, error) {
 
 	if r.offsite != nil && len(r.keep["cronjob-backup"]) > 0 {
 		r.keep["secret-backup"] = []string{offsiteSecret}
+		offsiteEnv, err := r.offsite.env()
+		if err != nil {
+			return Plan{}, err
+		}
 		base = append(base, obj{"apiVersion": "v1", "kind": "Secret",
-			"metadata": r.meta(offsiteSecret, roleBackup, nil), "type": "Opaque", "stringData": r.offsite.env()})
+			"metadata": r.meta(offsiteSecret, roleBackup, nil), "type": "Opaque", "stringData": offsiteEnv})
 	}
 
 	r.appConfig = len(s.Config) > 0

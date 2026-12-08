@@ -194,9 +194,11 @@ export type OffsiteTarget = {
   bucket: string
   prefix: string
   access_key_id: string
+  /** Backups and their file names are encrypted before they are uploaded. */
+  encrypt: boolean
 }
 
-export type OffsiteInput = Omit<OffsiteTarget, 'enabled'> & { secret_access_key: string }
+export type OffsiteInput = Omit<OffsiteTarget, 'enabled'> & { secret_access_key: string; encryption_password: string }
 
 export type Backups = { settings: BackupSetting[]; backups: BackupFile[]; error?: string; offsite: boolean }
 

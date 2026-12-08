@@ -150,7 +150,7 @@ func TestRenderOffsite(t *testing.T) {
 	// A custom endpoint is a provider of its own.
 	custom := off
 	custom.Region, custom.Endpoint = "", "https://s3.example.com"
-	env := custom.env()
+	env, _ := custom.env()
 	if env["RCLONE_CONFIG_OFFSITE_PROVIDER"] != "Other" || env["RCLONE_CONFIG_OFFSITE_ENDPOINT"] != "https://s3.example.com" || env["RCLONE_CONFIG_OFFSITE_REGION"] != "" {
 		t.Fatalf("custom env: %v", env)
 	}
@@ -322,5 +322,83 @@ func TestTestOffsiteUsesTheStoredSecret(t *testing.T) {
 	}
 	if _, err := e.TestOffsite(ctx, clusterID, Offsite{Bucket: "x"}); err == nil {
 		t.Error("an invalid target was tried")
+	}
+}
+
+func TestOffsiteEncryption(t *testing.T) {
+	off := Offsite{Region: "eu-west-1", Bucket: "my-bucket", Prefix: "mk", AccessKeyID: "AK", SecretAccessKey: "SK"}
+	plain, _ := off.env()
+	if _, ok := plain["RCLONE_CONFIG_CRYPTED_TYPE"]; ok || off.path("shop", "db") != "offsite:my-bucket/mk/shop/db" {
+		t.Fatalf("an unencrypted target must not have a crypt remote: %v %s", plain, off.path("shop", "db"))
+	}
+
+	off.Encrypt = true
+	if err := off.Validate(); err == nil {
+		t.Fatal("encryption with no password was accepted")
+	}
+	off.EncryptionPassword = "short"
+	if err := off.Validate(); err == nil {
+		t.Fatal("a short password was accepted")
+	}
+	off.EncryptionPassword = "correct horse battery staple"
+	if err := off.Validate(); err != nil {
+		t.Fatal(err)
+	}
+
+	env, err := off.env()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env["RCLONE_CONFIG_CRYPTED_TYPE"] != "crypt" || env["RCLONE_CONFIG_CRYPTED_REMOTE"] != "offsite:my-bucket/mk" {
+		t.Fatalf("crypt env: %v", env)
+	}
+	got, err := reveal(env["RCLONE_CONFIG_CRYPTED_PASSWORD"])
+	if err != nil || got != off.EncryptionPassword {
+		t.Fatalf("obscured password reveals %q, %v", got, err)
+	}
+	for k, v := range env {
+		if strings.Contains(v, off.EncryptionPassword) {
+			t.Errorf("%s holds the password in the clear", k)
+		}
+	}
+	// Every upload, listing and fetch goes through path: none may reach the
+	// bucket by the plain remote.
+	if p := off.path("shop", "db"); p != "crypted:shop/db" {
+		t.Errorf("path = %q", p)
+	}
+	again, _ := off.env()
+	if again["RCLONE_CONFIG_CRYPTED_PASSWORD"] != env["RCLONE_CONFIG_CRYPTED_PASSWORD"] {
+		t.Error("the secret changes on every render, so every deploy would rewrite it")
+	}
+	if !off.view().Encrypt {
+		t.Error("the view does not say backups are encrypted")
+	}
+
+	script, err := offsiteTestScript(off)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(script, "crypted:.minikloud-test-") || !strings.Contains(script, "Stored in the bucket as") {
+		t.Errorf("test script does not go through the crypt remote:\n%s", script)
+	}
+	if strings.Contains(script, off.EncryptionPassword) {
+		t.Error("the password is in the test script in the clear")
+	}
+}
+
+func TestResolveOffsiteKeepsPassword(t *testing.T) {
+	e, st, clusterID := newTestEngine(t, &fakeRunner{done: make(chan error, 1)})
+	first := Offsite{Region: "eu-west-1", Bucket: "my-bucket", AccessKeyID: "AK", SecretAccessKey: "SK", Encrypt: true, EncryptionPassword: "correct horse battery staple"}
+	if _, err := e.SetOffsite(context.Background(), clusterID, first); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := st.Cluster(context.Background(), clusterID)
+	in, err := e.resolveOffsite(c, Offsite{Region: "eu-west-1", Bucket: "bucket-two", AccessKeyID: "AK", Encrypt: true})
+	if err != nil || in.EncryptionPassword != first.EncryptionPassword || in.SecretAccessKey != "SK" {
+		t.Fatalf("blank password did not keep the stored one: %+v %v", in, err)
+	}
+	in, err = e.resolveOffsite(c, Offsite{Region: "eu-west-1", Bucket: "my-bucket", AccessKeyID: "AK", Encrypt: false, EncryptionPassword: "left over in the form"})
+	if err != nil || in.EncryptionPassword != "" {
+		t.Fatalf("turning encryption off kept a password: %+v %v", in, err)
 	}
 }

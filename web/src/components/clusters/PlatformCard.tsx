@@ -129,6 +129,8 @@ const emptyOffsite = {
   prefix: '',
   access_key_id: '',
   secret_access_key: '',
+  encrypt: false,
+  encryption_password: '',
 }
 
 function AlertsSection({ clusterId }: { clusterId: number }) {
@@ -201,11 +203,13 @@ function OffsiteSection({ clusterId }: { clusterId: number }) {
   // The user's edit; null shows what is saved.
   const [draft, setDraft] = useState<typeof emptyOffsite | null>(null)
   if (isPending || !data) return null
-  const saved = { ...emptyOffsite, ...data, secret_access_key: '' }
+  const saved = { ...emptyOffsite, ...data, secret_access_key: '', encryption_password: '' }
   const v = draft ?? saved
   const edit = (patch: Partial<typeof emptyOffsite>) => setDraft({ ...v, ...patch })
   const dirty = draft !== null && JSON.stringify(draft) !== JSON.stringify(saved)
-  const canSave = dirty && v.bucket.trim() !== '' && v.access_key_id.trim() !== '' && (v.endpoint.trim() !== '' || v.region.trim() !== '')
+  // The password is kept when it is left blank for a target that already encrypts.
+  const passwordOk = !v.encrypt || v.encryption_password.length >= 12 || (data.enabled && data.encrypt && v.encryption_password === '')
+  const canSave = dirty && passwordOk && v.bucket.trim() !== '' && v.access_key_id.trim() !== '' && (v.endpoint.trim() !== '' || v.region.trim() !== '')
   return (
     <Stack gap="xs" p="md" style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}>
       <div>
@@ -220,8 +224,8 @@ function OffsiteSection({ clusterId }: { clusterId: number }) {
         <Text size="sm" c="dimmed">
           Copy every backup to an S3-compatible bucket (AWS S3, Backblaze B2, Cloudflare R2, MinIO and others), so
           they survive the loss of the cluster. Each database writes under <code>folder/app/database/</code> and
-          keeps as many backups there as its retention says. Backups are not encrypted before they are uploaded, so
-          use a private bucket.
+          keeps as many backups there as its retention says. Turn on encryption below to keep the bucket's owner and
+          anyone who reaches it from reading them.
         </Text>
       </div>
       <Group align="flex-start" gap="md">
@@ -256,6 +260,28 @@ function OffsiteSection({ clusterId }: { clusterId: number }) {
           value={v.prefix}
           onChange={(e) => edit({ prefix: e.currentTarget.value })}
         />
+      </Group>
+      <Group align="flex-start" gap="md">
+        <Switch
+          mt={28}
+          label="Encrypt backups"
+          checked={v.encrypt}
+          onChange={(e) => edit({ encrypt: e.currentTarget.checked })}
+        />
+        {v.encrypt && (
+          <PasswordInput
+            label="Encryption password"
+            description={
+              data.enabled && data.encrypt
+                ? 'Leave empty to keep the saved one. Changing it makes older offsite backups unreadable.'
+                : 'At least 12 characters. Keep a copy outside minikloud: without it the backups cannot be read.'
+            }
+            placeholder={data.enabled && data.encrypt ? 'Unchanged' : ''}
+            w={420}
+            value={v.encryption_password}
+            onChange={(e) => edit({ encryption_password: e.currentTarget.value })}
+          />
+        )}
       </Group>
       <Group align="flex-end" gap="md">
         <TextInput

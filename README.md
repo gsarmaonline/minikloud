@@ -222,6 +222,13 @@ services:
   cannot pull its image, and when that clears. Pods are checked every two minutes.
 - **Backups** of managed Postgres and Redis, optionally copied to an S3-compatible bucket
   (Platform → Offsite backups, with a connection test).
+- **Encrypted offsite backups.** Turn on *Encrypt backups* and choose a password. Backups and the
+  names of their files, including the app and database names, are encrypted with rclone's
+  `crypt` before they leave the cluster, so the bucket's owner cannot read them. The password is
+  the only way back to the data: keep a copy outside minikloud. It applies to new uploads;
+  files already in the bucket stay as they are, and a changed password cannot read older ones.
+  Without minikloud, `rclone` reads them with a `crypt` remote over the bucket and folder
+  (`rclone config`: type `crypt`, remote `bucket/folder`, the password, no salt).
 
 ## Testing against a real SSH server
 
