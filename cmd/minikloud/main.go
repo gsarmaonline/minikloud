@@ -71,12 +71,14 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
+	de := deploy.NewEngine(st, nm, box, logger)
 	go purgeExpiredSessions(ctx, st, logger)
+	go de.RunAlerts(ctx, 2*time.Minute)
 	go nm.Run(ctx, time.Minute)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           server.New(cfg, st, nm, platform.NewEngine(st, nm, logger), deploy.NewEngine(st, nm, box, logger), web.Dist(), logger),
+		Handler:           server.New(cfg, st, nm, platform.NewEngine(st, nm, logger), de, web.Dist(), logger),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ln, err := net.Listen("tcp", cfg.Addr)

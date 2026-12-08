@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -160,5 +161,105 @@ services:
 		if rec := do(h, "GET", p, ""); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("%s without a session: %d", p, rec.Code)
 		}
+	}
+}
+
+func TestHookAPI(t *testing.T) {
+	h, st := newTestServer(t, nil)
+	cookie := login(t, h, st)
+	rec := do(h, "POST", "/api/clusters", `{"name":"prod"}`, cookie)
+	var c struct{ ID int64 }
+	json.Unmarshal(rec.Body.Bytes(), &c)
+	create := func(name, svc string) int64 {
+		text := "name: " + name + "\nservices:\n  web:\n    port: 8000\n" + svc
+		rec := do(h, "POST", "/api/apps", fmt.Sprintf(`{"cluster_id":%d,"spec":%s}`, c.ID, jsonString(text)), cookie)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create %s: %d %s", name, rec.Code, rec.Body)
+		}
+		var a appView
+		json.Unmarshal(rec.Body.Bytes(), &a)
+		return a.ID
+	}
+	img := create("plain", "    image: nginx\n")
+	git := create("built", "    build:\n      repo: https://github.com/a/b\n")
+
+	var hv hookView
+	rec = do(h, "GET", fmt.Sprintf("/api/apps/%d/hook", git), "", cookie)
+	json.Unmarshal(rec.Body.Bytes(), &hv)
+	if rec.Code != 200 || !hv.Builds || !strings.HasPrefix(hv.Path, fmt.Sprintf("/api/hooks/%d/", git)) {
+		t.Fatalf("hook: %d %s", rec.Code, rec.Body)
+	}
+	var again hookView
+	json.Unmarshal(do(h, "GET", fmt.Sprintf("/api/apps/%d/hook", git), "", cookie).Body.Bytes(), &again)
+	if again.Path != hv.Path {
+		t.Error("the hook URL changed between reads")
+	}
+	if rec := do(h, "GET", fmt.Sprintf("/api/apps/%d/hook", git), ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("hook URL without a session: %d", rec.Code)
+	}
+
+	// The call needs no session and no JSON content type; a wrong secret is a 404.
+	call := func(path string) int { return do(h, "POST", path, "").Code }
+	if code := call(fmt.Sprintf("/api/hooks/%d/wrong", git)); code != http.StatusNotFound {
+		t.Errorf("wrong secret: %d", code)
+	}
+	if code := call("/api/hooks/999/" + strings.TrimPrefix(hv.Path, fmt.Sprintf("/api/hooks/%d/", git))); code != http.StatusNotFound {
+		t.Errorf("unknown app: %d", code)
+	}
+	// The app is a draft on a cluster without k3s, so the deploy is refused,
+	// but only after the secret was accepted.
+	if code := call(hv.Path); code == http.StatusNotFound || code == http.StatusUnauthorized {
+		t.Errorf("right secret: %d", code)
+	}
+
+	// An app without a build has nothing to rebuild on a push.
+	var pv hookView
+	json.Unmarshal(do(h, "GET", fmt.Sprintf("/api/apps/%d/hook", img), "", cookie).Body.Bytes(), &pv)
+	if pv.Builds || call(pv.Path) != http.StatusBadRequest {
+		t.Errorf("hook of an app without a build: %+v", pv)
+	}
+
+	// Rotating stops the old URL.
+	var rot hookView
+	json.Unmarshal(do(h, "POST", fmt.Sprintf("/api/apps/%d/hook", git), `{}`, cookie).Body.Bytes(), &rot)
+	if rot.Path == hv.Path || call(hv.Path) != http.StatusNotFound {
+		t.Errorf("the old URL still works after rotating")
+	}
+
+	rec = do(h, "GET", fmt.Sprintf("/api/apps/%d/releases", git), "", cookie)
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != "[]" {
+		t.Errorf("releases of an app that never deployed: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestAlertsAPI(t *testing.T) {
+	h, st := newTestServer(t, nil)
+	cookie := login(t, h, st)
+	rec := do(h, "POST", "/api/clusters", `{"name":"prod"}`, cookie)
+	var c struct{ ID int64 }
+	json.Unmarshal(rec.Body.Bytes(), &c)
+	path := fmt.Sprintf("/api/clusters/%d/alerts", c.ID)
+
+	if rec := do(h, "POST", path+"/test", `{}`, cookie); rec.Code != http.StatusConflict && rec.Code != http.StatusBadRequest {
+		t.Errorf("test with no webhook: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "PUT", path, `{"url":"not a url"}`, cookie); rec.Code != http.StatusBadRequest {
+		t.Errorf("bad url: %d", rec.Code)
+	}
+	var got []string
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = append(got, r.URL.Path) }))
+	defer hook.Close()
+	rec = do(h, "PUT", path, `{"url":`+jsonString(hook.URL+"/services/T000/secret")+`}`, cookie)
+	if rec.Code != 200 || strings.Contains(rec.Body.String(), "secret") || !strings.Contains(rec.Body.String(), `"enabled":true`) {
+		t.Fatalf("set: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "GET", path, "", cookie); strings.Contains(rec.Body.String(), "secret") {
+		t.Errorf("get shows the webhook secret: %s", rec.Body)
+	}
+	if rec := do(h, "POST", path+"/test", `{}`, cookie); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"ok":true`) || len(got) != 1 {
+		t.Errorf("test: %d %s %v", rec.Code, rec.Body, got)
+	}
+	if rec := do(h, "PUT", path, `{"url":""}`, cookie); !strings.Contains(rec.Body.String(), `"enabled":false`) {
+		t.Errorf("off: %s", rec.Body)
 	}
 }

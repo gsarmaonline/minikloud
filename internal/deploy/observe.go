@@ -5,6 +5,7 @@ import (
 	"context"
 
 	"minikloud/internal/kube"
+	"minikloud/internal/spec"
 	"minikloud/internal/store"
 )
 
@@ -34,4 +35,45 @@ func (e *Engine) Logs(ctx context.Context, app store.App, pod, container string,
 		return "", err
 	}
 	return out.String(), nil
+}
+
+// ReleaseInfo is a release with the images its services ran.
+type ReleaseInfo struct {
+	store.Release
+	Images map[string]string
+}
+
+// Releases lists the releases of an app, newest first.
+func (e *Engine) Releases(ctx context.Context, appID int64) ([]ReleaseInfo, error) {
+	rels, err := e.store.Releases(ctx, appID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ReleaseInfo, 0, len(rels))
+	for _, r := range rels {
+		info := ReleaseInfo{Release: r, Images: map[string]string{}}
+		if plain, err := e.box.Open(r.Spec); err == nil {
+			if s, err := spec.Parse(plain); err == nil {
+				for name, svc := range s.Services {
+					info.Images[name] = svc.Image
+				}
+			}
+		}
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// HasBuild reports whether any service of the app builds from Git.
+func (e *Engine) HasBuild(app store.App) (bool, error) {
+	s, err := e.Spec(app)
+	if err != nil {
+		return false, err
+	}
+	for _, svc := range s.Services {
+		if svc.Build != nil {
+			return true, nil
+		}
+	}
+	return false, nil
 }

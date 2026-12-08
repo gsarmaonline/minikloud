@@ -1,8 +1,10 @@
 package deploy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
@@ -141,6 +143,21 @@ func (e *Engine) Offsite(ctx context.Context, clusterID int64) (OffsiteView, err
 	return o.view(), nil
 }
 
+// resolveOffsite validates a target as typed in the form. An empty secret
+// takes the one stored for the cluster.
+func (e *Engine) resolveOffsite(c store.Cluster, in Offsite) (Offsite, error) {
+	if in.SecretAccessKey == "" {
+		old, err := e.offsiteOf(c)
+		if err != nil {
+			return Offsite{}, err
+		}
+		if old != nil {
+			in.SecretAccessKey = old.SecretAccessKey
+		}
+	}
+	return in, in.Validate()
+}
+
 // SetOffsite sets the offsite backup target of a cluster. An empty secret
 // keeps the one stored; an empty bucket removes the target.
 func (e *Engine) SetOffsite(ctx context.Context, clusterID int64, in Offsite) (OffsiteView, error) {
@@ -151,16 +168,8 @@ func (e *Engine) SetOffsite(ctx context.Context, clusterID int64, in Offsite) (O
 	if in.Bucket == "" && in.Endpoint == "" && in.AccessKeyID == "" && in.SecretAccessKey == "" {
 		return OffsiteView{}, e.store.SetClusterOffsite(ctx, clusterID, nil)
 	}
-	if in.SecretAccessKey == "" {
-		old, err := e.offsiteOf(c)
-		if err != nil {
-			return OffsiteView{}, err
-		}
-		if old != nil {
-			in.SecretAccessKey = old.SecretAccessKey
-		}
-	}
-	if err := in.Validate(); err != nil {
+	in, err = e.resolveOffsite(c, in)
+	if err != nil {
 		return OffsiteView{}, err
 	}
 	raw, err := json.Marshal(in)
@@ -175,4 +184,88 @@ func (e *Engine) SetOffsite(ctx context.Context, clusterID int64, in Offsite) (O
 		return OffsiteView{}, err
 	}
 	return in.view(), nil
+}
+
+// OffsiteTest is the result of trying a target.
+type OffsiteTest struct {
+	OK     bool   `json:"ok"`
+	Output string `json:"output"`
+}
+
+// TestOffsite writes a small file to the target and deletes it again, from a
+// Job on the cluster, so it proves what a backup would do: the network path
+// from the cluster, the endpoint, the bucket and the keys. The target is not
+// stored. An empty secret takes the stored one.
+func (e *Engine) TestOffsite(ctx context.Context, clusterID int64, in Offsite) (OffsiteTest, error) {
+	c, err := e.store.Cluster(ctx, clusterID)
+	if err != nil {
+		return OffsiteTest{}, err
+	}
+	in, err = e.resolveOffsite(c, in)
+	if err != nil {
+		return OffsiteTest{}, err
+	}
+	script, err := offsiteTestScript(in)
+	if err != nil {
+		return OffsiteTest{}, err
+	}
+	var out bytes.Buffer
+	err = e.runner.RunOnServer(ctx, c.ID, script, &out)
+	text := strings.TrimSpace(out.String())
+	if err != nil {
+		if text == "" {
+			return OffsiteTest{}, err
+		}
+		return OffsiteTest{OK: false, Output: text}, nil
+	}
+	return OffsiteTest{OK: true, Output: text}, nil
+}
+
+const offsiteTestNamespace = "default"
+
+func offsiteTestScript(o Offsite) (string, error) {
+	root := "offsite:" + o.Bucket
+	if o.Prefix != "" {
+		root += "/" + o.Prefix
+	}
+	secret, err := encode(obj{"apiVersion": "v1", "kind": "Secret",
+		"metadata":   obj{"name": offsiteSecret, "namespace": offsiteTestNamespace},
+		"type":       "Opaque",
+		"stringData": o.env()})
+	if err != nil {
+		return "", err
+	}
+	job, err := encode(rcloneJob(offsiteTestNamespace, "minikloud-offsite-test", "", fmt.Sprintf(
+		`set -eu
+f=%s/.minikloud-test-$(date +%%s)
+echo "minikloud connection test" > /tmp/t
+rclone copyto /tmp/t "$f" --s3-no-check-bucket
+rclone deletefile "$f"
+echo "OK: wrote and deleted a test file in %s"
+`, root, root)))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(`set -u
+kq() { k3s kubectl -n %[1]s "$@"; }
+cleanup() { kq delete job/minikloud-offsite-test secret/%[2]s --ignore-not-found --wait=false >/dev/null 2>&1 </dev/null || true; }
+trap cleanup EXIT
+cleanup
+sleep 1
+k3s kubectl apply -f - <<'EOF1'
+%[3]s
+---
+%[4]s
+EOF1
+i=0
+while [ $i -lt 90 ]; do
+  ok=$(kq get job minikloud-offsite-test -o jsonpath='{.status.succeeded}' </dev/null 2>/dev/null || true)
+  bad=$(kq get job minikloud-offsite-test -o jsonpath='{.status.failed}' </dev/null 2>/dev/null || true)
+  [ -n "$ok" ] && break
+  [ -n "$bad" ] && break
+  i=$((i + 1)); sleep 2
+done
+kq logs job/minikloud-offsite-test </dev/null 2>&1 | grep -v 'Config file' | tail -n 20
+[ -n "$ok" ] || { echo "error: the test did not succeed"; exit 1; }
+`, offsiteTestNamespace, offsiteSecret, strings.TrimSpace(secret), strings.TrimSpace(job)), nil
 }

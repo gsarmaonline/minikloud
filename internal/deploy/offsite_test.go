@@ -277,3 +277,50 @@ func TestRestoreFetchesFromTheBucket(t *testing.T) {
 		t.Fatalf("no bucket listing:\n%s", runner.scripts[0])
 	}
 }
+
+func TestOffsiteTestScript(t *testing.T) {
+	o := Offsite{Endpoint: "https://s3.example.com", Bucket: "my-bucket", Prefix: "mk", AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "s3cr3t/key"}
+	script, err := offsiteTestScript(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"rclone copyto /tmp/t", "offsite:my-bucket/mk/.minikloud-test-", "rclone deletefile", "delete job/minikloud-offsite-test secret/minikloud-offsite", "kind: Job", "kind: Secret", "RCLONE_CONFIG_OFFSITE_ENDPOINT: https://s3.example.com"} {
+		if !strings.Contains(script, want) {
+			t.Errorf("script lacks %q", want)
+		}
+	}
+	if out, err := exec.Command("sh", "-n", "-c", script).CombinedOutput(); err != nil {
+		t.Fatalf("script does not parse: %v\n%s", err, out)
+	}
+}
+
+func TestTestOffsiteUsesTheStoredSecret(t *testing.T) {
+	ctx := context.Background()
+	runner := &fakeRunner{done: make(chan error, 1), out: "OK: wrote and deleted a test file\n"}
+	e, _, clusterID := newTestEngine(t, runner)
+	if _, err := e.SetOffsite(ctx, clusterID, Offsite{Region: "eu-west-1", Bucket: "my-bucket", AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "stored-secret"}); err != nil {
+		t.Fatal(err)
+	}
+	// A new bucket with the secret left empty is tried with the stored secret.
+	res, err := e.TestOffsite(ctx, clusterID, Offsite{Region: "eu-west-1", Bucket: "other-bucket", AccessKeyID: "AKIAEXAMPLE"})
+	if err != nil || !res.OK || !strings.Contains(res.Output, "OK") {
+		t.Fatalf("test = %+v, err = %v", res, err)
+	}
+	if s := runner.scripts[0]; !strings.Contains(s, "stored-secret") || !strings.Contains(s, "offsite:other-bucket") {
+		t.Errorf("the test did not use the stored secret with the new bucket:\n%s", s)
+	}
+	// Trying a target does not change the stored one.
+	if v, _ := e.Offsite(ctx, clusterID); v.Bucket != "my-bucket" {
+		t.Errorf("stored bucket after a test = %q", v.Bucket)
+	}
+	// A failing job reports its output as a result, not as a server error.
+	runner.failOn, runner.out = "rclone copyto", ""
+	runner.scripts = nil
+	res, err = e.TestOffsite(ctx, clusterID, Offsite{Region: "eu-west-1", Bucket: "my-bucket", AccessKeyID: "AKIAEXAMPLE"})
+	if err == nil && res.OK {
+		t.Errorf("a failing test reported success: %+v", res)
+	}
+	if _, err := e.TestOffsite(ctx, clusterID, Offsite{Bucket: "x"}); err == nil {
+		t.Error("an invalid target was tried")
+	}
+}

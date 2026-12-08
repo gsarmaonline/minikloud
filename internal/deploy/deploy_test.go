@@ -550,7 +550,9 @@ func TestEngineLifecycle(t *testing.T) {
 	if err := e.Remove(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	if len(runner.scripts) != 1 || !strings.Contains(runner.scripts[0], "delete namespace app-shop") {
+	// The namespace goes first; its images are removed from the registry after.
+	if len(runner.scripts) != 2 || !strings.Contains(runner.scripts[0], "delete namespace app-shop") ||
+		!strings.Contains(runner.scripts[1], "case \"$repo\" in app-shop/*") {
 		t.Fatalf("remove scripts: %v", runner.scripts)
 	}
 	if _, err := st.App(ctx, app.ID); !errors.Is(err, store.ErrNotFound) {

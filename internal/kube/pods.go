@@ -11,7 +11,10 @@ import (
 
 // Pod is one pod of an app with the numbers an operator looks at first.
 type Pod struct {
-	Name string `json:"name"`
+	Name      string `json:"name"`
+	Namespace string `json:"namespace,omitempty"`
+	// App is the minikloud.io/app label.
+	App string `json:"app,omitempty"`
 	// Process is the minikloud.io/process label: a service, a database, a
 	// backup or the release command.
 	Process string `json:"process"`
@@ -45,11 +48,22 @@ k3s kubectl -n %[1]s top pods --no-headers </dev/null 2>/dev/null || true
 `, namespace, topMarker)
 }
 
+// AllPodsScript prints the pods of every app on the cluster as JSON, without
+// metrics.
+func AllPodsScript() string {
+	return `set -u
+err=$(mktemp)
+trap 'rm -f "$err"' EXIT
+k3s kubectl get pods -A -l minikloud.io/app -o json </dev/null 2>"$err" || { tail -n 1 "$err"; exit 1; }
+`
+}
+
 type podList struct {
 	Items []struct {
 		Metadata struct {
-			Name   string            `json:"name"`
-			Labels map[string]string `json:"labels"`
+			Name      string            `json:"name"`
+			Namespace string            `json:"namespace"`
+			Labels    map[string]string `json:"labels"`
 		} `json:"metadata"`
 		Spec struct {
 			NodeName   string `json:"nodeName"`
@@ -95,6 +109,8 @@ func ParsePods(out []byte) ([]Pod, error) {
 	for _, it := range l.Items {
 		p := Pod{
 			Name:      it.Metadata.Name,
+			Namespace: it.Metadata.Namespace,
+			App:       it.Metadata.Labels["minikloud.io/app"],
 			Process:   it.Metadata.Labels["minikloud.io/process"],
 			Phase:     it.Status.Phase,
 			Reason:    it.Status.Reason,

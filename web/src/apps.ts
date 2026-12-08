@@ -58,6 +58,40 @@ export function useAppLogs(
   })
 }
 
+export function useReleases(id: number, enabled: boolean) {
+  return useQuery({
+    queryKey: ['apps', id, 'releases'],
+    queryFn: () => api.releases(id),
+    enabled,
+    refetchInterval: (q) => (q.state.data?.some((r) => r.status === 'running') ? 3_000 : 20_000),
+  })
+}
+
+export function useRollback(id: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (release: number) => api.rollback(id, release),
+    onError: notifyError,
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['apps', id] })
+      qc.invalidateQueries({ queryKey: ['apps', id, 'releases'] })
+    },
+  })
+}
+
+export function useHook(id: number) {
+  return useQuery({ queryKey: ['apps', id, 'hook'], queryFn: () => api.hook(id) })
+}
+
+export function useRotateHook(id: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.rotateHook(id),
+    onError: notifyError,
+    onSuccess: (hook) => qc.setQueryData(['apps', id, 'hook'], hook),
+  })
+}
+
 export function useBackups(id: number, enabled: boolean) {
   return useQuery({ queryKey: ['apps', id, 'backups'], queryFn: () => api.backups(id), enabled })
 }

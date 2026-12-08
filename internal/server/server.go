@@ -59,6 +59,10 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("PUT /api/clusters/{id}/tls", s.requireAuth(s.setTLS))
 	api.HandleFunc("GET /api/clusters/{id}/offsite", s.requireAuth(s.getOffsite))
 	api.HandleFunc("PUT /api/clusters/{id}/offsite", s.requireAuth(s.setOffsite))
+	api.HandleFunc("POST /api/clusters/{id}/offsite/test", s.requireAuth(s.testOffsite))
+	api.HandleFunc("GET /api/clusters/{id}/alerts", s.requireAuth(s.getAlerts))
+	api.HandleFunc("PUT /api/clusters/{id}/alerts", s.requireAuth(s.setAlerts))
+	api.HandleFunc("POST /api/clusters/{id}/alerts/test", s.requireAuth(s.testAlerts))
 	api.HandleFunc("POST /api/clusters/{id}/platform/apply", s.requireAuth(s.applyPlatform))
 	api.HandleFunc("GET /api/clusters/{id}/platform/health", s.requireAuth(s.platformHealth))
 
@@ -68,6 +72,10 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("GET /api/apps/{id}", s.requireAuth(s.getApp))
 	api.HandleFunc("PUT /api/apps/{id}/spec", s.requireAuth(s.updateAppSpec))
 	api.HandleFunc("POST /api/apps/{id}/deploy", s.requireAuth(s.deployApp))
+	api.HandleFunc("GET /api/apps/{id}/releases", s.requireAuth(s.listReleases))
+	api.HandleFunc("POST /api/apps/{id}/releases/{release}/rollback", s.requireAuth(s.rollbackApp))
+	api.HandleFunc("GET /api/apps/{id}/hook", s.requireAuth(s.getHook))
+	api.HandleFunc("POST /api/apps/{id}/hook", s.requireAuth(s.rotateHook))
 	api.HandleFunc("GET /api/apps/{id}/backups", s.requireAuth(s.listBackups))
 	api.HandleFunc("POST /api/apps/{id}/backups", s.requireAuth(s.backupNow))
 	api.HandleFunc("POST /api/apps/{id}/backups/restore", s.requireAuth(s.restoreBackup))
@@ -82,6 +90,9 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	})
 
 	mux := http.NewServeMux()
+	// A Git host calls this on a push. It is not behind the JSON rule, because
+	// hosts differ in the content type they send.
+	mux.HandleFunc("POST /api/hooks/{id}/{token}", s.hook)
 	mux.Handle("/api/", requireJSON(api))
 	mux.Handle("/", spaHandler(dist))
 	return logRequests(logger, mux)

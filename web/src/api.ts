@@ -216,6 +216,18 @@ export type Pod = {
   memory_bytes?: number
 }
 
+export type Release = {
+  id: number
+  version: number
+  status: 'running' | 'succeeded' | 'failed' | ''
+  trigger: 'manual' | 'webhook' | 'rollback'
+  created_at: string
+  job_id: number | null
+  images: Record<string, string>
+}
+
+export type Hook = { path: string; builds: boolean }
+
 export type AppPods = { pods: Pod[]; error?: string }
 
 export type AuthMethod = 'minikloud_key' | 'password' | 'private_key'
@@ -311,6 +323,13 @@ export const api = {
   applyPlatform: (clusterId: number) =>
     request<Job>('POST', `/api/clusters/${clusterId}/platform/apply`, {}),
   offsite: (clusterId: number) => request<OffsiteTarget>('GET', `/api/clusters/${clusterId}/offsite`),
+  alerts: (clusterId: number) => request<{ enabled: boolean; host?: string }>('GET', `/api/clusters/${clusterId}/alerts`),
+  setAlerts: (clusterId: number, url: string) =>
+    request<{ enabled: boolean; host?: string }>('PUT', `/api/clusters/${clusterId}/alerts`, { url }),
+  testAlerts: (clusterId: number) =>
+    request<{ ok: boolean; error?: string }>('POST', `/api/clusters/${clusterId}/alerts/test`, {}),
+  testOffsite: (clusterId: number, input: Partial<OffsiteInput>) =>
+    request<{ ok: boolean; output: string }>('POST', `/api/clusters/${clusterId}/offsite/test`, input),
   setOffsite: (clusterId: number, input: Partial<OffsiteInput>) =>
     request<OffsiteTarget>('PUT', `/api/clusters/${clusterId}/offsite`, input),
   setTLS: (clusterId: number, email: string, staging: boolean) =>
@@ -326,6 +345,11 @@ export const api = {
   updateAppSpec: (id: number, spec: string) => request<App>('PUT', `/api/apps/${id}/spec`, { spec }),
   deployApp: (id: number) => request<Job>('POST', `/api/apps/${id}/deploy`, {}),
   appStatus: (id: number) => request<AppWorkloads>('GET', `/api/apps/${id}/status`),
+  releases: (id: number) => request<Release[]>('GET', `/api/apps/${id}/releases`),
+  rollback: (id: number, release: number) =>
+    request<Job>('POST', `/api/apps/${id}/releases/${release}/rollback`, {}),
+  hook: (id: number) => request<Hook>('GET', `/api/apps/${id}/hook`),
+  rotateHook: (id: number) => request<Hook>('POST', `/api/apps/${id}/hook`, {}),
   appPods: (id: number) => request<AppPods>('GET', `/api/apps/${id}/pods`),
   appLogs: (id: number, pod: string, container: string, tail: number, previous: boolean) =>
     request<{ log: string }>(

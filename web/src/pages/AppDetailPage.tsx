@@ -9,6 +9,7 @@ import { useApp, useAppStatus, useDeleteApp, useDeployApp, useUpdateAppSpec } fr
 import { AppStatusBadge } from '../components/apps/AppStatusBadge'
 import { BackupsCard } from '../components/apps/BackupsCard'
 import { PodsCard } from '../components/apps/PodsCard'
+import { PushDeployCard, ReleasesCard } from '../components/apps/ReleasesCard'
 import { WorkloadTable } from '../components/apps/WorkloadTable'
 import { JobLogModal } from '../components/clusters/JobLogModal'
 import { formatRelative } from '../format'
@@ -155,6 +156,10 @@ export function AppDetailPage() {
       )}
 
       {live && <PodsCard appId={id} />}
+
+      <ReleasesCard app={app} onShowLog={setJobId} onStarted={setJobId} />
+
+      <PushDeployCard app={app} />
 
       <BackupsCard app={app} onShowLog={setJobId} />
 

@@ -46,6 +46,13 @@ make run     # build and run the single binary on :8080
 | `MINIKLOUD_ADMIN_PASSWORD` | _(generated)_ | Password of the bootstrap admin |
 | `MINIKLOUD_SECURE_COOKIES` | `false` | Set to `true` when serving over HTTPS |
 
+### Running as a service
+
+`deploy/minikloud.service` (systemd) and `deploy/io.minikloud.plist` (launchd, macOS) start
+minikloud at boot or login and restart it when it stops. The steps are in the comment at the top
+of each file. Both listen on `127.0.0.1:8080`: put a reverse proxy with HTTPS in front of it, or
+reach it through an SSH tunnel (`ssh -N -L 8080:localhost:8080 user@host`).
+
 ## Authentication
 
 On first start, when the database has no users, minikloud creates the bootstrap admin. If
@@ -178,6 +185,43 @@ shows the changes, and **Apply** on the cluster page rolls them out.
 | `GET` | `/api/clusters/{id}/platform` | Bundle, plan per component, last platform job |
 | `PUT` | `/api/clusters/{id}/platform/addons` | Choose the optional components (`addons`) |
 | `POST` | `/api/clusters/{id}/platform/apply` | Start applying the bundle; returns a job |
+
+## Apps
+
+An app is a spec (`internal/spec`) deployed to a cluster. Each service runs an `image`, or it
+has a `build` and minikloud builds the image from a Git repository on every deploy:
+
+```yaml
+services:
+  web:
+    port: 8080
+    build:
+      repo: https://github.com/org/repo   # http(s) only
+      ref: main                           # branch, tag or commit; empty is the default branch
+      dir: app                            # build context inside the repository
+      dockerfile: Dockerfile              # inside dir
+      token: ghp_...                      # private repositories; sealed, never shown again
+```
+
+- **Builds** run in BuildKit inside the cluster and push to the cluster's zot registry. The nodes
+  pull through `registry-proxy`, which listens on `localhost:5000` of every node only. The
+  platform must be applied first. The pods run the image by digest, so a build that changed
+  nothing leaves them alone.
+- **Releases.** Every deploy that changes something is recorded with the images it ran; the last
+  10 are kept. **Roll back** runs an earlier release's services, variables and images again
+  without building. The stored spec and the data services are not touched, so the next ordinary
+  deploy builds from the spec again.
+- **Images.** After a deploy, images in the registry that no kept release runs are deleted, and
+  deleting an app deletes its images.
+- **Deploy on push.** `POST /api/hooks/<app>/<secret>` (shown on the app page) builds and deploys.
+  Add it as a webhook in GitHub or GitLab. A push during a deploy queues one more deploy.
+- **Pods.** The app page shows each pod's state, restarts, CPU and memory (from the cluster's
+  metrics server) and its logs, including the run before the last restart.
+- **Alerts.** A cluster can have a webhook (Slack, Mattermost, Discord or any JSON POST URL;
+  Platform → Alerts). It is told when a deploy or backup fails, when a pod keeps crashing or
+  cannot pull its image, and when that clears. Pods are checked every two minutes.
+- **Backups** of managed Postgres and Redis, optionally copied to an S3-compatible bucket
+  (Platform → Offsite backups, with a connection test).
 
 ## Testing against a real SSH server
 

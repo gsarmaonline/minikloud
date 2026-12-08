@@ -2,13 +2,20 @@ package deploy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"minikloud/internal/kube"
 	"minikloud/internal/spec"
+	"minikloud/internal/store"
 )
 
 const buildSpec = `name: shop
@@ -166,8 +173,9 @@ func TestDeployBuildsThenApplies(t *testing.T) {
 	if err := <-runner.done; err != nil {
 		t.Fatal(err)
 	}
-	if len(runner.scripts) != 2 || !strings.Contains(runner.scripts[0], "buildctl build") {
-		t.Fatalf("scripts = %d, want the build and then the deploy", len(runner.scripts))
+	if len(runner.scripts) != 3 || !strings.Contains(runner.scripts[0], "buildctl build") ||
+		!strings.Contains(runner.scripts[2], "/v2/_catalog") {
+		t.Fatalf("scripts = %d, want the build, the deploy and the registry cleanup", len(runner.scripts))
 	}
 	if !strings.Contains(runner.scripts[1], "image: localhost:5000/app-shop/web:b") {
 		t.Errorf("the deploy does not run the built image:\n%s", runner.scripts[1])
@@ -225,5 +233,328 @@ func TestPodsAndLogs(t *testing.T) {
 	}
 	if _, err := e.Logs(ctx, app, "web-1; reboot", "", 50, false); !errors.Is(err, ErrInvalid) {
 		t.Errorf("a pod name with a shell command: %v", err)
+	}
+}
+
+func digestLine(c string) string {
+	return "@@image web sha256:" + strings.Repeat(c, 64) + "\n"
+}
+
+func TestReleasesAndRollback(t *testing.T) {
+	ctx := context.Background()
+	runner := &fakeRunner{done: make(chan error, 1)}
+	e, st, clusterID := newTestEngine(t, runner)
+	s, err := spec.Parse([]byte(buildSpec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := e.Create(ctx, clusterID, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.SetPlatformBundle(ctx, clusterID, "x")
+	for _, c := range buildComponents {
+		st.RecordComponent(ctx, clusterID, c, "1", "h")
+	}
+	deploy := func(digest string) {
+		t.Helper()
+		runner.scripts, runner.out = nil, digestLine(digest)
+		if _, err := e.Deploy(ctx, app.ID); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-runner.done; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	deploy("a")
+	if got := runner.scripts[1]; !strings.Contains(got, "image: localhost:5000/app-shop/web@sha256:"+strings.Repeat("a", 64)) {
+		t.Fatalf("the deploy does not run the image by digest:\n%s", got)
+	}
+	rels, _ := st.Releases(ctx, app.ID)
+	if len(rels) != 1 || rels[0].Version != 1 || rels[0].Status != "succeeded" || rels[0].Trigger != store.TriggerManual {
+		t.Fatalf("releases = %+v", rels)
+	}
+
+	// The same build again changes nothing: no new release, the same one is
+	// now the result of the latest job.
+	first := *rels[0].JobID
+	deploy("a")
+	rels, _ = st.Releases(ctx, app.ID)
+	if len(rels) != 1 || *rels[0].JobID == first {
+		t.Fatalf("an unchanged deploy added a release or kept the old job: %+v", rels)
+	}
+
+	deploy("b")
+	rels, _ = st.Releases(ctx, app.ID)
+	if len(rels) != 2 || rels[0].Version != 2 {
+		t.Fatalf("a changed build did not add a release: %+v", rels)
+	}
+
+	// Roll back to version 1: the old image, no build, a third release.
+	runner.scripts = nil
+	if _, err := e.Rollback(ctx, app.ID, rels[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-runner.done; err != nil {
+		t.Fatal(err)
+	}
+	if len(runner.scripts) != 1 || strings.Contains(runner.scripts[0], "buildctl") ||
+		!strings.Contains(runner.scripts[0], strings.Repeat("a", 64)) {
+		t.Fatalf("rollback built something or ran the wrong image: %d scripts", len(runner.scripts))
+	}
+	if keep := cleanupScript("shop", []string{"sha256:" + strings.Repeat("a", 64)}); !strings.Contains(keep, `keep=" sha256:`+strings.Repeat("a", 64)+` "`) {
+		t.Error("the cleanup does not keep a release's image")
+	}
+	rels, _ = st.Releases(ctx, app.ID)
+	if len(rels) != 3 || rels[0].Trigger != store.TriggerRollback {
+		t.Fatalf("releases after rollback = %+v", rels)
+	}
+	// The stored spec still builds from Git.
+	if got, _ := e.Spec(mustApp(t, st, app.ID)); got.Services["web"].Build == nil {
+		t.Error("the rollback replaced the stored spec")
+	}
+
+	// A release that failed cannot be rolled back to.
+	runner.failOn = "kubectl apply"
+	runner.scripts, runner.out = nil, digestLine("c")
+	e.Deploy(ctx, app.ID)
+	<-runner.done
+	runner.failOn = ""
+	rels, _ = st.Releases(ctx, app.ID)
+	if rels[0].Status != "failed" {
+		t.Skipf("the fake runner did not fail the apply: %+v", rels[0])
+	}
+	if _, err := e.Rollback(ctx, app.ID, rels[0].ID); err == nil {
+		t.Error("rolled back to a failed release")
+	}
+}
+
+func mustApp(t *testing.T, st *store.Store, id int64) store.App {
+	t.Helper()
+	a, err := st.App(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func TestReleasesAreCapped(t *testing.T) {
+	ctx := context.Background()
+	runner := &fakeRunner{done: make(chan error, 1)}
+	e, st, clusterID := newTestEngine(t, runner)
+	s, _ := spec.Parse([]byte(sample))
+	app, _ := e.Create(ctx, clusterID, s)
+	st.SetPlatformBundle(ctx, clusterID, "x")
+	for i := 0; i < store.KeepReleases+4; i++ {
+		job, err := st.StartAppJob(ctx, app.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.FinishJob(ctx, job.ID, nil)
+		if _, err := st.AddRelease(ctx, app.ID, job.ID, []byte{byte(i)}, store.TriggerManual); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rels, _ := st.Releases(ctx, app.ID)
+	if len(rels) != store.KeepReleases || rels[0].Version != store.KeepReleases+4 {
+		t.Errorf("kept %d releases, newest %d", len(rels), rels[0].Version)
+	}
+}
+
+func TestHookDeploysAndQueues(t *testing.T) {
+	ctx := context.Background()
+	runner := &fakeRunner{done: make(chan error, 2)}
+	e, st, clusterID := newTestEngine(t, runner)
+	s, _ := spec.Parse([]byte(sample))
+	app, _ := e.Create(ctx, clusterID, s)
+	st.SetPlatformBundle(ctx, clusterID, "x")
+	// A running job on the cluster makes the hook queue instead of failing.
+	blocker, err := st.StartAppJob(ctx, app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, queued, err := e.DeployHook(ctx, app.ID); err != nil || !queued {
+		t.Fatalf("hook during a deploy: queued=%v err=%v", queued, err)
+	}
+	if _, queued, _ := e.DeployHook(ctx, app.ID); !queued {
+		t.Fatal("a second hook was not queued")
+	}
+	e.mu.Lock()
+	n := len(e.queued)
+	e.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("%d queued deploys, want one however many pushes arrive", n)
+	}
+	st.FinishJob(ctx, blocker.ID, nil)
+	st.SetAppStatus(ctx, app.ID, store.AppDeployed)
+	select {
+	case err := <-runner.done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the queued deploy did not run")
+	}
+}
+
+func TestCleanupScript(t *testing.T) {
+	good := "sha256:" + strings.Repeat("a", 64)
+	script := cleanupScript("shop", []string{good, "sha256:x; reboot", "../etc"})
+	if strings.Contains(script, "reboot") || strings.Contains(script, "../etc") || !strings.Contains(script, good) {
+		t.Errorf("the keep list is not filtered:\n%s", script)
+	}
+	if out, err := exec.Command("sh", "-n", "-c", script).CombinedOutput(); err != nil {
+		t.Fatalf("script does not parse: %v\n%s", err, out)
+	}
+	// Run against a fake registry: only unreferenced images are deleted.
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	os.MkdirAll(bin, 0o755)
+	write := func(name, body string) {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := "sha256:" + strings.Repeat("b", 64)
+	write("k3s", "#!/bin/sh\necho 10.0.0.9\n")
+	write("curl", `#!/bin/sh
+case "$*" in
+  *_catalog*) echo '{"repositories":["app-shop/web","app-shop/api","app-other/web"]}' ;;
+  *app-shop/web/tags/list*) echo '{"name":"app-shop/web","tags":["b1","b2"]}' ;;
+  *app-shop/api/tags/list*) echo '{"name":"app-shop/api","tags":["b1"]}' ;;
+  *fsSI*manifests/b1*) printf 'HTTP/1.1 200 OK\r\nDocker-Content-Digest: `+good+`\r\n\r\n' ;;
+  *fsSI*manifests/b2*) printf 'HTTP/1.1 200 OK\r\nDocker-Content-Digest: `+old+`\r\n\r\n' ;;
+  *DELETE*) echo "$*" >> `+filepath.Join(dir, "deleted")+` ;;
+esac
+`)
+	cmd := exec.Command("sh", "-c", script)
+	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("cleanup failed: %v\n%s", err, out)
+	}
+	deleted, _ := os.ReadFile(filepath.Join(dir, "deleted"))
+	if !strings.Contains(string(deleted), "app-shop/web/manifests/"+old) {
+		t.Errorf("the old image was not deleted: %q", deleted)
+	}
+	if strings.Contains(string(deleted), good) || strings.Contains(string(deleted), "app-other") {
+		t.Errorf("deleted something it should keep: %q", deleted)
+	}
+}
+
+func TestAlerts(t *testing.T) {
+	ctx := context.Background()
+	runner := &fakeRunner{done: make(chan error, 1)}
+	e, _, clusterID := newTestEngine(t, runner)
+
+	got := make(chan string, 10)
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m map[string]string
+		json.NewDecoder(r.Body).Decode(&m)
+		got <- m["text"]
+	}))
+	defer hook.Close()
+	next := func() string {
+		t.Helper()
+		select {
+		case s := <-got:
+			return s
+		case <-time.After(3 * time.Second):
+			t.Fatal("no alert arrived")
+			return ""
+		}
+	}
+	quiet := func() {
+		t.Helper()
+		select {
+		case s := <-got:
+			t.Fatalf("unexpected alert: %s", s)
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+
+	if err := e.TestAlert(ctx, clusterID); err == nil {
+		t.Error("a test with no webhook succeeded")
+	}
+	if _, err := e.SetAlerts(ctx, clusterID, "ftp://x"); !errors.Is(err, ErrInvalid) {
+		t.Errorf("bad URL: %v", err)
+	}
+	v, err := e.SetAlerts(ctx, clusterID, hook.URL+"/secret-token")
+	if err != nil || !v.Enabled || strings.Contains(v.Host, "secret-token") {
+		t.Fatalf("set = %+v, %v", v, err)
+	}
+	if err := e.TestAlert(ctx, clusterID); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(next(), "test alert") {
+		t.Error("the test message is wrong")
+	}
+
+	// A crash loop is told when seen twice, once, and again when it clears.
+	crash := []kube.Pod{{Name: "web-1", Namespace: "app-shop", App: "shop", Process: "web", Phase: "Running", Reason: "CrashLoopBackOff"}}
+	e.updateProblems(clusterID, crash)
+	quiet()
+	e.updateProblems(clusterID, crash)
+	if msg := next(); !strings.Contains(msg, "shop") || !strings.Contains(msg, "CrashLoopBackOff") {
+		t.Errorf("alert = %q", msg)
+	}
+	e.updateProblems(clusterID, crash)
+	quiet()
+	e.updateProblems(clusterID, nil)
+	if msg := next(); !strings.Contains(msg, "Recovered") {
+		t.Errorf("recovery = %q", msg)
+	}
+
+	// A failed backup pod is told once, at once, with no recovery message.
+	now := time.Now().UTC()
+	failed := []kube.Pod{{Name: "db-backup-1-x", Namespace: "app-shop", App: "shop", Process: "db-backup", Phase: "Failed", Reason: "Error",
+		StartedAt: now.Add(-time.Hour).Format(time.RFC3339)}}
+	e.updateProblems(clusterID, failed)
+	if msg := next(); !strings.Contains(msg, "backup") {
+		t.Errorf("backup alert = %q", msg)
+	}
+	e.updateProblems(clusterID, failed)
+	e.updateProblems(clusterID, nil)
+	quiet()
+	// A failure from a day ago is left over, not news.
+	old := []kube.Pod{{Name: "db-backup-0-x", Namespace: "app-shop", App: "shop", Process: "db-backup", Phase: "Failed", Reason: "Error",
+		StartedAt: now.Add(-30 * time.Hour).Format(time.RFC3339)}}
+	e.updateProblems(clusterID, old)
+	quiet()
+
+	// A container that flips between waiting and error is still one crash loop.
+	flap := func(reason string) []kube.Pod {
+		return []kube.Pod{{Name: "w-1", Namespace: "app-shop", App: "shop", Process: "worker", Phase: "Running", Reason: reason, Restarts: 5}}
+	}
+	e.updateProblems(clusterID, flap("CrashLoopBackOff"))
+	e.updateProblems(clusterID, flap("Error"))
+	if msg := next(); !strings.Contains(msg, "worker") {
+		t.Errorf("flapping crash loop alert = %q", msg)
+	}
+	e.updateProblems(clusterID, nil)
+	next() // recovered
+
+	// A pod that is merely starting or a finished one is not a problem.
+	e.updateProblems(clusterID, []kube.Pod{
+		{Name: "a", Namespace: "n", App: "x", Process: "web", Phase: "Pending"},
+		{Name: "b", Namespace: "n", App: "x", Process: "db-backup", Phase: "Succeeded"},
+	})
+	e.updateProblems(clusterID, []kube.Pod{{Name: "a", Namespace: "n", App: "x", Process: "web", Phase: "Pending"}})
+	quiet()
+
+	// A failed deploy reaches the webhook.
+	e.notify(clusterID, "❌ Deploy of shop failed: boom")
+	if !strings.Contains(next(), "boom") {
+		t.Error("notify did not send")
+	}
+	// A webhook that errors is reported by the test.
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "no", 500) }))
+	defer bad.Close()
+	e.SetAlerts(ctx, clusterID, bad.URL+"/tok")
+	if err := e.TestAlert(ctx, clusterID); err == nil || strings.Contains(err.Error(), "tok") {
+		t.Errorf("failing webhook: %v", err)
+	}
+	if v, _ := e.SetAlerts(ctx, clusterID, ""); v.Enabled {
+		t.Error("alerts were not turned off")
 	}
 }

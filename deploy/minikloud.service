@@ -1,0 +1,35 @@
+# systemd unit for minikloud on Linux.
+#
+#   sudo useradd --system --create-home --home-dir /var/lib/minikloud minikloud
+#   sudo install -m 0755 bin/minikloud /usr/local/bin/minikloud
+#   sudo install -m 0644 deploy/minikloud.service /etc/systemd/system/
+#   sudo install -m 0600 /dev/null /etc/minikloud.env   # then edit it, see below
+#   sudo systemctl enable --now minikloud
+#
+# /etc/minikloud.env holds the settings, one per line:
+#   MINIKLOUD_ADMIN_PASSWORD=choose-one
+#   MINIKLOUD_SECURE_COOKIES=true     # when served over HTTPS
+[Unit]
+Description=minikloud
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=minikloud
+Environment=MINIKLOUD_ADDR=127.0.0.1:8080
+Environment=MINIKLOUD_DATA_DIR=/var/lib/minikloud
+EnvironmentFile=-/etc/minikloud.env
+ExecStart=/usr/local/bin/minikloud
+Restart=on-failure
+RestartSec=3
+# The data directory holds the database, the SSH key and the key that seals secrets.
+StateDirectory=minikloud
+StateDirectoryMode=0700
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/minikloud
+
+[Install]
+WantedBy=multi-user.target

@@ -25,6 +25,8 @@ type Cluster struct {
 	ACMEStaging bool
 	// Offsite is the sealed offsite backup target; empty when there is none.
 	Offsite []byte
+	// AlertURL is the sealed webhook alerts are sent to; empty when off.
+	AlertURL []byte
 }
 
 // Job statuses.
@@ -59,13 +61,13 @@ type Precondition struct{ Msg string }
 
 func (p *Precondition) Error() string { return p.Msg }
 
-const clusterColumns = `id, name, token, kubeconfig, server_node_id, created_at, platform_bundle, acme_email, acme_staging, offsite`
+const clusterColumns = `id, name, token, kubeconfig, server_node_id, created_at, platform_bundle, acme_email, acme_staging, offsite, alert_url`
 
 func scanCluster(row interface{ Scan(...any) error }) (Cluster, error) {
 	var c Cluster
 	var server sql.NullInt64
 	var created, staging int64
-	if err := row.Scan(&c.ID, &c.Name, &c.Token, &c.Kubeconfig, &server, &created, &c.PlatformBundle, &c.ACMEEmail, &staging, &c.Offsite); err != nil {
+	if err := row.Scan(&c.ID, &c.Name, &c.Token, &c.Kubeconfig, &server, &created, &c.PlatformBundle, &c.ACMEEmail, &staging, &c.Offsite, &c.AlertURL); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Cluster{}, ErrNotFound
 		}
@@ -428,5 +430,15 @@ func (s *Store) SetClusterOffsite(ctx context.Context, clusterID int64, sealed [
 		sealed = []byte{}
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE clusters SET offsite = ? WHERE id = ?`, sealed, clusterID)
+	return affected(res, err)
+}
+
+// SetClusterAlertURL stores the sealed alert webhook of a cluster. Empty
+// turns alerts off.
+func (s *Store) SetClusterAlertURL(ctx context.Context, clusterID int64, sealed []byte) error {
+	if sealed == nil {
+		sealed = []byte{}
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE clusters SET alert_url = ? WHERE id = ?`, sealed, clusterID)
 	return affected(res, err)
 }

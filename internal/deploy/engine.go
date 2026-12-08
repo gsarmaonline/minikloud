@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"minikloud/internal/kube"
@@ -32,10 +35,15 @@ type Engine struct {
 	runner Runner
 	box    *secrets.Box
 	logger *slog.Logger
+
+	mu       sync.Mutex
+	queued   map[int64]bool      // apps with a webhook deploy waiting for the running one
+	problems map[string]*problem // pod problems seen by the alert check
+	client   *http.Client
 }
 
 func NewEngine(st *store.Store, runner Runner, box *secrets.Box, logger *slog.Logger) *Engine {
-	return &Engine{store: st, runner: runner, box: box, logger: logger}
+	return &Engine{store: st, runner: runner, box: box, logger: logger, queued: map[int64]bool{}, problems: map[string]*problem{}, client: &http.Client{Timeout: 10 * time.Second}}
 }
 
 // Spec returns the stored spec of an app.
@@ -92,6 +100,91 @@ func (e *Engine) Update(ctx context.Context, app store.App, next spec.Spec) erro
 
 // Deploy starts a job that makes the cluster match the stored spec.
 func (e *Engine) Deploy(ctx context.Context, appID int64) (store.Job, error) {
+	return e.deploy(ctx, appID, store.TriggerManual, nil)
+}
+
+// DeployHook deploys because a Git host reported a push. If a deploy is
+// already running, one more is queued for when it ends, so pushes that arrive
+// in a burst end in a deploy of the last of them. queued reports that.
+func (e *Engine) DeployHook(ctx context.Context, appID int64) (job store.Job, queued bool, err error) {
+	job, err = e.deploy(ctx, appID, store.TriggerWebhook, nil)
+	if errors.Is(err, store.ErrPlatformBusy) || isDeploying(err) {
+		e.queueHook(appID)
+		return store.Job{}, true, nil
+	}
+	return job, false, err
+}
+
+func isDeploying(err error) bool {
+	var pre *store.Precondition
+	return errors.As(err, &pre) && strings.Contains(pre.Msg, "being deployed")
+}
+
+func (e *Engine) queueHook(appID int64) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.queued[appID] {
+		return
+	}
+	e.queued[appID] = true
+	go func() {
+		defer func() {
+			e.mu.Lock()
+			delete(e.queued, appID)
+			e.mu.Unlock()
+		}()
+		// Wait for the running job; give up after a while.
+		for i := 0; i < 600; i++ {
+			time.Sleep(time.Second)
+			_, err := e.deploy(context.Background(), appID, store.TriggerWebhook, nil)
+			if err == nil || !(errors.Is(err, store.ErrPlatformBusy) || isDeploying(err)) {
+				if err != nil {
+					e.logger.Warn("queued deploy", "app", appID, "err", err)
+				}
+				return
+			}
+		}
+	}()
+}
+
+// Rollback deploys the services, variables and release command of an earlier
+// release again, with the images it ran, and builds nothing. The data
+// services and the stored spec stay as they are, so the next ordinary deploy
+// builds from the stored spec again.
+func (e *Engine) Rollback(ctx context.Context, appID, releaseID int64) (store.Job, error) {
+	app, err := e.store.App(ctx, appID)
+	if err != nil {
+		return store.Job{}, err
+	}
+	rel, err := e.store.Release(ctx, appID, releaseID)
+	if err != nil {
+		return store.Job{}, err
+	}
+	if rel.Status != store.JobSucceeded {
+		return store.Job{}, &store.Precondition{Msg: "only a release that deployed successfully can be rolled back to"}
+	}
+	plain, err := e.box.Open(rel.Spec)
+	if err != nil {
+		return store.Job{}, fmt.Errorf("open release %d: %w", rel.Version, err)
+	}
+	old, err := spec.Parse(plain)
+	if err != nil {
+		return store.Job{}, err
+	}
+	cur, err := e.Spec(app)
+	if err != nil {
+		return store.Job{}, err
+	}
+	cur.Services, cur.Config, cur.Secrets, cur.Release = old.Services, old.Config, old.Secrets, old.Release
+	cur, err = Prepare(cur)
+	if err != nil {
+		return store.Job{}, err
+	}
+	return e.deploy(ctx, appID, store.TriggerRollback, &cur)
+}
+
+// deploy runs one deploy. override replaces the stored spec, for a rollback.
+func (e *Engine) deploy(ctx context.Context, appID int64, trigger string, override *spec.Spec) (store.Job, error) {
 	app, err := e.store.App(ctx, appID)
 	if err != nil {
 		return store.Job{}, err
@@ -99,6 +192,9 @@ func (e *Engine) Deploy(ctx context.Context, appID int64) (store.Job, error) {
 	s, err := e.Spec(app)
 	if err != nil {
 		return store.Job{}, err
+	}
+	if override != nil {
+		s = *override
 	}
 	cluster, err := e.store.Cluster(ctx, app.ClusterID)
 	if err != nil {
@@ -133,12 +229,9 @@ func (e *Engine) Deploy(ctx context.Context, appID int64) (store.Job, error) {
 			}
 		}
 	}
-	plan, err := RenderWith(built, opts)
-	if err != nil {
-		return store.Job{}, err
-	}
-	script, err := plan.Script()
-	if err != nil {
+	// Render once to refuse a spec that cannot be deployed before a job
+	// starts. The images are only known after the builds, so it renders again.
+	if _, err := RenderWith(built, opts); err != nil {
 		return store.Job{}, err
 	}
 	job, err := e.store.StartAppJob(ctx, appID)
@@ -146,23 +239,69 @@ func (e *Engine) Deploy(ctx context.Context, appID int64) (store.Job, error) {
 		return store.Job{}, err
 	}
 	go e.runner.RunJob(job, deployTimeout, func(ctx context.Context, log io.Writer) error {
-		for _, step := range steps {
-			if err := e.runner.RunOnServer(ctx, app.ClusterID, step.Script, log); err != nil {
-				return fmt.Errorf("build %s: %w", step.Service, err)
+		if len(steps) > 0 {
+			pins := &imageScanner{out: log, images: map[string]string{}}
+			for _, step := range steps {
+				if err := e.runner.RunOnServer(ctx, app.ClusterID, step.Script, pins); err != nil {
+					return fmt.Errorf("build %s: %w", step.Service, err)
+				}
+				if err := pins.flush(); err != nil {
+					return err
+				}
 			}
+			built = pinImages(built, steps, pins.images)
+		}
+		plan, err := RenderWith(built, opts)
+		if err != nil {
+			return err
+		}
+		script, err := plan.Script()
+		if err != nil {
+			return err
+		}
+		if err := e.recordRelease(ctx, appID, job.ID, built, trigger); err != nil {
+			e.logger.Error("record release", "app", appID, "err", err)
 		}
 		fmt.Fprintf(log, "==> Deploying %s to namespace %s\n", app.Name, plan.Namespace)
-		return e.runner.RunOnServer(ctx, app.ClusterID, script, log)
+		if err := e.runner.RunOnServer(ctx, app.ClusterID, script, log); err != nil {
+			return err
+		}
+		if len(steps) > 0 {
+			e.cleanImages(ctx, app, log)
+		}
+		return nil
 	}, func(ctx context.Context, err error) {
 		status := store.AppDeployed
 		if err != nil {
 			status = store.AppFailed
+			e.notify(app.ClusterID, fmt.Sprintf("❌ Deploy of %s failed: %v", app.Name, err))
 		}
 		if serr := e.store.SetAppStatus(ctx, appID, status); serr != nil && !errors.Is(serr, store.ErrNotFound) {
 			e.logger.Error("set app status", "app", appID, "err", serr)
 		}
 	})
 	return job, nil
+}
+
+// recordRelease stores the spec a deploy runs. A deploy that changes nothing
+// takes over the latest release instead of adding another, so a push that
+// changes nothing does not push real releases out of the list.
+func (e *Engine) recordRelease(ctx context.Context, appID, jobID int64, s spec.Spec, trigger string) error {
+	plain, err := spec.Marshal(s)
+	if err != nil {
+		return err
+	}
+	if rels, err := e.store.Releases(ctx, appID); err == nil && len(rels) > 0 {
+		if prev, err := e.box.Open(rels[0].Spec); err == nil && bytes.Equal(prev, plain) {
+			return e.store.SetReleaseJob(ctx, rels[0].ID, jobID)
+		}
+	}
+	sealed, err := e.box.Seal(plain)
+	if err != nil {
+		return err
+	}
+	_, err = e.store.AddRelease(ctx, appID, jobID, sealed, trigger)
+	return err
 }
 
 // Status returns the live workloads of an app.
@@ -186,6 +325,14 @@ func (e *Engine) Remove(ctx context.Context, app store.App) error {
 		var log bytes.Buffer
 		if err := e.runner.RunOnServer(ctx, app.ClusterID, removeScript(app.Name), &log); err != nil {
 			return fmt.Errorf("remove %s from the cluster: %w", app.Name, err)
+		}
+	}
+	// Its images are only taking up space now. Failing to remove them must not
+	// keep the app, so this is best effort.
+	if app.DeployedAt != nil {
+		var log bytes.Buffer
+		if err := e.runner.RunOnServer(ctx, app.ClusterID, cleanupScript(app.Name, nil), &log); err != nil {
+			e.logger.Warn("clean registry of removed app", "app", app.Name, "err", err)
 		}
 	}
 	return e.store.DeleteApp(ctx, app.ID)

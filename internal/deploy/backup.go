@@ -386,7 +386,11 @@ func (e *Engine) startOp(ctx context.Context, app store.App, kind, title, script
 	go e.runner.RunJob(job, 2*time.Hour, func(ctx context.Context, log io.Writer) error {
 		fmt.Fprintf(log, "==> %s\n", title)
 		return e.runner.RunOnServer(ctx, app.ClusterID, script, log)
-	}, func(context.Context, error) {})
+	}, func(_ context.Context, err error) {
+		if err != nil {
+			e.notify(app.ClusterID, fmt.Sprintf("❌ %s failed: %v", title, err))
+		}
+	})
 	return job, nil
 }
 

@@ -468,6 +468,30 @@ func (s *Server) setOffsite(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
+// testOffsite tries the target in the form without saving it.
+func (s *Server) testOffsite(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req deploy.Offsite
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	for _, f := range []*string{&req.Endpoint, &req.Region, &req.Bucket, &req.Prefix, &req.AccessKeyID} {
+		*f = strings.TrimSpace(*f)
+	}
+	req.Prefix = strings.Trim(req.Prefix, "/")
+	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Minute)
+	defer cancel()
+	res, err := s.deploy.TestOffsite(ctx, id, req)
+	if s.appErr(w, "test offsite", err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 type podsView struct {
 	Pods []kube.Pod `json:"pods"`
 	// Error is set when the cluster could not be read, so the page can still
@@ -522,4 +546,186 @@ func (s *Server) appLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, logsView{Log: log})
+}
+
+type releaseView struct {
+	ID        int64             `json:"id"`
+	Version   int               `json:"version"`
+	Status    string            `json:"status"`
+	Trigger   string            `json:"trigger"`
+	CreatedAt time.Time         `json:"created_at"`
+	JobID     *int64            `json:"job_id"`
+	Images    map[string]string `json:"images"`
+}
+
+func (s *Server) listReleases(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if _, err := s.store.App(r.Context(), id); s.appErr(w, "list releases", err) {
+		return
+	}
+	rels, err := s.deploy.Releases(r.Context(), id)
+	if s.appErr(w, "list releases", err) {
+		return
+	}
+	out := make([]releaseView, 0, len(rels))
+	for _, rel := range rels {
+		out = append(out, releaseView{ID: rel.ID, Version: rel.Version, Status: rel.Status, Trigger: rel.Trigger,
+			CreatedAt: rel.CreatedAt, JobID: rel.JobID, Images: rel.Images})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) rollbackApp(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	rid, err := strconv.ParseInt(r.PathValue("release"), 10, 64)
+	if err != nil || rid < 1 {
+		writeError(w, http.StatusBadRequest, "invalid release")
+		return
+	}
+	job, err := s.deploy.Rollback(r.Context(), id, rid)
+	if s.appErr(w, "roll back app", err) {
+		return
+	}
+	s.logger.Info("app rollback started", "app", id, "release", rid, "job", job.ID)
+	writeJSON(w, http.StatusAccepted, toJobView(job))
+}
+
+type hookView struct {
+	// Path is the URL path a Git host calls with a POST. The host and scheme
+	// are the ones the page is served from.
+	Path string `json:"path"`
+	// Builds is false when no service builds from Git, so a push has
+	// nothing to rebuild.
+	Builds bool `json:"builds"`
+}
+
+func (s *Server) getHook(w http.ResponseWriter, r *http.Request) {
+	s.hookResponse(w, r, false)
+}
+
+func (s *Server) rotateHook(w http.ResponseWriter, r *http.Request) {
+	s.hookResponse(w, r, true)
+}
+
+func (s *Server) hookResponse(w http.ResponseWriter, r *http.Request, rotate bool) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	app, err := s.store.App(r.Context(), id)
+	if s.appErr(w, "app hook", err) {
+		return
+	}
+	var token string
+	if rotate {
+		token, err = s.store.RotateHookToken(r.Context(), id)
+	} else {
+		token, err = s.store.HookToken(r.Context(), id)
+	}
+	if s.appErr(w, "app hook", err) {
+		return
+	}
+	builds, err := s.deploy.HasBuild(app)
+	if s.appErr(w, "app hook", err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, hookView{Path: "/api/hooks/" + strconv.FormatInt(id, 10) + "/" + token, Builds: builds})
+}
+
+type hookResult struct {
+	JobID  int64 `json:"job_id,omitempty"`
+	Queued bool  `json:"queued,omitempty"`
+}
+
+// hook is called by a Git host on a push. It has no login: the secret in the
+// URL is the credential, and a wrong one looks like a missing app.
+func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if ok, err := s.store.CheckHookToken(r.Context(), id, r.PathValue("token")); err != nil {
+		s.internalError(w, "check hook", err)
+		return
+	} else if !ok {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	app, err := s.store.App(r.Context(), id)
+	if s.appErr(w, "hook", err) {
+		return
+	}
+	builds, err := s.deploy.HasBuild(app)
+	if s.appErr(w, "hook", err) {
+		return
+	}
+	if !builds {
+		writeError(w, http.StatusBadRequest, "no service of this app builds from Git")
+		return
+	}
+	job, queued, err := s.deploy.DeployHook(r.Context(), id)
+	if s.appErr(w, "hook", err) {
+		return
+	}
+	s.logger.Info("app deploy started by a push", "app", id, "job", job.ID, "queued", queued)
+	writeJSON(w, http.StatusAccepted, hookResult{JobID: job.ID, Queued: queued})
+}
+
+func (s *Server) getAlerts(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	v, err := s.deploy.Alerts(r.Context(), id)
+	if s.appErr(w, "get alerts", err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) setAlerts(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		URL string `json:"url"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<14)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	v, err := s.deploy.SetAlerts(r.Context(), id, strings.TrimSpace(req.URL))
+	if s.appErr(w, "set alerts", err) {
+		return
+	}
+	s.logger.Info("alerts set", "cluster", id, "enabled", v.Enabled)
+	writeJSON(w, http.StatusOK, v)
+}
+
+// testAlerts sends a message to the saved webhook. A refusal by the webhook is
+// a result, not a server error.
+func (s *Server) testAlerts(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	err := s.deploy.TestAlert(r.Context(), id)
+	var pre *store.Precondition
+	if err != nil && (errors.Is(err, store.ErrNotFound) || errors.As(err, &pre)) {
+		s.appErr(w, "test alerts", err)
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }

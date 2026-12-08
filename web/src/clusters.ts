@@ -98,6 +98,34 @@ export function useOffsite(clusterId: number) {
   return useQuery({ queryKey: ['clusters', clusterId, 'offsite'], queryFn: () => api.offsite(clusterId) })
 }
 
+export function useAlerts(clusterId: number) {
+  return useQuery({ queryKey: ['clusters', clusterId, 'alerts'], queryFn: () => api.alerts(clusterId) })
+}
+
+export function useSetAlerts(clusterId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (url: string) => api.setAlerts(clusterId, url),
+    onError: (err: Error) => notifications.show({ color: 'red', title: 'Request failed', message: err.message }),
+    onSuccess: (a) => qc.setQueryData(['clusters', clusterId, 'alerts'], a),
+  })
+}
+
+export function useTestAlerts(clusterId: number) {
+  return useMutation({
+    mutationFn: () => api.testAlerts(clusterId),
+    onError: (err: Error) => notifications.show({ color: 'red', title: 'Request failed', message: err.message }),
+  })
+}
+
+/** Tries a target from the cluster without saving it. */
+export function useTestOffsite(clusterId: number) {
+  return useMutation({
+    mutationFn: (input: Partial<OffsiteInput>) => api.testOffsite(clusterId, input),
+    onError: (err: Error) => notifications.show({ color: 'red', title: 'Request failed', message: err.message }),
+  })
+}
+
 export function useSetOffsite(clusterId: number) {
   const qc = useQueryClient()
   return useMutation({

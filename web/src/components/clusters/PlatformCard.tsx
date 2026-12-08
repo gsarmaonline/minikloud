@@ -16,6 +16,7 @@ import {
   Tooltip,
 } from '@mantine/core'
 import { modals } from '@mantine/modals'
+import { notifications } from '@mantine/notifications'
 import { IconFileText, IconRefresh } from '@tabler/icons-react'
 
 import type { Platform, PlatformComponent } from '../../api'
@@ -25,7 +26,11 @@ import {
   useApplyPlatform,
   useOffsite,
   usePlatform,
+  useAlerts,
+  useSetAlerts,
   useSetOffsite,
+  useTestAlerts,
+  useTestOffsite,
   useSetPlatformAddons,
   useSetTLS,
 } from '../../clusters'
@@ -126,9 +131,73 @@ const emptyOffsite = {
   secret_access_key: '',
 }
 
+function AlertsSection({ clusterId }: { clusterId: number }) {
+  const { data, isPending } = useAlerts(clusterId)
+  const set = useSetAlerts(clusterId)
+  const test = useTestAlerts(clusterId)
+  const [url, setUrl] = useState('')
+  if (isPending || !data) return null
+  return (
+    <Stack gap="xs" p="md" style={{ borderTop: '1px solid var(--mantine-color-default-border)' }}>
+      <div>
+        <Group gap="xs">
+          <Text fw={600} size="sm">
+            Alerts
+          </Text>
+          <Badge variant="light" color={data.enabled ? 'green' : 'gray'}>
+            {data.enabled ? `on · ${data.host}` : 'off'}
+          </Badge>
+        </Group>
+        <Text size="sm" c="dimmed">
+          Send a message to a webhook (a Slack, Mattermost or Discord incoming webhook, or any URL that accepts a JSON
+          POST) when a deploy or backup fails, a pod keeps crashing or cannot pull its image, and when it recovers.
+          Pods are checked every two minutes. The URL is kept sealed and is not shown again.
+        </Text>
+      </div>
+      <Group align="flex-end" gap="md">
+        <TextInput
+          label="Webhook URL"
+          placeholder={data.enabled ? 'Unchanged' : 'https://hooks.slack.com/services/…'}
+          w={420}
+          value={url}
+          onChange={(e) => setUrl(e.currentTarget.value)}
+        />
+        <Button size="xs" disabled={url.trim() === ''} loading={set.isPending} onClick={() => set.mutate(url.trim(), { onSuccess: () => setUrl('') })}>
+          Save
+        </Button>
+        {data.enabled && (
+          <>
+            <Button
+              size="xs"
+              variant="default"
+              loading={test.isPending}
+              onClick={() =>
+                test.mutate(undefined, {
+                  onSuccess: (r) =>
+                    notifications.show(
+                      r.ok
+                        ? { color: 'green', title: 'Sent', message: 'The webhook accepted a test alert.' }
+                        : { color: 'red', title: 'The webhook did not accept it', message: r.error ?? '' },
+                    ),
+                })
+              }
+            >
+              Send test
+            </Button>
+            <Button size="xs" variant="default" color="red" loading={set.isPending} onClick={() => set.mutate('')}>
+              Turn off
+            </Button>
+          </>
+        )}
+      </Group>
+    </Stack>
+  )
+}
+
 function OffsiteSection({ clusterId }: { clusterId: number }) {
   const { data, isPending } = useOffsite(clusterId)
   const set = useSetOffsite(clusterId)
+  const test = useTestOffsite(clusterId)
   // The user's edit; null shows what is saved.
   const [draft, setDraft] = useState<typeof emptyOffsite | null>(null)
   if (isPending || !data) return null
@@ -215,6 +284,17 @@ function OffsiteSection({ clusterId }: { clusterId: number }) {
         >
           Save
         </Button>
+        <Button
+          size="xs"
+          variant="default"
+          disabled={!(v.bucket.trim() !== '' && v.access_key_id.trim() !== '' && (v.endpoint.trim() !== '' || v.region.trim() !== ''))}
+          loading={test.isPending}
+          onClick={() =>
+            test.mutate({ ...v, bucket: v.bucket.trim(), region: v.region.trim(), endpoint: v.endpoint.trim(), prefix: v.prefix.trim() })
+          }
+        >
+          Test connection
+        </Button>
         {data.enabled && (
           <Button
             size="xs"
@@ -238,9 +318,16 @@ function OffsiteSection({ clusterId }: { clusterId: number }) {
           </Button>
         )}
       </Group>
+      {test.data && (
+        <Alert color={test.data.ok ? 'green' : 'red'} variant="light" title={test.data.ok ? 'Connected' : 'Could not use the bucket'}>
+          <Text size="xs" ff="monospace" style={{ whiteSpace: 'pre-wrap' }}>
+            {test.data.output}
+          </Text>
+        </Alert>
+      )}
       <Text size="xs" c="dimmed">
-        Apps use this from their next deploy. The bucket is checked when the first backup is uploaded: a wrong key or
-        bucket shows up in the log of Back up now.
+        Test connection writes a small file to the bucket from the cluster and deletes it again, without saving
+        anything. Apps use the saved target from their next deploy.
       </Text>
     </Stack>
   )
@@ -417,6 +504,7 @@ export function PlatformCard({
       </Table.ScrollContainer>
       <CertificatesSection clusterId={clusterId} email={p.acme_email} staging={p.acme_staging} />
       <OffsiteSection clusterId={clusterId} />
+      <AlertsSection clusterId={clusterId} />
       <Text size="xs" c="dimmed" px="md" py="sm">
         Turning a component on or off changes nothing until you apply. Removing a component deletes its namespace and its
         data.

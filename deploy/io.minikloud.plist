@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd agent for minikloud on macOS. It starts at login and restarts if it stops.
+
+    mkdir -p ~/.minikloud
+    cp bin/minikloud ~/.minikloud/minikloud
+    sed "s#HOME_DIR#$HOME#g" deploy/io.minikloud.plist > ~/Library/LaunchAgents/io.minikloud.plist
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.minikloud.plist
+
+  Stop it with: launchctl bootout gui/$(id -u)/io.minikloud
+  The log is ~/.minikloud/minikloud.log. On first start it prints the admin
+  password there, unless MINIKLOUD_ADMIN_PASSWORD is set below.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>io.minikloud</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>HOME_DIR/.minikloud/minikloud</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>MINIKLOUD_ADDR</key>
+    <string>127.0.0.1:8080</string>
+    <key>MINIKLOUD_DATA_DIR</key>
+    <string>HOME_DIR/.minikloud</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>HOME_DIR/.minikloud/minikloud.log</string>
+  <key>StandardErrorPath</key>
+  <string>HOME_DIR/.minikloud/minikloud.log</string>
+</dict>
+</plist>
