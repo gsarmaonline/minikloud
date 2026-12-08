@@ -21,6 +21,7 @@ import { useDisclosure } from '@mantine/hooks'
 import { modals } from '@mantine/modals'
 import {
   IconArrowLeft,
+  IconCloud,
   IconDots,
   IconDownload,
   IconFileText,
@@ -37,10 +38,12 @@ import { api } from '../api'
 import {
   useCluster,
   useDeleteCluster,
+  useDestroyServer,
   useInstallK3s,
   useSetNodeCluster,
   useUninstallK3s,
 } from '../clusters'
+import { CloudServersModal } from '../components/clusters/CloudServersModal'
 import { JobLogModal } from '../components/clusters/JobLogModal'
 import { K3sBadge } from '../components/clusters/K3sBadge'
 import { PlatformCard } from '../components/clusters/PlatformCard'
@@ -130,6 +133,7 @@ function NodeRow({
   const install = useInstallK3s()
   const uninstall = useUninstallK3s()
   const setCluster = useSetNodeCluster()
+  const destroy = useDestroyServer()
   const { status, role } = node.k3s
   const working = status === 'installing' || status === 'uninstalling'
   const willBeServer = cluster.server_node_id === null || cluster.server_node_id === node.id
@@ -262,13 +266,36 @@ function NodeRow({
                   Uninstall k3s
                 </Menu.Item>
               )}
-              <Menu.Item
-                leftSection={<IconUnlink size={16} />}
-                disabled={status !== 'none'}
-                onClick={() => setCluster.mutate({ nodeId: node.id, clusterId: null })}
-              >
-                Remove from cluster
-              </Menu.Item>
+              {node.cloud ? (
+                <Menu.Item
+                  color="red"
+                  leftSection={<IconTrash size={16} />}
+                  onClick={() =>
+                    modals.openConfirmModal({
+                      title: `Destroy ${node.name}?`,
+                      children: (
+                        <Text size="sm">
+                          This deletes the server at the cloud provider, with everything on it, and stops its bill. It
+                          cannot be undone. minikloud refuses while the cluster has apps.
+                        </Text>
+                      ),
+                      labels: { confirm: 'Destroy server', cancel: 'Cancel' },
+                      confirmProps: { color: 'red' },
+                      onConfirm: () => destroy.mutate(node.id),
+                    })
+                  }
+                >
+                  Destroy server
+                </Menu.Item>
+              ) : (
+                <Menu.Item
+                  leftSection={<IconUnlink size={16} />}
+                  disabled={status !== 'none'}
+                  onClick={() => setCluster.mutate({ nodeId: node.id, clusterId: null })}
+                >
+                  Remove from cluster
+                </Menu.Item>
+              )}
             </Menu.Dropdown>
           </Menu>
         </Group>
@@ -283,6 +310,7 @@ export function ClusterDetailPage() {
   const del = useDeleteCluster()
   const navigate = useNavigate()
   const [addOpened, add] = useDisclosure()
+  const [cloudOpened, cloudModal] = useDisclosure()
   const [log, setLog] = useState<{ jobId: number; nodeName: string } | null>(null)
 
   if (isPending) return <Loader />
@@ -357,9 +385,14 @@ export function ClusterDetailPage() {
       <Card withBorder padding={0}>
         <Group justify="space-between" p="md">
           <Text fw={600}>Nodes</Text>
-          <Button size="xs" leftSection={<IconPlus size={14} />} onClick={add.open}>
-            Add nodes
-          </Button>
+          <Group gap="xs">
+            <Button size="xs" variant="default" leftSection={<IconCloud size={14} />} onClick={cloudModal.open}>
+              Create cloud servers
+            </Button>
+            <Button size="xs" leftSection={<IconPlus size={14} />} onClick={add.open}>
+              Add nodes
+            </Button>
+          </Group>
         </Group>
         {cluster.nodes.length === 0 ? (
           <Text c="dimmed" size="sm" px="md" pb="md">
@@ -402,6 +435,14 @@ export function ClusterDetailPage() {
       />
 
       <AddNodesModal cluster={cluster} opened={addOpened} onClose={add.close} />
+      <CloudServersModal
+        clusterId={cluster.id}
+        clusterName={cluster.name}
+        hasServer={cluster.servers > 0}
+        opened={cloudOpened}
+        onClose={cloudModal.close}
+        onStarted={(job) => setLog({ jobId: job.id, nodeName: cluster.name })}
+      />
       <JobLogModal jobId={log?.jobId ?? null} nodeName={log?.nodeName} onClose={() => setLog(null)} />
     </Stack>
   )

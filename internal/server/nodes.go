@@ -13,6 +13,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"minikloud/internal/cloud"
 	"minikloud/internal/nodes"
 	"minikloud/internal/store"
 )
@@ -35,6 +36,9 @@ type nodeView struct {
 	ClusterID *int64    `json:"cluster_id"`
 	K3s       k3sView   `json:"k3s"`
 	LastJobID *int64    `json:"last_job_id"`
+	// Cloud is true for a server minikloud created at a cloud provider; it can
+	// be destroyed, and deleting its record alone would leave it billing.
+	Cloud bool `json:"cloud"`
 }
 
 type k3sView struct {
@@ -47,7 +51,7 @@ func toNodeView(n store.Node) nodeView {
 	v := nodeView{
 		ID: n.ID, Name: n.Name, Host: n.Host, Port: n.Port, Username: n.Username, AuthMethod: n.AuthMethod,
 		Status: n.Status, LastError: n.LastError, LastCheckedAt: n.LastCheckedAt,
-		Facts: n.Facts, CreatedAt: n.CreatedAt, ClusterID: n.ClusterID,
+		Facts: n.Facts, CreatedAt: n.CreatedAt, ClusterID: n.ClusterID, Cloud: n.Cloud,
 		K3s: k3sView{Role: n.K3sRole, Status: n.K3sStatus, Version: n.K3sVersion},
 	}
 	v.Warnings = []string{}
@@ -279,6 +283,10 @@ func (s *Server) deleteNode(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if n, err := s.store.Node(r.Context(), id); err == nil && n.Cloud {
+		writeError(w, http.StatusConflict, "this server was created at a cloud provider and keeps costing money until it is destroyed: destroy it instead")
+		return
+	}
 	if s.nodeErr(w, "delete node", s.store.DeleteNode(r.Context(), id)) {
 		return
 	}
@@ -401,9 +409,17 @@ func (s *Server) uninstallK3s(w http.ResponseWriter, r *http.Request) {
 // nodeErr writes an error response if err is non-nil and reports whether it did.
 func (s *Server) nodeErr(w http.ResponseWriter, op string, err error) bool {
 	var pre *store.Precondition
+	var api *cloud.APIError
 	switch {
 	case err == nil:
 		return false
+	case errors.As(err, &api):
+		// The provider refused: its words are the useful part.
+		writeError(w, http.StatusBadGateway, "the cloud provider said: "+api.Message)
+	case errors.Is(err, store.ErrConflict):
+		writeError(w, http.StatusConflict, "that name is already used")
+	case errors.Is(err, store.ErrPlatformBusy):
+		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not found")
 	case errors.As(err, &pre),

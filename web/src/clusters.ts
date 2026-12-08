@@ -47,6 +47,26 @@ function useInvalidating<A, R>(fn: (a: A) => Promise<R>) {
 
 export const useCreateCluster = () =>
   useInvalidating((input: Parameters<typeof api.createCluster>[0]) => api.createCluster(input))
+export const useCloudAccounts = () => useQuery({ queryKey: ['cloud', 'accounts'], queryFn: api.cloudAccounts })
+export const useCloudOptions = (accountId: number | null) =>
+  useQuery({
+    queryKey: ['cloud', 'options', accountId],
+    queryFn: () => api.cloudOptions(accountId!),
+    enabled: accountId !== null,
+    staleTime: 5 * 60_000,
+  })
+export function useCreateCloudAccount() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.createCloudAccount,
+    onError: notifyError,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['cloud', 'accounts'] }),
+  })
+}
+export const useProvision = (clusterId: number) =>
+  useInvalidating((input: Parameters<typeof api.provision>[1]) => api.provision(clusterId, input))
+export const useDestroyServer = () => useInvalidating((nodeId: number) => api.destroyServer(nodeId))
+
 export function useDeleteCluster() {
   const qc = useQueryClient()
   return useMutation({

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"minikloud/internal/cloud"
 	"minikloud/internal/config"
 	"minikloud/internal/deploy"
 	"minikloud/internal/nodes"
@@ -24,13 +25,14 @@ type Server struct {
 	platform *platform.Engine
 	deploy   *deploy.Engine
 	box      *secrets.Box
+	cloud    *cloud.Provisioner
 	logger   *slog.Logger
 }
 
 // New returns the HTTP handler: JSON API under /api/, and the SPA for
 // everything else.
-func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Engine, de *deploy.Engine, box *secrets.Box, dist fs.FS, logger *slog.Logger) http.Handler {
-	s := &Server{cfg: cfg, store: st, nodes: nm, platform: pe, deploy: de, box: box, logger: logger}
+func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Engine, de *deploy.Engine, box *secrets.Box, cl *cloud.Provisioner, dist fs.FS, logger *slog.Logger) http.Handler {
+	s := &Server{cfg: cfg, store: st, nodes: nm, platform: pe, deploy: de, box: box, cloud: cl, logger: logger}
 
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/health", health)
@@ -55,6 +57,12 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("POST /api/clusters", s.requireAuth(s.createCluster))
 	api.HandleFunc("GET /api/clusters/{id}", s.requireAuth(s.getCluster))
 	api.HandleFunc("DELETE /api/clusters/{id}", s.requireAuth(s.deleteCluster))
+	api.HandleFunc("GET /api/cloud/accounts", s.requireAuth(s.listCloudAccounts))
+	api.HandleFunc("POST /api/cloud/accounts", s.requireAuth(s.createCloudAccount))
+	api.HandleFunc("DELETE /api/cloud/accounts/{id}", s.requireAuth(s.deleteCloudAccount))
+	api.HandleFunc("GET /api/cloud/accounts/{id}/options", s.requireAuth(s.cloudOptions))
+	api.HandleFunc("POST /api/clusters/{id}/provision", s.requireAuth(s.provisionServers))
+	api.HandleFunc("POST /api/nodes/{id}/destroy", s.requireAuth(s.destroyServer))
 	api.HandleFunc("GET /api/clusters/{id}/kubeconfig", s.requireAuth(s.clusterKubeconfig))
 	api.HandleFunc("GET /api/clusters/{id}/platform", s.requireAuth(s.getPlatform))
 	api.HandleFunc("PUT /api/clusters/{id}/platform/addons", s.requireAuth(s.setPlatformAddons))

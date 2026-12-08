@@ -230,6 +230,25 @@ services:
   Without minikloud, `rclone` reads them with a `crypt` remote over the bucket and folder
   (`rclone config`: type `crypt`, remote `bucket/folder`, the password, no salt).
 
+## Cloud servers
+
+A cluster's page has *Create cloud servers*. minikloud creates the servers at Hetzner Cloud with
+an API token you save once (Hetzner → Security → API tokens, read and write; a project of its own
+keeps the bill easy to read). Each server boots Ubuntu 24.04 with minikloud's SSH key from
+cloud-init, is registered as an ordinary node, and gets k3s: the first server of a cluster becomes
+its k3s server, the others join as agents.
+
+- A firewall per cluster opens SSH, 80 and 443 to the internet, and the k3s ports (6443, 10250,
+  UDP 8472) only between the cluster's own servers. It is applied by label, so a server is covered
+  from its first second.
+- The servers cost money until they are destroyed. *Destroy server* (node menu) deletes the server
+  at Hetzner and its node, and the last one takes the firewall with it. Deleting only the node record
+  is refused for a cloud server, and destroying is refused while the cluster has apps, because
+  their data lives on the servers. A server that is created and then fails to start is deleted
+  again; one that starts but fails to install stays in the list, to retry or destroy.
+- The API address can be changed with `MINIKLOUD_HETZNER_API` (for a proxy or a test double).
+- Only Hetzner is implemented; `internal/cloud` has the interface for another provider.
+
 ## Existing clusters
 
 Besides clusters it builds from SSH nodes with k3s, minikloud can use a cluster that already

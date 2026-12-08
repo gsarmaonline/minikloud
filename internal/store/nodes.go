@@ -63,6 +63,9 @@ type Node struct {
 	AuthMethod string
 	AuthSecret []byte
 
+	// Cloud is true for a server minikloud created at a cloud provider.
+	Cloud bool
+
 	ClusterID  *int64
 	K3sRole    string // "", K3sServer, K3sAgent
 	K3sStatus  string // K3sNone, K3sInstalling, ...
@@ -97,7 +100,7 @@ type NodeCheck struct {
 	CheckedAt time.Time
 }
 
-const nodeColumns = `id, name, host, port, username, host_key, status, last_error, last_checked_at, facts, created_at, cluster_id, k3s_role, k3s_status, k3s_version, auth_method, auth_secret`
+const nodeColumns = `id, name, host, port, username, host_key, status, last_error, last_checked_at, facts, created_at, cluster_id, k3s_role, k3s_status, k3s_version, auth_method, auth_secret, EXISTS(SELECT 1 FROM cloud_servers WHERE node_id = nodes.id)`
 
 func (s *Store) CreateNode(ctx context.Context, n Node) (Node, error) {
 	now := time.Now()
@@ -228,7 +231,7 @@ func scanNodes(rows *sql.Rows) ([]Node, error) {
 		var clusterID sql.NullInt64
 		if err := rows.Scan(&n.ID, &n.Name, &n.Host, &n.Port, &n.Username, &n.HostKey,
 			&n.Status, &n.LastError, &checked, &facts, &created,
-			&clusterID, &n.K3sRole, &n.K3sStatus, &n.K3sVersion, &n.AuthMethod, &n.AuthSecret); err != nil {
+			&clusterID, &n.K3sRole, &n.K3sStatus, &n.K3sVersion, &n.AuthMethod, &n.AuthSecret, &n.Cloud); err != nil {
 			return nil, err
 		}
 		if checked.Valid {

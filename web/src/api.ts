@@ -33,6 +33,14 @@ export type Node = {
   cluster_id: number | null
   k3s: { role: '' | 'server' | 'agent'; status: K3sStatus; version?: string }
   last_job_id: number | null
+  /** A server minikloud created at a cloud provider: destroy it, do not just delete it. */
+  cloud: boolean
+}
+
+export type CloudAccount = { id: number; name: string; provider: string; created_at: string }
+export type CloudOptions = {
+  locations: { name: string; description: string }[]
+  sizes: { name: string; description: string; cpus: number; memory_gb: number; disk_gb: number; arch: string; monthly_eur?: string }[]
 }
 
 export type K3sStatus = 'none' | 'installing' | 'installed' | 'failed' | 'uninstalling'
@@ -323,6 +331,14 @@ export const api = {
 
   clusters: () => request<Cluster[]>('GET', '/api/clusters'),
   cluster: (id: number) => request<ClusterDetail>('GET', `/api/clusters/${id}`),
+  cloudAccounts: () => request<CloudAccount[]>('GET', '/api/cloud/accounts'),
+  createCloudAccount: (input: { name: string; provider: string; token: string }) =>
+    request<CloudAccount>('POST', '/api/cloud/accounts', input),
+  deleteCloudAccount: (id: number) => request<void>('DELETE', `/api/cloud/accounts/${id}`),
+  cloudOptions: (id: number) => request<CloudOptions>('GET', `/api/cloud/accounts/${id}/options`),
+  provision: (clusterId: number, input: { account_id: number; count: number; size: string; location: string }) =>
+    request<Job>('POST', `/api/clusters/${clusterId}/provision`, input),
+  destroyServer: (nodeId: number) => request<void>('POST', `/api/nodes/${nodeId}/destroy`, {}),
   createCluster: (input: { name: string; kind?: Cluster['kind']; kubeconfig?: string }) =>
     request<Cluster>('POST', '/api/clusters', input),
   deleteCluster: (id: number) => request<void>('DELETE', `/api/clusters/${id}`),

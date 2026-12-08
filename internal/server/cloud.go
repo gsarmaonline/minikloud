@@ -1,0 +1,114 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	"minikloud/internal/cloud"
+	"minikloud/internal/store"
+)
+
+type cloudAccountView struct {
+	ID        int64     `json:"id"`
+	Name      string    `json:"name"`
+	Provider  string    `json:"provider"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func toCloudAccountView(a store.CloudAccount) cloudAccountView {
+	return cloudAccountView{ID: a.ID, Name: a.Name, Provider: a.Provider, CreatedAt: a.CreatedAt}
+}
+
+func (s *Server) listCloudAccounts(w http.ResponseWriter, r *http.Request) {
+	accounts, err := s.store.ListCloudAccounts(r.Context())
+	if err != nil {
+		s.internalError(w, "list cloud accounts", err)
+		return
+	}
+	out := make([]cloudAccountView, 0, len(accounts))
+	for _, a := range accounts {
+		out = append(out, toCloudAccountView(a))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// createCloudAccount saves a provider token. The token is tried against the
+// provider first, and is never returned.
+func (s *Server) createCloudAccount(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name     string `json:"name"`
+		Provider string `json:"provider"`
+		Token    string `json:"token"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	a, err := s.cloud.AddAccount(r.Context(), strings.TrimSpace(req.Name), strings.TrimSpace(req.Provider), strings.TrimSpace(req.Token))
+	if s.nodeErr(w, "create cloud account", err) {
+		return
+	}
+	writeJSON(w, http.StatusCreated, toCloudAccountView(a))
+}
+
+func (s *Server) deleteCloudAccount(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if s.nodeErr(w, "delete cloud account", s.store.DeleteCloudAccount(r.Context(), id)) {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) cloudOptions(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	opts, err := s.cloud.Options(r.Context(), id)
+	if s.nodeErr(w, "cloud options", err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, opts)
+}
+
+// provisionServers starts creating servers for a cluster. They cost money
+// from the moment they exist, so the request names everything: account,
+// count, size and place.
+func (s *Server) provisionServers(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		AccountID int64 `json:"account_id"`
+		cloud.Request
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	job, err := s.cloud.Provision(r.Context(), id, req.AccountID, req.Request)
+	if s.nodeErr(w, "provision servers", err) {
+		return
+	}
+	s.logger.Info("cloud servers requested", "cluster", id, "count", req.Count, "size", req.Size, "location", req.Location)
+	writeJSON(w, http.StatusAccepted, toJobView(job))
+}
+
+// destroyServer deletes a server minikloud created, and its node.
+func (s *Server) destroyServer(w http.ResponseWriter, r *http.Request) {
+	id, ok := nodeID(w, r)
+	if !ok {
+		return
+	}
+	if s.nodeErr(w, "destroy server", s.cloud.Destroy(r.Context(), id)) {
+		return
+	}
+	s.logger.Info("cloud server destroyed", "node", id)
+	w.WriteHeader(http.StatusNoContent)
+}
