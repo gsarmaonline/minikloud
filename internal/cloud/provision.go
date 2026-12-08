@@ -43,7 +43,7 @@ const (
 
 var (
 	accountNameRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
-	optionNameRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,31}$`)
+	optionNameRe  = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,31}$`)
 	tokenRe       = regexp.MustCompile(`^[\x21-\x7e]{8,256}$`)
 )
 
@@ -212,7 +212,7 @@ func (p *Provisioner) provision(ctx context.Context, log io.Writer, prov Provide
 		}
 		fmt.Fprintf(log, "%s is running at %s\n", name, srv.IP)
 
-		node, err := p.store.CreateNode(ctx, store.Node{Name: name, Host: srv.IP, Port: 22, Username: "root"})
+		node, err := p.store.CreateNode(ctx, store.Node{Name: name, Host: srv.IP, Port: 22, Username: prov.SSHUser()})
 		if err != nil {
 			return fmt.Errorf("register %s: %w", name, err)
 		}
@@ -220,7 +220,7 @@ func (p *Provisioner) provision(ctx context.Context, log io.Writer, prov Provide
 			_ = p.store.ForgetNode(ctx, node.ID)
 			return err
 		}
-		if err := p.store.AddCloudServer(ctx, store.CloudServer{NodeID: node.ID, AccountID: account.ID, ProviderID: srv.ID}); err != nil {
+		if err := p.store.AddCloudServer(ctx, store.CloudServer{NodeID: node.ID, AccountID: account.ID, ProviderID: srv.ID, Location: req.Location}); err != nil {
 			_ = p.store.ForgetNode(ctx, node.ID)
 			return err
 		}
@@ -229,7 +229,7 @@ func (p *Provisioner) provision(ctx context.Context, log io.Writer, prov Provide
 	}
 
 	fmt.Fprintf(log, "==> Opening the firewall between the servers\n")
-	if err := p.syncFirewall(ctx, prov, c); err != nil {
+	if err := p.syncFirewall(ctx, prov, c, req.Location); err != nil {
 		return fmt.Errorf("firewall: %w", err)
 	}
 
@@ -320,12 +320,12 @@ func (p *Provisioner) install(ctx context.Context, nodeID int64) error {
 
 // syncFirewall lets the cluster's cloud servers reach each other's k3s ports,
 // and nobody else.
-func (p *Provisioner) syncFirewall(ctx context.Context, prov Provider, c store.Cluster) error {
+func (p *Provisioner) syncFirewall(ctx context.Context, prov Provider, c store.Cluster, location string) error {
 	nodes, err := p.store.CloudNodesOf(ctx, c.ID)
 	if err != nil {
 		return err
 	}
-	f := Firewall{Cluster: c.Name,
+	f := Firewall{Cluster: c.Name, Location: location,
 		Public:  []int{22, 80, 443},
 		PeerTCP: []int{6443, 10250}, // the Kubernetes API, and the kubelet
 		PeerUDP: []int{8472},        // flannel's VXLAN between nodes
@@ -385,8 +385,8 @@ func (p *Provisioner) Destroy(ctx context.Context, nodeID int64) error {
 		// provider refuses to delete a firewall while the server it was on is
 		// still being deleted, so this tries again for a little while.
 		var ferr error
-		for i := 0; i < 12; i++ {
-			if ferr = prov.DeleteFirewall(ctx, c.Name); ferr == nil {
+		for i := 0; i < 36; i++ {
+			if ferr = prov.DeleteFirewall(ctx, c.Name, cs.Location); ferr == nil {
 				return nil
 			}
 			if sleep(ctx, p.poll) != nil {
@@ -395,7 +395,7 @@ func (p *Provisioner) Destroy(ctx context.Context, nodeID int64) error {
 		}
 		return fmt.Errorf("the server is destroyed, but its firewall minikloud-%s could not be deleted: %w", c.Name, ferr)
 	}
-	_ = p.syncFirewall(ctx, prov, c)
+	_ = p.syncFirewall(ctx, prov, c, cs.Location)
 	return nil
 }
 

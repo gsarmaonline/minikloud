@@ -232,22 +232,33 @@ services:
 
 ## Cloud servers
 
-A cluster's page has *Create cloud servers*. minikloud creates the servers at Hetzner Cloud with
-an API token you save once (Hetzner → Security → API tokens, read and write; a project of its own
-keeps the bill easy to read). Each server boots Ubuntu 24.04 with minikloud's SSH key from
-cloud-init, is registered as an ordinary node, and gets k3s: the first server of a cluster becomes
-its k3s server, the others join as agents.
+A cluster's page has *Create cloud servers*. minikloud creates the servers at a cloud provider with
+credentials you save once, boots them with minikloud's SSH key from cloud-init, registers them as
+ordinary nodes, and installs k3s: the first server of a cluster becomes its k3s server, the others
+join as agents. The login user is the image's own: `root` at Hetzner, `ubuntu` at AWS.
 
-- A firewall per cluster opens SSH, 80 and 443 to the internet, and the k3s ports (6443, 10250,
-  UDP 8472) only between the cluster's own servers. It is applied by label, so a server is covered
-  from its first second.
-- The servers cost money until they are destroyed. *Destroy server* (node menu) deletes the server
-  at Hetzner and its node, and the last one takes the firewall with it. Deleting only the node record
-  is refused for a cloud server, and destroying is refused while the cluster has apps, because
-  their data lives on the servers. A server that is created and then fails to start is deleted
-  again; one that starts but fails to install stays in the list, to retry or destroy.
-- The API address can be changed with `MINIKLOUD_HETZNER_API` (for a proxy or a test double).
-- Only Hetzner is implemented; `internal/cloud` has the interface for another provider.
+- **Hetzner Cloud.** An API token (Security → API tokens, read and write; a project of its own
+  keeps the bill easy to read). `MINIKLOUD_HETZNER_API` changes the API address.
+- **AWS (EC2).** The access key of an IAM user made for minikloud. Servers are Ubuntu 24.04 (the
+  newest Canonical image for the size's architecture) in the **default VPC** of the chosen region,
+  with a 40 GB gp3 disk, a public IPv4 address, and IMDSv2 required. The IAM user needs:
+  `ec2:RunInstances`, `DescribeInstances`, `DescribeInstanceTypes`, `DescribeImages`,
+  `DescribeRegions`, `DescribeVpcs`, `TerminateInstances`, `CreateTags`, `CreateSecurityGroup`,
+  `DeleteSecurityGroup`, `DescribeSecurityGroups`, `AuthorizeSecurityGroupIngress`,
+  `RevokeSecurityGroupIngress` and `ModifyInstanceAttribute`. A region without a default VPC is
+  refused with the command that makes one. A cluster's servers should be in one region.
+  `MINIKLOUD_AWS_ENDPOINT` changes the EC2 address (for a test double).
+- **Firewall.** One per cluster (a Hetzner firewall, an AWS security group), applied to every server
+  of the cluster. SSH, 80 and 443 are open to the internet; the k3s ports (6443, 10250, UDP 8472)
+  only between the cluster's own servers, so a node you add by hand is not let in. On AWS that is
+  the servers' public addresses (an agent joins through the server's) and the group itself
+  (node-to-node traffic uses private addresses).
+- **Cost.** The servers cost money until they are destroyed. *Destroy server* (node menu) deletes
+  the server and its node, and the last one takes the firewall with it. Deleting only the node
+  record is refused for a cloud server, and destroying is refused while the cluster has apps,
+  because their data lives on the servers. A server that is created and then fails to start is
+  deleted again; one that starts but fails to install stays in the list, to retry or destroy.
+- `internal/cloud` has the `Provider` interface for another provider.
 
 ## Existing clusters
 

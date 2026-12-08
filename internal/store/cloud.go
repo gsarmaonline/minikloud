@@ -26,6 +26,8 @@ type CloudServer struct {
 	NodeID     int64
 	AccountID  int64
 	ProviderID string
+	// Location is where the server was created.
+	Location string
 }
 
 func (s *Store) CreateCloudAccount(ctx context.Context, name, provider string, sealedToken []byte) (CloudAccount, error) {
@@ -94,8 +96,8 @@ func (s *Store) DeleteCloudAccount(ctx context.Context, id int64) error {
 // AddCloudServer records the server created for a node.
 func (s *Store) AddCloudServer(ctx context.Context, c CloudServer) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO cloud_servers (node_id, account_id, provider_id) VALUES (?, ?, ?)`,
-		c.NodeID, c.AccountID, c.ProviderID)
+		`INSERT INTO cloud_servers (node_id, account_id, provider_id, location) VALUES (?, ?, ?, ?)`,
+		c.NodeID, c.AccountID, c.ProviderID, c.Location)
 	return err
 }
 
@@ -104,8 +106,8 @@ func (s *Store) AddCloudServer(ctx context.Context, c CloudServer) error {
 func (s *Store) CloudServerOf(ctx context.Context, nodeID int64) (CloudServer, error) {
 	var c CloudServer
 	err := s.db.QueryRowContext(ctx,
-		`SELECT node_id, account_id, provider_id FROM cloud_servers WHERE node_id = ?`, nodeID).
-		Scan(&c.NodeID, &c.AccountID, &c.ProviderID)
+		`SELECT node_id, account_id, provider_id, location FROM cloud_servers WHERE node_id = ?`, nodeID).
+		Scan(&c.NodeID, &c.AccountID, &c.ProviderID, &c.Location)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CloudServer{}, ErrNotFound
 	}

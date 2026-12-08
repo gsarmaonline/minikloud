@@ -201,10 +201,10 @@ func TestHetznerClient(t *testing.T) {
 			}
 		}
 	}
-	if err := h.DeleteFirewall(ctx, "prod"); err != nil || len(f.firewalls) != 0 {
+	if err := h.DeleteFirewall(ctx, "prod", ""); err != nil || len(f.firewalls) != 0 {
 		t.Fatalf("delete firewall: %v %v", err, f.firewalls)
 	}
-	if err := h.DeleteFirewall(ctx, "prod"); err != nil {
+	if err := h.DeleteFirewall(ctx, "prod", ""); err != nil {
 		t.Fatalf("deleting a firewall that is gone: %v", err)
 	}
 
@@ -266,7 +266,8 @@ func (p *fakeProvider) SetFirewall(_ context.Context, f Firewall) error {
 	p.firewalls = append(p.firewalls, f)
 	return nil
 }
-func (p *fakeProvider) DeleteFirewall(_ context.Context, c string) error {
+func (p *fakeProvider) SSHUser() string { return "root" }
+func (p *fakeProvider) DeleteFirewall(_ context.Context, c, _ string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.firewallBusy > 0 {

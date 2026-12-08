@@ -77,6 +77,9 @@ func (h *HetznerCloud) do(ctx context.Context, method, path string, in, out any)
 	return nil
 }
 
+// SSHUser implements Provider: Hetzner's images log in as root.
+func (h *HetznerCloud) SSHUser() string { return "root" }
+
 // Check implements Provider.
 func (h *HetznerCloud) Check(ctx context.Context) error {
 	return h.do(ctx, http.MethodGet, "/locations", nil, nil)
@@ -257,7 +260,7 @@ func (h *HetznerCloud) SetFirewall(ctx context.Context, f Firewall) error {
 }
 
 // DeleteFirewall implements Provider.
-func (h *HetznerCloud) DeleteFirewall(ctx context.Context, cluster string) error {
+func (h *HetznerCloud) DeleteFirewall(ctx context.Context, cluster, _ string) error {
 	id, ok, err := h.findFirewall(ctx, cluster)
 	if err != nil || !ok {
 		return err

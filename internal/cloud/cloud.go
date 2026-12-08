@@ -11,7 +11,10 @@ import (
 )
 
 // Providers minikloud can create servers at.
-const Hetzner = "hetzner"
+const (
+	Hetzner = "hetzner"
+	AWS     = "aws"
+)
 
 // Location is a place to create servers in.
 type Location struct {
@@ -64,6 +67,8 @@ type Server struct {
 // from its first second.
 type Firewall struct {
 	Cluster string
+	// Location is where the cluster's servers are.
+	Location string
 	// Public are the TCP ports open to the internet.
 	Public []int
 	// PeerTCP and PeerUDP are open only to Peers, the cluster's own servers.
@@ -76,6 +81,9 @@ type Firewall struct {
 type Provider interface {
 	// Check proves the token works.
 	Check(ctx context.Context) error
+	// SSHUser is the user minikloud logs in as on a server it created: the
+	// image's own default user, which has the key from cloud-init and sudo.
+	SSHUser() string
 	Options(ctx context.Context) (Options, error)
 	CreateServer(ctx context.Context, s ServerSpec) (Server, error)
 	GetServer(ctx context.Context, id string) (Server, error)
@@ -83,7 +91,7 @@ type Provider interface {
 	DeleteServer(ctx context.Context, id string) error
 	// SetFirewall creates or updates the firewall of a cluster.
 	SetFirewall(ctx context.Context, f Firewall) error
-	DeleteFirewall(ctx context.Context, cluster string) error
+	DeleteFirewall(ctx context.Context, cluster, location string) error
 }
 
 // New returns the provider of a kind for a token.
@@ -93,6 +101,10 @@ func New(kind, token string) (Provider, error) {
 		// MINIKLOUD_HETZNER_API points at another address of the API, for a
 		// proxy or a test double.
 		return NewHetzner(token, os.Getenv("MINIKLOUD_HETZNER_API")), nil
+	case AWS:
+		// MINIKLOUD_AWS_ENDPOINT points the EC2 client at another address, for
+		// a test double.
+		return NewAWS(token, os.Getenv("MINIKLOUD_AWS_ENDPOINT"))
 	}
 	return nil, fmt.Errorf("unknown cloud provider %q", kind)
 }

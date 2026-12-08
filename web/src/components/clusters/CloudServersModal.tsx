@@ -1,4 +1,4 @@
-import { Alert, Button, Group, Modal, NumberInput, PasswordInput, Select, Stack, Text, TextInput } from '@mantine/core'
+import { Alert, Button, Group, Modal, NumberInput, PasswordInput, SegmentedControl, Select, Stack, Text, TextInput } from '@mantine/core'
 import { useState } from 'react'
 
 import type { Job } from '../../api'
@@ -6,26 +6,57 @@ import { useCloudAccounts, useCloudOptions, useCreateCloudAccount, useProvision 
 
 function AddAccount({ onDone }: { onDone: (id: number) => void }) {
   const create = useCreateCloudAccount()
+  const [provider, setProvider] = useState<string>('hetzner')
   const [name, setName] = useState('hetzner')
   const [token, setToken] = useState('')
+  const [keyId, setKeyId] = useState('')
+  const [secret, setSecret] = useState('')
+  const aws = provider === 'aws'
+  const credential = aws ? `${keyId.trim()}:${secret.trim()}` : token.trim()
+  const ready = name.trim() !== '' && (aws ? keyId.trim() !== '' && secret.trim() !== '' : token.trim() !== '')
   return (
     <Stack>
-      <Text size="sm">
-        minikloud creates servers with a Hetzner Cloud API token. Make one in a project of its own (Security → API
-        tokens, read &amp; write), so the servers and their bill are easy to tell apart.
-      </Text>
+      <SegmentedControl
+        fullWidth
+        data={[
+          { value: 'hetzner', label: 'Hetzner Cloud' },
+          { value: 'aws', label: 'AWS (EC2)' },
+        ]}
+        value={provider}
+        onChange={(v) => {
+          setProvider(v)
+          setName(v)
+        }}
+      />
+      {aws ? (
+        <Text size="sm">
+          Use the access key of an IAM user made for minikloud, with permission to use EC2 (run, describe and terminate
+          instances, and manage security groups) in the regions you will use. Servers are created in each region&apos;s
+          default VPC.
+        </Text>
+      ) : (
+        <Text size="sm">
+          minikloud creates servers with a Hetzner Cloud API token. Make one in a project of its own (Security → API
+          tokens, read &amp; write), so the servers and their bill are easy to tell apart.
+        </Text>
+      )}
       <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} />
-      <PasswordInput label="API token" value={token} onChange={(e) => setToken(e.currentTarget.value)} />
+      {aws ? (
+        <>
+          <TextInput label="Access key id" placeholder="AKIA…" value={keyId} onChange={(e) => setKeyId(e.currentTarget.value)} />
+          <PasswordInput label="Secret access key" value={secret} onChange={(e) => setSecret(e.currentTarget.value)} />
+        </>
+      ) : (
+        <PasswordInput label="API token" value={token} onChange={(e) => setToken(e.currentTarget.value)} />
+      )}
       <Text size="xs" c="dimmed">
-        The token is tried against Hetzner, then stored sealed. It is never shown again.
+        The credentials are tried against the provider, then stored sealed. They are never shown again.
       </Text>
       <Group justify="flex-end">
         <Button
           loading={create.isPending}
-          disabled={name.trim() === '' || token.trim() === ''}
-          onClick={() =>
-            create.mutate({ name: name.trim(), provider: 'hetzner', token: token.trim() }, { onSuccess: (a) => onDone(a.id) })
-          }
+          disabled={!ready}
+          onClick={() => create.mutate({ name: name.trim(), provider, token: credential }, { onSuccess: (a) => onDone(a.id) })}
         >
           Save account
         </Button>
@@ -62,6 +93,8 @@ export function CloudServersModal({
   const n = typeof count === 'number' ? count : 0
   const monthly = sizeInfo?.monthly_eur ? (Number(sizeInfo.monthly_eur) * n).toFixed(2) : null
   const noAccounts = accounts.data !== undefined && accounts.data.length === 0
+  const provider = accounts.data?.find((a) => String(a.id) === accountId)?.provider
+  const place = provider === 'aws' ? 'Region' : 'Location'
 
   return (
     <Modal opened={opened} onClose={onClose} title={`Create servers for ${clusterName}`} size="lg">
@@ -82,7 +115,7 @@ export function CloudServersModal({
           {options.isError && <Alert color="red">{options.error.message}</Alert>}
           <Group grow align="flex-start">
             <Select
-              label="Location"
+              label={place}
               placeholder={options.isPending && accountId ? 'Loading…' : 'Choose'}
               data={(options.data?.locations ?? []).map((l) => ({ value: l.name, label: `${l.name} — ${l.description}` }))}
               value={location}
@@ -108,12 +141,13 @@ export function CloudServersModal({
               : 'The first server becomes the cluster’s k3s server; the others join it as agents.'}{' '}
             Each is created with Ubuntu 24.04, reached over SSH with minikloud&apos;s key, and given a firewall that
             opens only SSH, 80 and 443 to the internet; k3s&apos;s own ports are open between the cluster&apos;s servers
-            only.
+            only.{provider === 'aws' && ' On AWS, each gets a 40 GB disk, and a public IPv4 address that AWS bills hourly.'}
           </Text>
-          {monthly && (
+          {size && (
             <Alert color="yellow" title="This costs money">
-              {n} × {size} is about €{monthly} a month, billed by Hetzner from the moment the servers are created, until
-              you destroy them.
+              {monthly
+                ? `${n} × ${size} is about €${monthly} a month, billed from the moment the servers are created, until you destroy them.`
+                : `${n} × ${size} is billed by the hour from the moment the servers are created, until you destroy them. Check the provider's price for this size and region.`}
             </Alert>
           )}
           <Group justify="flex-end">
