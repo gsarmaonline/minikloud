@@ -230,6 +230,24 @@ services:
   Without minikloud, `rclone` reads them with a `crypt` remote over the bucket and folder
   (`rclone config`: type `crypt`, remote `bucket/folder`, the password, no salt).
 
+## Existing clusters
+
+Besides clusters it builds from SSH nodes with k3s, minikloud can use a cluster that already
+exists (EKS, GKE, a k3s you run yourself): Clusters → Create cluster → *Existing cluster*, and
+paste its kubeconfig. The host that runs minikloud needs `kubectl`.
+
+- The kubeconfig is checked before it is saved (it must reach the cluster and be allowed to create
+  namespaces), and kept sealed. Everything must be inside the file: a path to a certificate, key or
+  token file is refused, because it would read a file of the host. A credential helper is allowed
+  only if it is `aws`, `gcloud`, `gke-gcloud-auth-plugin`, `az`, `kubelogin`, `doctl`,
+  `aws-iam-authenticator` or `kubectl-oidc_login`.
+- minikloud installs nothing on such a cluster: no platform bundle, no registry or BuildKit. Bring
+  your own ingress controller and, for HTTPS, cert-manager; name its `ClusterIssuer` under the
+  cluster's *Platform → Certificate issuer*.
+- Apps deploy from images, with databases, backups (also offsite), pods and logs, releases and
+  rollback, the deploy webhook and alerts. Building from Git needs minikloud's own registry, so it is
+  refused there. Deleting the cluster in minikloud only forgets the kubeconfig.
+
 ## Testing against a real SSH server
 
 `go test ./...` uses an in-process fake SSH server. `internal/nodes/e2e_test.go` also checks

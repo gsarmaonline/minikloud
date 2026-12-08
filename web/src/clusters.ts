@@ -45,7 +45,8 @@ function useInvalidating<A, R>(fn: (a: A) => Promise<R>) {
   })
 }
 
-export const useCreateCluster = () => useInvalidating((name: string) => api.createCluster(name))
+export const useCreateCluster = () =>
+  useInvalidating((input: Parameters<typeof api.createCluster>[0]) => api.createCluster(input))
 export function useDeleteCluster() {
   const qc = useQueryClient()
   return useMutation({
@@ -132,6 +133,15 @@ export function useSetOffsite(clusterId: number) {
     mutationFn: (input: Partial<OffsiteInput>) => api.setOffsite(clusterId, input),
     onError: notifyError,
     onSuccess: (t) => qc.setQueryData(['clusters', clusterId, 'offsite'], t),
+  })
+}
+
+export function useSetIssuer(clusterId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (issuer: string) => api.setIssuer(clusterId, issuer),
+    onError: notifyError,
+    onSuccess: (p) => qc.setQueryData(['clusters', clusterId, 'platform'], p),
   })
 }
 

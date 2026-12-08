@@ -292,7 +292,11 @@ export function ClusterDetailPage() {
     modals.openConfirmModal({
       title: `Delete cluster ${cluster.name}?`,
       children: (
-        <Text size="sm">Its nodes stay in minikloud and are no longer in any cluster.</Text>
+        <Text size="sm">
+          {cluster.kind === 'kubeconfig'
+            ? 'minikloud forgets the kubeconfig. The cluster itself is not touched.'
+            : 'Its nodes stay in minikloud and are no longer in any cluster.'}
+        </Text>
       ),
       labels: { confirm: 'Delete', cancel: 'Cancel' },
       confirmProps: { color: 'red' },
@@ -312,19 +316,23 @@ export function ClusterDetailPage() {
         <div>
           <Title order={2}>{cluster.name}</Title>
           <Text c="dimmed">
-            {cluster.servers} server · {cluster.agents} {cluster.agents === 1 ? 'agent' : 'agents'}
+            {cluster.kind === 'kubeconfig'
+              ? 'An existing cluster, connected with a kubeconfig'
+              : `${cluster.servers} server · ${cluster.agents} ${cluster.agents === 1 ? 'agent' : 'agents'}`}
           </Text>
         </div>
         <Group>
-          <Button
-            component="a"
-            href={api.kubeconfigUrl(cluster.id)}
-            variant="default"
-            leftSection={<IconDownload size={16} />}
-            disabled={!cluster.has_kubeconfig}
-          >
-            kubeconfig
-          </Button>
+          {cluster.kind === 'k3s' && (
+            <Button
+              component="a"
+              href={api.kubeconfigUrl(cluster.id)}
+              variant="default"
+              leftSection={<IconDownload size={16} />}
+              disabled={!cluster.has_kubeconfig}
+            >
+              kubeconfig
+            </Button>
+          )}
           <Tooltip label="Uninstall k3s from every node first" disabled={!hasK3s} withArrow>
             <Button
               color="red"
@@ -345,6 +353,7 @@ export function ClusterDetailPage() {
         </Alert>
       )}
 
+      {cluster.capabilities.nodes && (
       <Card withBorder padding={0}>
         <Group justify="space-between" p="md">
           <Text fw={600}>Nodes</Text>
@@ -384,6 +393,7 @@ export function ClusterDetailPage() {
           </Table.ScrollContainer>
         )}
       </Card>
+      )}
 
       <PlatformCard
         clusterId={cluster.id}

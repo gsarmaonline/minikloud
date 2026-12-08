@@ -35,7 +35,7 @@ func newTestServer(t *testing.T, dist fstest.MapFS) (http.Handler, *store.Store)
 		t.Fatal(err)
 	}
 	nm := nodes.NewManager(st, signer, box, logger)
-	h := New(config.Config{}, st, nm, platform.NewEngine(st, nm, logger), deploy.NewEngine(st, nm, box, logger), dist, logger)
+	h := New(config.Config{}, st, nm, platform.NewEngine(st, nm, logger), deploy.NewEngine(st, nm, box, logger), box, dist, logger)
 	return h, st
 }
 

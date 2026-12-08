@@ -32,6 +32,7 @@ import {
   useTestAlerts,
   useTestOffsite,
   useSetPlatformAddons,
+  useSetIssuer,
   useSetTLS,
 } from '../../clusters'
 
@@ -359,6 +360,54 @@ function OffsiteSection({ clusterId }: { clusterId: number }) {
   )
 }
 
+// A cluster minikloud did not install has no bundle: its ingress and
+// cert-manager are the owner's. What minikloud still needs from it is an issuer
+// to ask for certificates, and the settings that live in minikloud itself.
+function UnmanagedPlatform({ clusterId, issuer }: { clusterId: number; issuer: string }) {
+  const set = useSetIssuer(clusterId)
+  const [draft, setDraft] = useState<string | null>(null)
+  const value = draft ?? issuer
+  return (
+    <Card withBorder padding={0}>
+      <Stack gap="xs" p="md">
+        <div>
+          <Group gap="xs">
+            <Text fw={600}>Platform</Text>
+            <Badge variant="light" color="gray">
+              managed by you
+            </Badge>
+          </Group>
+          <Text size="sm" c="dimmed">
+            minikloud did not install this cluster and applies no platform bundle to it. Bring your own ingress
+            controller and, for HTTPS, cert-manager. Apps deploy from images (building from Git needs minikloud&apos;s
+            registry and BuildKit, which only its own clusters have).
+          </Text>
+        </div>
+        <Group align="flex-end" gap="md">
+          <TextInput
+            label="Certificate issuer"
+            description="Name of a cert-manager ClusterIssuer on the cluster. Empty serves apps over HTTP."
+            placeholder="letsencrypt-prod"
+            w={380}
+            value={value}
+            onChange={(e) => setDraft(e.currentTarget.value)}
+          />
+          <Button
+            size="xs"
+            disabled={draft === null || draft.trim() === issuer}
+            loading={set.isPending}
+            onClick={() => set.mutate(value.trim(), { onSuccess: () => setDraft(null) })}
+          >
+            Save
+          </Button>
+        </Group>
+      </Stack>
+      <OffsiteSection clusterId={clusterId} />
+      <AlertsSection clusterId={clusterId} />
+    </Card>
+  )
+}
+
 export function PlatformCard({
   clusterId,
   clusterName,
@@ -380,6 +429,7 @@ export function PlatformCard({
     )
   }
   if (isError) return <Alert color="red">{error.message}</Alert>
+  if (!p.managed) return <UnmanagedPlatform clusterId={clusterId} issuer={p.issuer ?? ''} />
 
   const running = p.last_job?.status === 'running'
   const addons = p.components.filter((c) => c.optional && c.enabled).map((c) => c.name)

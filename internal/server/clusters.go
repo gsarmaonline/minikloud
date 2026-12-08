@@ -8,17 +8,25 @@ import (
 	"strings"
 	"time"
 
+	"minikloud/internal/backend"
 	"minikloud/internal/nodes"
 	"minikloud/internal/store"
 )
 
 type clusterView struct {
-	ID            int64     `json:"id"`
-	Name          string    `json:"name"`
-	ServerNodeID  *int64    `json:"server_node_id"`
-	HasKubeconfig bool      `json:"has_kubeconfig"`
-	CreatedAt     time.Time `json:"created_at"`
-	NodeCount     int       `json:"node_count"`
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	// Kind is how the cluster is reached: "k3s" (built by minikloud from SSH
+	// nodes) or "kubeconfig" (an existing cluster).
+	Kind string `json:"kind"`
+	// Issuer is the cert-manager ClusterIssuer of a kubeconfig cluster.
+	Issuer string `json:"issuer,omitempty"`
+	// Capabilities say what minikloud can do for this kind of cluster.
+	Capabilities  backend.Capabilities `json:"capabilities"`
+	ServerNodeID  *int64               `json:"server_node_id"`
+	HasKubeconfig bool                 `json:"has_kubeconfig"`
+	CreatedAt     time.Time            `json:"created_at"`
+	NodeCount     int                  `json:"node_count"`
 	// Nodes with k3s installed, by role.
 	Servers int `json:"servers"`
 	Agents  int `json:"agents"`
@@ -50,8 +58,8 @@ func toJobView(j store.Job) jobView {
 }
 
 func toClusterView(c store.Cluster, all []store.Node) clusterView {
-	v := clusterView{ID: c.ID, Name: c.Name, ServerNodeID: c.ServerNodeID,
-		HasKubeconfig: c.Kubeconfig != "", CreatedAt: c.CreatedAt}
+	v := clusterView{ID: c.ID, Name: c.Name, Kind: c.Kind, Issuer: c.Issuer, Capabilities: backend.CapabilitiesOf(c.Kind),
+		ServerNodeID: c.ServerNodeID, HasKubeconfig: c.Kubeconfig != "", CreatedAt: c.CreatedAt}
 	for _, n := range all {
 		if n.ClusterID == nil || *n.ClusterID != c.ID {
 			continue
@@ -90,14 +98,27 @@ func (s *Server) listClusters(w http.ResponseWriter, r *http.Request) {
 func (s *Server) createCluster(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name string `json:"name"`
+		// Kind is "k3s" (the default) or "kubeconfig", which registers an
+		// existing cluster with the Kubeconfig it comes with.
+		Kind       string `json:"kind"`
+		Kubeconfig string `json:"kubeconfig"`
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<17)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 	req.Name = strings.TrimSpace(req.Name)
 	if !nodeNameRe.MatchString(req.Name) {
 		writeError(w, http.StatusBadRequest, "name must be 1-63 lowercase letters, digits, or hyphens")
+		return
+	}
+	switch req.Kind {
+	case "", store.KindK3s:
+	case store.KindKubeconfig:
+		s.createKubeconfigCluster(w, r, req.Name, req.Kubeconfig)
+		return
+	default:
+		writeError(w, http.StatusBadRequest, `the kind of a cluster is "k3s" or "kubeconfig"`)
 		return
 	}
 	token, err := nodes.NewClusterToken()
@@ -114,6 +135,38 @@ func (s *Server) createCluster(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "create cluster", err)
 		return
 	}
+	writeJSON(w, http.StatusCreated, toClusterView(c, nil))
+}
+
+// createKubeconfigCluster registers an existing cluster. The kubeconfig is
+// tried before anything is stored, so a wrong one is refused with the reason.
+func (s *Server) createKubeconfigCluster(w http.ResponseWriter, r *http.Request, name, kubeconfig string) {
+	if err := backend.ValidateKubeconfig(kubeconfig); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	summary, err := backend.Check(ctx, kubeconfig)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "could not use this kubeconfig: "+err.Error())
+		return
+	}
+	sealed, err := backend.SealKubeconfig(s.box, kubeconfig)
+	if err != nil {
+		s.internalError(w, "seal kubeconfig", err)
+		return
+	}
+	c, err := s.store.CreateKubeconfigCluster(r.Context(), name, sealed)
+	if errors.Is(err, store.ErrConflict) {
+		writeError(w, http.StatusConflict, "a cluster with this name already exists")
+		return
+	}
+	if err != nil {
+		s.internalError(w, "create cluster", err)
+		return
+	}
+	s.logger.Info("kubeconfig cluster registered", "cluster", c.Name, "summary", summary)
 	writeJSON(w, http.StatusCreated, toClusterView(c, nil))
 }
 
@@ -148,7 +201,7 @@ func (s *Server) getCluster(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if server, err := s.nodes.ServerNode(r.Context(), c); err == nil && server.K3sStatus == store.K3sInstalled {
+	if server, err := s.nodes.ServerNode(r.Context(), c); err == nil && c.Kind == store.KindK3s && server.K3sStatus == store.K3sInstalled {
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
 		k8s, err := s.nodes.ClusterNodes(ctx, server)
@@ -179,6 +232,10 @@ func (s *Server) clusterKubeconfig(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := s.store.Cluster(r.Context(), id)
 	if s.nodeErr(w, "get cluster", err) {
+		return
+	}
+	if c.Kind == store.KindKubeconfig {
+		writeError(w, http.StatusNotFound, "this cluster came with its own kubeconfig, which minikloud keeps sealed and does not hand out")
 		return
 	}
 	if c.Kubeconfig == "" {

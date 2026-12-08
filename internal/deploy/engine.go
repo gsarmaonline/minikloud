@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"minikloud/internal/backend"
 	"minikloud/internal/kube"
 	"minikloud/internal/secrets"
 	"minikloud/internal/spec"
@@ -200,11 +201,12 @@ func (e *Engine) deploy(ctx context.Context, appID int64, trigger string, overri
 	if err != nil {
 		return store.Job{}, err
 	}
-	opts := Options{TLS: cluster.ACMEEmail != ""}
+	caps := backend.CapabilitiesOf(cluster.Kind)
+	opts := OptionsFor(cluster)
 	if opts.Offsite, err = e.offsiteOf(cluster); err != nil {
 		return store.Job{}, err
 	}
-	if opts.TLS {
+	if opts.TLS && caps.Platform {
 		// A certificate request that names a missing issuer never completes.
 		installed, err := e.store.ClusterComponents(ctx, cluster.ID)
 		if err != nil {
@@ -217,6 +219,9 @@ func (e *Engine) deploy(ctx context.Context, appID int64, trigger string, overri
 	built, steps, err := planBuilds(s, buildTag(time.Now()))
 	if err != nil {
 		return store.Job{}, err
+	}
+	if len(steps) > 0 && !caps.Builds {
+		return store.Job{}, &store.Precondition{Msg: "this app builds from Git, and minikloud has no registry or BuildKit on a cluster it does not install: use an image from a registry instead"}
 	}
 	if len(steps) > 0 {
 		installed, err := e.store.ClusterComponents(ctx, cluster.ID)

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"minikloud/internal/backend"
 	"minikloud/internal/store"
 )
 
@@ -33,6 +34,14 @@ func NewEngine(st *store.Store, runner Runner, logger *slog.Logger) *Engine {
 	return &Engine{store: st, runner: runner, bundle: Current, logger: logger}
 }
 
+// managed refuses a cluster whose platform minikloud does not manage.
+func managed(c store.Cluster) error {
+	if !backend.CapabilitiesOf(c.Kind).Platform {
+		return &store.Precondition{Msg: "minikloud does not manage the platform of a cluster it did not install: bring your own ingress controller and cert-manager"}
+	}
+	return nil
+}
+
 // Bundle returns the bundle the engine applies.
 func (e *Engine) Bundle() Bundle { return e.bundle }
 
@@ -40,6 +49,9 @@ func (e *Engine) Bundle() Bundle { return e.bundle }
 func (e *Engine) Plan(ctx context.Context, clusterID int64) (Plan, error) {
 	c, err := e.store.Cluster(ctx, clusterID)
 	if err != nil {
+		return Plan{}, err
+	}
+	if err := managed(c); err != nil {
 		return Plan{}, err
 	}
 	addons, err := e.store.ClusterAddons(ctx, clusterID)
@@ -56,6 +68,13 @@ func (e *Engine) Plan(ctx context.Context, clusterID int64) (Plan, error) {
 // SetAddons chooses the optional components of a cluster. It changes the
 // desired state only; Apply makes the cluster match it.
 func (e *Engine) SetAddons(ctx context.Context, clusterID int64, names []string) error {
+	c, err := e.store.Cluster(ctx, clusterID)
+	if err != nil {
+		return err
+	}
+	if err := managed(c); err != nil {
+		return err
+	}
 	var clean []string
 	for _, name := range names {
 		c, ok := e.bundle.Lookup(name)

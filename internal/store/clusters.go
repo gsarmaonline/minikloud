@@ -29,12 +29,29 @@ type Cluster struct {
 	Offsite []byte
 	// AlertURL is the sealed webhook alerts are sent to; empty when off.
 	AlertURL []byte
+	// Issuer is the ClusterIssuer a kubeconfig cluster requests certificates
+	// from; empty means no TLS. A k3s cluster uses ACMEEmail and the issuer
+	// minikloud installs.
+	Issuer string
+}
+
+// Reachable is true once minikloud has a way to run commands on the cluster.
+func (c Cluster) Reachable() bool {
+	switch c.Kind {
+	case KindKubeconfig:
+		return c.Kubeconfig != ""
+	default:
+		return c.ServerNodeID != nil
+	}
 }
 
 // Cluster kinds.
 const (
 	// KindK3s is a cluster minikloud builds: k3s on SSH nodes.
 	KindK3s = "k3s"
+	// KindKubeconfig is a cluster that already exists, reached with a
+	// kubeconfig. minikloud installs nothing on it and manages no nodes.
+	KindKubeconfig = "kubeconfig"
 )
 
 // Job statuses.
@@ -69,13 +86,13 @@ type Precondition struct{ Msg string }
 
 func (p *Precondition) Error() string { return p.Msg }
 
-const clusterColumns = `id, name, kind, token, kubeconfig, server_node_id, created_at, platform_bundle, acme_email, acme_staging, offsite, alert_url`
+const clusterColumns = `id, name, kind, token, kubeconfig, server_node_id, created_at, platform_bundle, acme_email, acme_staging, offsite, alert_url, issuer`
 
 func scanCluster(row interface{ Scan(...any) error }) (Cluster, error) {
 	var c Cluster
 	var server sql.NullInt64
 	var created, staging int64
-	if err := row.Scan(&c.ID, &c.Name, &c.Kind, &c.Token, &c.Kubeconfig, &server, &created, &c.PlatformBundle, &c.ACMEEmail, &staging, &c.Offsite, &c.AlertURL); err != nil {
+	if err := row.Scan(&c.ID, &c.Name, &c.Kind, &c.Token, &c.Kubeconfig, &server, &created, &c.PlatformBundle, &c.ACMEEmail, &staging, &c.Offsite, &c.AlertURL, &c.Issuer); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Cluster{}, ErrNotFound
 		}
@@ -103,6 +120,31 @@ func (s *Store) CreateCluster(ctx context.Context, name, token string) (Cluster,
 		return Cluster{}, err
 	}
 	return s.Cluster(ctx, id)
+}
+
+// CreateKubeconfigCluster registers a cluster that exists. The kubeconfig is
+// sealed by the caller.
+func (s *Store) CreateKubeconfigCluster(ctx context.Context, name, sealedKubeconfig string) (Cluster, error) {
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO clusters (name, kind, token, kubeconfig, created_at) VALUES (?, ?, '', ?, ?)`,
+		name, KindKubeconfig, sealedKubeconfig, time.Now().Unix())
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return Cluster{}, ErrConflict
+		}
+		return Cluster{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return Cluster{}, err
+	}
+	return s.Cluster(ctx, id)
+}
+
+// SetClusterIssuer sets the ClusterIssuer of a kubeconfig cluster.
+func (s *Store) SetClusterIssuer(ctx context.Context, clusterID int64, issuer string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE clusters SET issuer = ? WHERE id = ?`, issuer, clusterID)
+	return affected(res, err)
 }
 
 func (s *Store) Cluster(ctx context.Context, id int64) (Cluster, error) {
@@ -182,8 +224,12 @@ func (s *Store) SetNodeCluster(ctx context.Context, nodeID int64, clusterID *int
 		return &Precondition{"uninstall k3s from this node before moving it to another cluster"}
 	}
 	if clusterID != nil {
-		if _, err := scanCluster(tx.QueryRowContext(ctx, `SELECT `+clusterColumns+` FROM clusters WHERE id = ?`, *clusterID)); err != nil {
+		c, err := scanCluster(tx.QueryRowContext(ctx, `SELECT `+clusterColumns+` FROM clusters WHERE id = ?`, *clusterID))
+		if err != nil {
 			return err
+		}
+		if c.Kind != KindK3s {
+			return &Precondition{"this cluster already exists and has no nodes of minikloud's: a machine can only join a cluster that minikloud builds"}
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET cluster_id = ? WHERE id = ?`, clusterID, nodeID); err != nil {

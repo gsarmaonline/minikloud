@@ -20,6 +20,29 @@ function healthBadge(h: ComponentHealth | undefined, installed: boolean) {
 }
 
 function ClusterPlatform({ cluster }: { cluster: Cluster }) {
+  if (!cluster.capabilities.platform) {
+    return (
+      <Card withBorder>
+        <Group justify="space-between">
+          <div>
+            <Text fw={600} component={Link} to={`/clusters/${cluster.id}`} c="inherit">
+              {cluster.name}
+            </Text>
+            <Text size="sm" c="dimmed">
+              An existing cluster: its platform is managed by you.
+            </Text>
+          </div>
+          <Button component={Link} to={`/clusters/${cluster.id}`} variant="default" size="xs">
+            Settings
+          </Button>
+        </Group>
+      </Card>
+    )
+  }
+  return <ManagedPlatform cluster={cluster} />
+}
+
+function ManagedPlatform({ cluster }: { cluster: Cluster }) {
   const ready = cluster.servers > 0
   const platform = usePlatform(cluster.id)
   const health = usePlatformHealth(cluster.id, ready && (platform.data?.applied ?? '') !== '')

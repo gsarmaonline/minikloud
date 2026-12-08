@@ -6,9 +6,11 @@ import {
   Group,
   Loader,
   Modal,
+  SegmentedControl,
   SimpleGrid,
   Stack,
   Text,
+  Textarea,
   TextInput,
   Title,
 } from '@mantine/core'
@@ -24,8 +26,10 @@ function CreateClusterModal({ opened, onClose }: { opened: boolean; onClose: () 
   const navigate = useNavigate()
   const form = useForm({
     mode: 'uncontrolled',
-    initialValues: { name: '' },
+    initialValues: { name: '', kind: 'k3s' as 'k3s' | 'kubeconfig', kubeconfig: '' },
     validate: {
+      kubeconfig: (v, values) =>
+        values.kind === 'kubeconfig' && v.trim() === '' ? 'Paste the kubeconfig of the cluster' : null,
       name: (v) =>
         /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(v.trim())
           ? null
@@ -39,8 +43,8 @@ function CreateClusterModal({ opened, onClose }: { opened: boolean; onClose: () 
   return (
     <Modal opened={opened} onClose={close} title="Create cluster">
       <form
-        onSubmit={form.onSubmit(({ name }) =>
-          create.mutate(name.trim(), {
+        onSubmit={form.onSubmit(({ name, kind, kubeconfig }) =>
+          create.mutate({ name: name.trim(), kind, kubeconfig: kind === 'kubeconfig' ? kubeconfig : undefined }, {
             onSuccess: (c) => {
               close()
               navigate(`/clusters/${c.id}`)
@@ -49,6 +53,15 @@ function CreateClusterModal({ opened, onClose }: { opened: boolean; onClose: () 
         )}
       >
         <Stack>
+          <SegmentedControl
+            fullWidth
+            data={[
+              { value: 'k3s', label: 'Build with k3s' },
+              { value: 'kubeconfig', label: 'Existing cluster' },
+            ]}
+            value={form.getValues().kind}
+            onChange={(v) => form.setFieldValue('kind', v as 'k3s' | 'kubeconfig')}
+          />
           <TextInput
             label="Name"
             placeholder="production"
@@ -56,10 +69,30 @@ function CreateClusterModal({ opened, onClose }: { opened: boolean; onClose: () 
             key={form.key('name')}
             {...form.getInputProps('name')}
           />
-          <Text size="xs" c="dimmed">
-            Next, add nodes to the cluster. The first node you install k3s on becomes the
-            server; the others join it as agents.
-          </Text>
+          {form.getValues().kind === 'k3s' ? (
+            <Text size="xs" c="dimmed">
+              Next, add nodes to the cluster. The first node you install k3s on becomes the
+              server; the others join it as agents.
+            </Text>
+          ) : (
+            <>
+              <Textarea
+                label="Kubeconfig"
+                description="Cluster admin access. Everything must be inside the file: certificates and tokens inline, or an aws, gcloud or az credential helper."
+                placeholder="apiVersion: v1&#10;kind: Config&#10;..."
+                autosize
+                minRows={6}
+                maxRows={12}
+                styles={{ input: { fontFamily: 'monospace', fontSize: 12 } }}
+                key={form.key('kubeconfig')}
+                {...form.getInputProps('kubeconfig')}
+              />
+              <Text size="xs" c="dimmed">
+                minikloud tries it before saving, keeps it sealed, and runs kubectl against it from the host
+                it runs on, which needs kubectl installed.
+              </Text>
+            </>
+          )}
           <Group justify="flex-end">
             <Button variant="default" onClick={close}>
               Cancel
@@ -83,7 +116,9 @@ export function ClustersPage() {
       <Group justify="space-between">
         <div>
           <Title order={2}>Clusters</Title>
-          <Text c="dimmed">k3s clusters. Each node belongs to at most one cluster.</Text>
+          <Text c="dimmed">
+            Clusters minikloud builds from your servers with k3s, and existing ones you connect with a kubeconfig.
+          </Text>
         </div>
         <Button leftSection={<IconPlus size={16} />} onClick={modal.open}>
           Create cluster
@@ -121,7 +156,11 @@ export function ClustersPage() {
                 <IconTopologyStar3 size={20} stroke={1.5} />
                 <Text fw={600}>{c.name}</Text>
               </Group>
-              {c.servers > 0 ? (
+              {c.kind === 'kubeconfig' ? (
+                <Badge color="blue" variant="light">
+                  existing
+                </Badge>
+              ) : c.servers > 0 ? (
                 <Badge color="green" variant="light">
                   running
                 </Badge>
@@ -132,8 +171,9 @@ export function ClustersPage() {
               )}
             </Group>
             <Text size="sm" c="dimmed">
-              {c.node_count} {c.node_count === 1 ? 'node' : 'nodes'} · {c.servers} server ·{' '}
-              {c.agents} {c.agents === 1 ? 'agent' : 'agents'}
+              {c.kind === 'kubeconfig'
+                ? 'Connected with a kubeconfig'
+                : `${c.node_count} ${c.node_count === 1 ? 'node' : 'nodes'} · ${c.servers} server · ${c.agents} ${c.agents === 1 ? 'agent' : 'agents'}`}
             </Text>
           </Card>
         ))}

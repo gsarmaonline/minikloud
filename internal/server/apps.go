@@ -114,7 +114,8 @@ func (s *Server) appView(ctx context.Context, a store.App, detail bool) (appView
 		return appView{}, err
 	}
 	v.Spec = string(text)
-	tls := c.ACMEEmail != ""
+	opts := deploy.OptionsFor(c)
+	tls := opts.TLS
 	v.URLs = []string{}
 	for _, name := range sortedNames(sp.Services) {
 		for _, d := range sp.Services[name].Domains {
@@ -125,7 +126,7 @@ func (s *Server) appView(ctx context.Context, a store.App, detail bool) (appView
 			}
 		}
 	}
-	if _, err := deploy.RenderWith(sp, deploy.Options{TLS: tls}); err != nil {
+	if _, err := deploy.RenderWith(sp, opts); err != nil {
 		v.Problem = err.Error()
 	}
 	id, err := s.store.LatestAppJobID(ctx, a.ID)

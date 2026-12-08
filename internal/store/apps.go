@@ -170,18 +170,24 @@ func (s *Store) startAppJob(ctx context.Context, appID int64, kind string, deplo
 	if err != nil {
 		return Job{}, err
 	}
-	if c.ServerNodeID == nil {
-		return Job{}, &Precondition{Msg: "install k3s on a node of this cluster first"}
-	}
-	var status string
-	if err := tx.QueryRowContext(ctx, `SELECT k3s_status FROM nodes WHERE id = ?`, *c.ServerNodeID).Scan(&status); err != nil {
-		return Job{}, err
-	}
-	if status != K3sInstalled {
-		return Job{}, &Precondition{Msg: "the k3s server of this cluster is not installed and healthy"}
-	}
-	if c.PlatformBundle == "" {
-		return Job{}, &Precondition{Msg: "apply the platform to this cluster first"}
+	// A cluster of minikloud's own needs its k3s server and its platform; one
+	// that exists already needs only to be reachable.
+	if c.Kind == KindK3s {
+		if c.ServerNodeID == nil {
+			return Job{}, &Precondition{Msg: "install k3s on a node of this cluster first"}
+		}
+		var status string
+		if err := tx.QueryRowContext(ctx, `SELECT k3s_status FROM nodes WHERE id = ?`, *c.ServerNodeID).Scan(&status); err != nil {
+			return Job{}, err
+		}
+		if status != K3sInstalled {
+			return Job{}, &Precondition{Msg: "the k3s server of this cluster is not installed and healthy"}
+		}
+		if c.PlatformBundle == "" {
+			return Job{}, &Precondition{Msg: "apply the platform to this cluster first"}
+		}
+	} else if !c.Reachable() {
+		return Job{}, &Precondition{Msg: "this cluster has no kubeconfig"}
 	}
 	var running int
 	if err := tx.QueryRowContext(ctx,

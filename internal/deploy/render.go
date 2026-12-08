@@ -12,6 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"minikloud/internal/spec"
+	"minikloud/internal/store"
 )
 
 const (
@@ -67,6 +68,9 @@ type Options struct {
 	// TLS asks for a certificate for every domain, from the cluster's
 	// letsencrypt issuer.
 	TLS bool
+	// Issuer is the ClusterIssuer certificates are requested from; empty means
+	// the one the platform installs.
+	Issuer string
 	// Offsite copies every backup to a bucket. Nil keeps backups on the cluster.
 	Offsite *Offsite
 }
@@ -79,6 +83,16 @@ const offsiteSecret = "minikloud-offsite"
 
 // IssuerName is the cert-manager ClusterIssuer the platform installs.
 const IssuerName = "letsencrypt"
+
+// OptionsFor returns the TLS settings of a cluster. A k3s cluster gets
+// certificates when it has a contact email, from the issuer minikloud
+// installs; a kubeconfig cluster, when it names an issuer of its own.
+func OptionsFor(c store.Cluster) Options {
+	if c.Kind == store.KindKubeconfig {
+		return Options{TLS: c.Issuer != "", Issuer: c.Issuer}
+	}
+	return Options{TLS: c.ACMEEmail != ""}
+}
 
 // RenderWith is Render for a cluster with its own settings.
 func RenderWith(s spec.Spec, opts Options) (Plan, error) {
@@ -112,7 +126,7 @@ func RenderWith(s spec.Spec, opts Options) (Plan, error) {
 		}
 	}
 
-	r := &renderer{s: s, ns: Namespace(s.Name), keep: map[string][]string{}, tls: opts.TLS, offsite: opts.Offsite}
+	r := &renderer{s: s, ns: Namespace(s.Name), keep: map[string][]string{}, tls: opts.TLS, issuer: opts.Issuer, offsite: opts.Offsite}
 	var base []obj
 	base = append(base, obj{
 		"apiVersion": "v1", "kind": "Namespace",
@@ -215,6 +229,7 @@ type renderer struct {
 	appConfig bool
 	appSecret bool
 	tls       bool
+	issuer    string
 	offsite   *Offsite
 }
 
@@ -601,7 +616,11 @@ func (r *renderer) ingress(name string, svc spec.Service) obj {
 	meta := r.meta(name, roleProcess, map[string]string{labelProcess: name})
 	spec0 := obj{"rules": rules}
 	if r.tls {
-		meta["annotations"] = obj{"cert-manager.io/cluster-issuer": IssuerName}
+		issuer := r.issuer
+		if issuer == "" {
+			issuer = IssuerName
+		}
+		meta["annotations"] = obj{"cert-manager.io/cluster-issuer": issuer}
 		spec0["tls"] = []obj{{"hosts": svc.Domains, "secretName": name + "-tls"}}
 	}
 	return obj{"apiVersion": "networking.k8s.io/v1", "kind": "Ingress", "metadata": meta, "spec": spec0}

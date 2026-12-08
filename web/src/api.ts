@@ -40,6 +40,12 @@ export type K3sStatus = 'none' | 'installing' | 'installed' | 'failed' | 'uninst
 export type Cluster = {
   id: number
   name: string
+  /** "k3s": built by minikloud from SSH nodes. "kubeconfig": an existing cluster. */
+  kind: 'k3s' | 'kubeconfig'
+  /** The cert-manager ClusterIssuer of a kubeconfig cluster; empty means HTTP. */
+  issuer?: string
+  /** What minikloud can do for this kind of cluster. */
+  capabilities: { nodes: boolean; platform: boolean; builds: boolean }
   server_node_id: number | null
   has_kubeconfig: boolean
   created_at: string
@@ -103,6 +109,9 @@ export type Platform = {
   /** Let's Encrypt contact; empty means apps are served over HTTP only. */
   acme_email: string
   acme_staging: boolean
+  /** False for a cluster minikloud did not install: no bundle is applied there. */
+  managed: boolean
+  issuer?: string
 }
 
 export type Workload = {
@@ -314,7 +323,8 @@ export const api = {
 
   clusters: () => request<Cluster[]>('GET', '/api/clusters'),
   cluster: (id: number) => request<ClusterDetail>('GET', `/api/clusters/${id}`),
-  createCluster: (name: string) => request<Cluster>('POST', '/api/clusters', { name }),
+  createCluster: (input: { name: string; kind?: Cluster['kind']; kubeconfig?: string }) =>
+    request<Cluster>('POST', '/api/clusters', input),
   deleteCluster: (id: number) => request<void>('DELETE', `/api/clusters/${id}`),
   kubeconfigUrl: (id: number) => `/api/clusters/${id}/kubeconfig`,
 
@@ -336,6 +346,8 @@ export const api = {
     request<OffsiteTarget>('PUT', `/api/clusters/${clusterId}/offsite`, input),
   setTLS: (clusterId: number, email: string, staging: boolean) =>
     request<Platform>('PUT', `/api/clusters/${clusterId}/tls`, { email, staging }),
+  setIssuer: (clusterId: number, issuer: string) =>
+    request<Platform>('PUT', `/api/clusters/${clusterId}/tls`, { issuer }),
   platformHealth: (clusterId: number) =>
     request<PlatformHealth>('GET', `/api/clusters/${clusterId}/platform/health`),
 

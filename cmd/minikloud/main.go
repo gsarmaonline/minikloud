@@ -64,7 +64,10 @@ func run(logger *slog.Logger) error {
 	}
 	nm := nodes.NewManager(st, signer, box, logger)
 	// Every cluster is reached through the backend of its kind.
-	runner := backend.NewRouter(st, nm, map[string]backend.Runner{store.KindK3s: nm})
+	runner := backend.NewRouter(st, nm, map[string]backend.Runner{
+		store.KindK3s:        nm,
+		store.KindKubeconfig: backend.NewKubeconfig(st, box),
+	})
 	logger.Info("ssh identity", "fingerprint", nm.Fingerprint(), "path", cfg.SSHKeyPath())
 
 	if err := st.FailInterruptedJobs(ctx); err != nil {
@@ -81,7 +84,7 @@ func run(logger *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           server.New(cfg, st, nm, platform.NewEngine(st, runner, logger), de, web.Dist(), logger),
+		Handler:           server.New(cfg, st, nm, platform.NewEngine(st, runner, logger), de, box, web.Dist(), logger),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ln, err := net.Listen("tcp", cfg.Addr)

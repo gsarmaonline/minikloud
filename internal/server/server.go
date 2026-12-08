@@ -13,6 +13,7 @@ import (
 	"minikloud/internal/deploy"
 	"minikloud/internal/nodes"
 	"minikloud/internal/platform"
+	"minikloud/internal/secrets"
 	"minikloud/internal/store"
 )
 
@@ -22,13 +23,14 @@ type Server struct {
 	nodes    *nodes.Manager
 	platform *platform.Engine
 	deploy   *deploy.Engine
+	box      *secrets.Box
 	logger   *slog.Logger
 }
 
 // New returns the HTTP handler: JSON API under /api/, and the SPA for
 // everything else.
-func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Engine, de *deploy.Engine, dist fs.FS, logger *slog.Logger) http.Handler {
-	s := &Server{cfg: cfg, store: st, nodes: nm, platform: pe, deploy: de, logger: logger}
+func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Engine, de *deploy.Engine, box *secrets.Box, dist fs.FS, logger *slog.Logger) http.Handler {
+	s := &Server{cfg: cfg, store: st, nodes: nm, platform: pe, deploy: de, box: box, logger: logger}
 
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/health", health)

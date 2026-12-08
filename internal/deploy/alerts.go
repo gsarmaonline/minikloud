@@ -210,7 +210,7 @@ func (e *Engine) checkPods(ctx context.Context) {
 		return
 	}
 	for _, c := range clusters {
-		if len(c.AlertURL) == 0 || c.ServerNodeID == nil {
+		if len(c.AlertURL) == 0 || !c.Reachable() {
 			e.forgetProblems(c.ID, nil, false)
 			continue
 		}

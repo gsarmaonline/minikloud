@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 
+	"minikloud/internal/backend"
 	"minikloud/internal/platform"
 	"minikloud/internal/store"
 )
@@ -40,10 +41,22 @@ type platformView struct {
 	// over HTTP only.
 	ACMEEmail   string `json:"acme_email"`
 	ACMEStaging bool   `json:"acme_staging"`
+	// Managed is false for a cluster minikloud did not install: it applies no
+	// bundle there, and the other settings of the platform do not apply.
+	Managed bool `json:"managed"`
+	// Issuer is the ClusterIssuer of an unmanaged cluster; empty means HTTP.
+	Issuer string `json:"issuer,omitempty"`
 }
 
 func (s *Server) platformView(r *http.Request, clusterID int64) (platformView, error) {
 	ctx := r.Context()
+	c0, err := s.store.Cluster(ctx, clusterID)
+	if err != nil {
+		return platformView{}, err
+	}
+	if !backend.CapabilitiesOf(c0.Kind).Platform {
+		return platformView{Components: []componentView{}, Unknown: []string{}, Ready: c0.Reachable(), Issuer: c0.Issuer}, nil
+	}
 	plan, err := s.platform.Plan(ctx, clusterID)
 	if err != nil {
 		return platformView{}, err
@@ -64,7 +77,7 @@ func (s *Server) platformView(r *http.Request, clusterID int64) (platformView, e
 	if err != nil {
 		return platformView{}, err
 	}
-	v.ACMEEmail, v.ACMEStaging = c.ACMEEmail, c.ACMEStaging
+	v.ACMEEmail, v.ACMEStaging, v.Managed = c.ACMEEmail, c.ACMEStaging, true
 	if server, err := s.nodes.ServerNode(ctx, c); err == nil {
 		v.Ready = server.K3sStatus == store.K3sInstalled
 	}
@@ -142,9 +155,28 @@ func (s *Server) setTLS(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Email   string `json:"email"`
 		Staging bool   `json:"staging"`
+		// Issuer is the cert-manager ClusterIssuer of a cluster minikloud did
+		// not install; the email and staging flag are for the ones it did.
+		Issuer string `json:"issuer"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if c, err := s.store.Cluster(r.Context(), id); err == nil && c.Kind == store.KindKubeconfig {
+		req.Issuer = strings.TrimSpace(req.Issuer)
+		if req.Issuer != "" && !nodeNameRe.MatchString(req.Issuer) {
+			writeError(w, http.StatusBadRequest, "the issuer is the name of a ClusterIssuer: lowercase letters, digits and hyphens, or empty to turn TLS off")
+			return
+		}
+		if s.nodeErr(w, "set issuer", s.store.SetClusterIssuer(r.Context(), id, req.Issuer)) {
+			return
+		}
+		v, err := s.platformView(r, id)
+		if s.nodeErr(w, "get platform", err) {
+			return
+		}
+		writeJSON(w, http.StatusOK, v)
 		return
 	}
 	req.Email = strings.TrimSpace(req.Email)
