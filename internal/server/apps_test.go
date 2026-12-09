@@ -373,3 +373,65 @@ envs:
 		}
 	}
 }
+
+func TestProtectedEnvironmentAPI(t *testing.T) {
+	h, st := newTestServer(t, nil)
+	cookie := login(t, h, st)
+	var c struct{ ID int64 }
+	json.Unmarshal(do(h, "POST", "/api/clusters", `{"name":"prod"}`, cookie).Body.Bytes(), &c)
+	var env environmentView
+	rec := do(h, "POST", "/api/environments", fmt.Sprintf(`{"name":"live","cluster_id":%d,"protected":true}`, c.ID), cookie)
+	json.Unmarshal(rec.Body.Bytes(), &env)
+	if rec.Code != http.StatusCreated || !env.Protected {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	rec = do(h, "POST", "/api/apps", `{"environment":"live","spec":`+jsonString("name: shop\nservices:\n  web: {image: nginx, port: 80}\n")+`}`, cookie)
+	var app appView
+	json.Unmarshal(rec.Body.Bytes(), &app)
+	if rec.Code != http.StatusCreated || !app.Protected {
+		t.Fatalf("create app: %d %s", rec.Code, rec.Body)
+	}
+	base := fmt.Sprintf("/api/apps/%d", app.ID)
+
+	// Every change that does something to the app asks for its name.
+	for _, req := range [][2]string{
+		{"POST", base + "/deploy"},
+		{"POST", base + "/releases/1/rollback"},
+		{"POST", base + "/backups/restore"},
+		{"POST", base + "/promote?from=1"},
+		{"DELETE", base},
+	} {
+		for _, suffix := range []string{"", "?confirm=other", "&confirm=other"} {
+			path := req[1] + suffix
+			if strings.Contains(req[1], "?") && suffix == "?confirm=other" || !strings.Contains(req[1], "?") && suffix == "&confirm=other" {
+				continue
+			}
+			rec := do(h, req[0], path, `{"attachment":"db","file":"x.dump"}`, cookie)
+			if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "protected environment live") {
+				t.Errorf("%s %s: %d %s", req[0], path, rec.Code, rec.Body)
+			}
+		}
+	}
+	if _, err := st.App(t.Context(), app.ID); err != nil {
+		t.Fatalf("a refused delete removed the app: %v", err)
+	}
+	// With the name it goes on to the usual checks (this cluster has no k3s).
+	rec = do(h, "POST", base+"/deploy?confirm=shop-live", `{}`, cookie)
+	if rec.Code != http.StatusConflict || strings.Contains(rec.Body.String(), "protected") || !strings.Contains(rec.Body.String(), "k3s") {
+		t.Fatalf("confirmed deploy: %d %s", rec.Code, rec.Body)
+	}
+
+	// Protection can be turned off, and then nothing is asked.
+	if rec := do(h, "PATCH", fmt.Sprintf("/api/environments/%d", env.ID), `{"protected":false}`, cookie); rec.Code != http.StatusOK {
+		t.Fatalf("unprotect: %d %s", rec.Code, rec.Body)
+	}
+	json.Unmarshal(do(h, "GET", "/api/environments", "", cookie).Body.Bytes(), &[]environmentView{})
+	var envs []environmentView
+	json.Unmarshal(do(h, "GET", "/api/environments", "", cookie).Body.Bytes(), &envs)
+	if envs[0].Protected || envs[0].ClusterID == nil {
+		t.Fatalf("after unprotect (the cluster must stay): %+v", envs[0])
+	}
+	if rec := do(h, "DELETE", base, "", cookie); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete unprotected: %d %s", rec.Code, rec.Body)
+	}
+}

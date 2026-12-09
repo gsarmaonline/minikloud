@@ -297,6 +297,20 @@ Secret values are never copied, and a database gets a password of its own. Savin
 and secrets; saving without it changes only that one. An environment can be deleted when it has no
 apps.
 
+**Promotion.** *Promote* on a deployment redeploys the images another environment of the app runs,
+shown as a table of what changes before you confirm. A service that is built from Git is promoted as
+the image that was built (by digest), never rebuilt, so what was tested is what goes live. The
+target keeps everything of its own: variables, secrets, replicas, domains, databases. It records a
+release marked *promoted*, so it can be rolled back. The stored spec is not changed, which means the
+next ordinary deploy of the target goes back to what its spec says; change the spec if the promoted
+image should stay. An image built on one cluster is not promoted to another cluster (its registry is
+the cluster's own); use an image from a registry for that.
+
+**Protected environments.** Mark an environment *protected* (when creating it, or with the switch on
+the Apps page). Deploying, rolling back, restoring a backup, promoting to and deleting an app in it
+need the app's name typed, and the API needs `?confirm=<app name>`. A push to Git does not deploy a
+protected app. Editing a spec is not guarded, since it changes nothing until a deploy.
+
 ## Existing clusters
 
 Besides clusters it builds from SSH nodes with k3s, minikloud can use a cluster that already

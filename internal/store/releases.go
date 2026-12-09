@@ -15,6 +15,7 @@ const (
 	TriggerManual   = "manual"
 	TriggerWebhook  = "webhook"
 	TriggerRollback = "rollback"
+	TriggerPromote  = "promote"
 )
 
 // KeepReleases is how many releases of an app are kept.

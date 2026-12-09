@@ -112,6 +112,11 @@ func (e *Engine) Deploy(ctx context.Context, appID int64) (store.Job, error) {
 // already running, one more is queued for when it ends, so pushes that arrive
 // in a burst end in a deploy of the last of them. queued reports that.
 func (e *Engine) DeployHook(ctx context.Context, appID int64) (job store.Job, queued bool, err error) {
+	if app, err := e.store.App(ctx, appID); err != nil {
+		return store.Job{}, false, err
+	} else if app.Protected {
+		return store.Job{}, false, ErrProtected
+	}
 	job, err = e.deploy(ctx, appID, store.TriggerWebhook, nil)
 	if errors.Is(err, store.ErrPlatformBusy) || isDeploying(err) {
 		e.queueHook(appID)

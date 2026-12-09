@@ -14,6 +14,9 @@ type Environment struct {
 	ID        int64
 	Name      string
 	ClusterID *int64
+	// Protected environments need a confirmation for every change to their
+	// apps, and are not deployed by a push.
+	Protected bool
 	CreatedAt time.Time
 }
 
@@ -21,7 +24,7 @@ func scanEnvironment(row interface{ Scan(...any) error }) (Environment, error) {
 	var e Environment
 	var cluster sql.NullInt64
 	var created int64
-	if err := row.Scan(&e.ID, &e.Name, &cluster, &created); err != nil {
+	if err := row.Scan(&e.ID, &e.Name, &cluster, &e.Protected, &created); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Environment{}, ErrNotFound
 		}
@@ -34,17 +37,17 @@ func scanEnvironment(row interface{ Scan(...any) error }) (Environment, error) {
 	return e, nil
 }
 
-const environmentColumns = `id, name, cluster_id, created_at`
+const environmentColumns = `id, name, cluster_id, protected, created_at`
 
 // CreateEnvironment adds an environment. ErrConflict means the name is taken.
-func (s *Store) CreateEnvironment(ctx context.Context, name string, clusterID *int64) (Environment, error) {
+func (s *Store) CreateEnvironment(ctx context.Context, name string, clusterID *int64, protected bool) (Environment, error) {
 	if clusterID != nil {
 		if _, err := s.Cluster(ctx, *clusterID); err != nil {
 			return Environment{}, err
 		}
 	}
-	res, err := s.db.ExecContext(ctx, `INSERT INTO environments (name, cluster_id, created_at) VALUES (?, ?, ?)`,
-		name, clusterID, time.Now().Unix())
+	res, err := s.db.ExecContext(ctx, `INSERT INTO environments (name, cluster_id, protected, created_at) VALUES (?, ?, ?, ?)`,
+		name, clusterID, protected, time.Now().Unix())
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return Environment{}, ErrConflict
@@ -92,6 +95,12 @@ func (s *Store) SetEnvironmentCluster(ctx context.Context, id int64, clusterID *
 		}
 	}
 	res, err := s.db.ExecContext(ctx, `UPDATE environments SET cluster_id = ? WHERE id = ?`, clusterID, id)
+	return affected(res, err)
+}
+
+// SetEnvironmentProtected turns protection on or off.
+func (s *Store) SetEnvironmentProtected(ctx context.Context, id int64, protected bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE environments SET protected = ? WHERE id = ?`, protected, id)
 	return affected(res, err)
 }
 

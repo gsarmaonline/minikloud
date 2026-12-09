@@ -1,13 +1,13 @@
 import { Alert, Badge, Button, Card, Checkbox, Group, Loader, Stack, Text, Textarea, Title } from '@mantine/core'
-import { modals } from '@mantine/modals'
-import { IconArrowLeft, IconFileText, IconRocket, IconStack2, IconTrash } from '@tabler/icons-react'
+import { IconArrowLeft, IconArrowUpRight, IconFileText, IconRocket, IconStack2, IconTrash } from '@tabler/icons-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { useApp, useAppStatus, useDeleteApp, useDeployApp, useUpdateAppSpec } from '../apps'
 import { AppStatusBadge } from '../components/apps/AppStatusBadge'
-import { AddToEnvironmentModal } from '../components/apps/EnvironmentModals'
+import { confirmApp } from '../components/apps/confirm'
+import { AddToEnvironmentModal, PromoteModal } from '../components/apps/EnvironmentModals'
 import { BackupsCard } from '../components/apps/BackupsCard'
 import { PodsCard } from '../components/apps/PodsCard'
 import { PushDeployCard, ReleasesCard } from '../components/apps/ReleasesCard'
@@ -30,6 +30,7 @@ export function AppDetailPage() {
   const [draft, setDraft] = useState<string | null>(null)
   const [jobId, setJobId] = useState<number | null>(null)
   const [adding, setAdding] = useState(false)
+  const [promoting, setPromoting] = useState(false)
   const [all, setAll] = useState(false)
 
   if (isPending) return <Loader />
@@ -41,7 +42,7 @@ export function AppDetailPage() {
   const lastJob = app.last_job_id ?? null
 
   const confirmDeploy = () =>
-    modals.openConfirmModal({
+    confirmApp(app, {
       title: `Deploy ${app.name} to ${app.cluster_name}?`,
       children: (
         <Text size="sm">
@@ -49,12 +50,12 @@ export function AppDetailPage() {
           command, then the processes in dependency order. Processes that are no longer in the spec are removed.
         </Text>
       ),
-      labels: { confirm: 'Deploy', cancel: 'Cancel' },
-      onConfirm: () => deploy.mutate(undefined, { onSuccess: (job) => setJobId(job.id) }),
+      label: 'Deploy',
+      onConfirm: (confirm) => deploy.mutate(confirm, { onSuccess: (job) => setJobId(job.id) }),
     })
 
   const confirmDelete = () =>
-    modals.openConfirmModal({
+    confirmApp(app, {
       title: `Delete ${app.name}?`,
       children: (
         <Text size="sm">
@@ -63,9 +64,9 @@ export function AppDetailPage() {
             : `This deletes the namespace app-${app.name} on ${app.cluster_name}: the processes, and the data services with their volumes. The data cannot be recovered.`}
         </Text>
       ),
-      labels: { confirm: 'Delete', cancel: 'Cancel' },
-      confirmProps: { color: 'red' },
-      onConfirm: () => remove.mutate(app.id, { onSuccess: () => navigate('/apps') }),
+      label: 'Delete',
+      color: 'red',
+      onConfirm: (confirm) => remove.mutate({ id: app.id, confirm }, { onSuccess: () => navigate('/apps') }),
     })
 
   return (
@@ -81,7 +82,11 @@ export function AppDetailPage() {
           <Group gap="sm">
             <Title order={2}>{app.name}</Title>
             <AppStatusBadge status={app.status} />
-            {app.environment && <Badge variant="light" size="lg">{app.environment}</Badge>}
+            {app.environment && (
+              <Badge variant="light" size="lg" color={app.protected ? 'orange' : undefined}>
+                {app.environment}{app.protected ? ' · protected' : ''}
+              </Badge>
+            )}
           </Group>
           <Text c="dimmed">
             on{' '}
@@ -106,6 +111,16 @@ export function AppDetailPage() {
           >
             {app.status === 'draft' ? 'Deploy' : 'Redeploy'}
           </Button>
+          {app.base && (
+            <Button
+              variant="default"
+              leftSection={<IconArrowUpRight size={16} />}
+              onClick={() => setPromoting(true)}
+              disabled={deploying}
+            >
+              Promote
+            </Button>
+          )}
           <Button variant="default" leftSection={<IconStack2 size={16} />} onClick={() => setAdding(true)}>
             Add to environment
           </Button>
@@ -223,6 +238,16 @@ export function AppDetailPage() {
         onAdded={(a) => {
           setAdding(false)
           navigate(`/apps/${a.id}`)
+        }}
+      />
+
+      <PromoteModal
+        app={app}
+        opened={promoting}
+        onClose={() => setPromoting(false)}
+        onStarted={(job) => {
+          setPromoting(false)
+          setJobId(job.id)
         }}
       />
 

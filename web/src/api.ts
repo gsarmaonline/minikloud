@@ -178,6 +178,8 @@ export type App = {
   /** The environment the app runs in, and the name its deployments share. */
   environment?: string
   base?: string
+  /** In a protected environment: changes need the app's name as a confirmation. */
+  protected?: boolean
   /** Only on a single app: the spec without secret values. */
   spec?: string
   /** Addresses served by the app's domains. */
@@ -187,10 +189,19 @@ export type App = {
   last_job_id?: number | null
 }
 
+/** One service a promotion would change. */
+export type ImageChange = { service: string; current: string; next: string }
+
+/** ask is the query that confirms a change to an app in a protected environment. */
+function ask(confirm?: string, join = '?') {
+  return confirm ? `${join}confirm=${encodeURIComponent(confirm)}` : ''
+}
+
 export type Environment = {
   id: number
   name: string
   cluster_id: number | null
+  protected: boolean
   apps: number
   created_at: string
 }
@@ -250,7 +261,7 @@ export type Release = {
   id: number
   version: number
   status: 'running' | 'succeeded' | 'failed' | ''
-  trigger: 'manual' | 'webhook' | 'rollback'
+  trigger: 'manual' | 'webhook' | 'rollback' | 'promote'
   created_at: string
   job_id: number | null
   images: Record<string, string>
@@ -386,16 +397,21 @@ export const api = {
   updateAppSpec: (id: number, spec: string, all = false) =>
     request<App>('PUT', `/api/apps/${id}/spec`, { spec, all }),
   environments: () => request<Environment[]>('GET', '/api/environments'),
-  createEnvironment: (name: string, clusterId: number | null) =>
-    request<Environment>('POST', '/api/environments', { name, cluster_id: clusterId }),
+  createEnvironment: (name: string, clusterId: number | null, isProtected: boolean) =>
+    request<Environment>('POST', '/api/environments', { name, cluster_id: clusterId, protected: isProtected }),
+  setEnvironmentProtected: (id: number, isProtected: boolean) =>
+    request<Environment>('PATCH', `/api/environments/${id}`, { protected: isProtected }),
+  promotionPlan: (id: number, from: number) => request<ImageChange[]>('GET', `/api/apps/${id}/promote?from=${from}`),
+  promote: (id: number, from: number, confirm?: string) =>
+    request<Job>('POST', `/api/apps/${id}/promote?from=${from}${ask(confirm, '&')}`, {}),
   deleteEnvironment: (id: number) => request<void>('DELETE', `/api/environments/${id}`),
   addToEnvironment: (id: number, environment: string, clusterId?: number) =>
     request<App>('POST', `/api/apps/${id}/environments`, { environment, cluster_id: clusterId ?? 0 }),
-  deployApp: (id: number) => request<Job>('POST', `/api/apps/${id}/deploy`, {}),
+  deployApp: (id: number, confirm?: string) => request<Job>('POST', `/api/apps/${id}/deploy${ask(confirm)}`, {}),
   appStatus: (id: number) => request<AppWorkloads>('GET', `/api/apps/${id}/status`),
   releases: (id: number) => request<Release[]>('GET', `/api/apps/${id}/releases`),
-  rollback: (id: number, release: number) =>
-    request<Job>('POST', `/api/apps/${id}/releases/${release}/rollback`, {}),
+  rollback: (id: number, release: number, confirm?: string) =>
+    request<Job>('POST', `/api/apps/${id}/releases/${release}/rollback${ask(confirm)}`, {}),
   hook: (id: number) => request<Hook>('GET', `/api/apps/${id}/hook`),
   rotateHook: (id: number) => request<Hook>('POST', `/api/apps/${id}/hook`, {}),
   appPods: (id: number) => request<AppPods>('GET', `/api/apps/${id}/pods`),
@@ -407,7 +423,7 @@ export const api = {
   backups: (id: number) => request<Backups>('GET', `/api/apps/${id}/backups`),
   backupNow: (id: number, attachment: string) =>
     request<Job>('POST', `/api/apps/${id}/backups`, { attachment }),
-  restoreBackup: (id: number, attachment: string, file: string) =>
-    request<Job>('POST', `/api/apps/${id}/backups/restore`, { attachment, file }),
-  deleteApp: (id: number) => request<void>('DELETE', `/api/apps/${id}`),
+  restoreBackup: (id: number, attachment: string, file: string, confirm?: string) =>
+    request<Job>('POST', `/api/apps/${id}/backups/restore${ask(confirm)}`, { attachment, file }),
+  deleteApp: (id: number, confirm?: string) => request<void>('DELETE', `/api/apps/${id}${ask(confirm)}`),
 }

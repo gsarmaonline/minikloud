@@ -1,9 +1,9 @@
-import { Alert, Badge, Button, Card, Group, Loader, SegmentedControl, Stack, Table, Text, Title } from '@mantine/core'
+import { Alert, Badge, Button, Card, Group, Loader, SegmentedControl, Stack, Switch, Table, Text, Title } from '@mantine/core'
 import { IconFileImport, IconPlus } from '@tabler/icons-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 
-import { useApps, useEnvironments } from '../apps'
+import { useApps, useDeleteEnvironment, useEnvironments, useSetEnvironmentProtected } from '../apps'
 import { NewEnvironmentModal } from '../components/apps/EnvironmentModals'
 import { AppStatusBadge } from '../components/apps/AppStatusBadge'
 import { formatRelative } from '../format'
@@ -13,6 +13,9 @@ export function AppsPage() {
   const { data: envs } = useEnvironments()
   const [filter, setFilter] = useState('all')
   const [newEnv, setNewEnv] = useState(false)
+  const setProtected = useSetEnvironmentProtected()
+  const removeEnv = useDeleteEnvironment()
+  const selected = envs?.find((e) => e.name === filter)
   const apps = filter === 'all' ? all : all?.filter((a) => (a.environment ?? '') === filter)
 
   const importButton = (
@@ -41,8 +44,24 @@ export function AppsPage() {
         <SegmentedControl
           value={filter}
           onChange={setFilter}
-          data={[{ value: 'all', label: 'All' }, ...envs.map((e) => ({ value: e.name, label: `${e.name} (${e.apps})` }))]}
+          data={[{ value: 'all', label: 'All' }, ...envs.map((e) => ({ value: e.name, label: `${e.protected ? '🔒 ' : ''}${e.name} (${e.apps})` }))]}
         />
+      )}
+      {selected && (
+        <Group>
+          <Switch
+            label="Protected"
+            description="Changes to its apps need their name typed; a push does not deploy."
+            checked={selected.protected}
+            disabled={setProtected.isPending}
+            onChange={(e) => setProtected.mutate({ id: selected.id, isProtected: e.currentTarget.checked })}
+          />
+          {selected.apps === 0 && (
+            <Button variant="subtle" color="red" size="xs" loading={removeEnv.isPending} onClick={() => removeEnv.mutate(selected.id, { onSuccess: () => setFilter('all') })}>
+              Delete environment
+            </Button>
+          )}
+        </Group>
       )}
 
       {isPending && <Loader />}

@@ -5,6 +5,7 @@ import { IconArrowBackUp, IconCheck, IconCopy, IconFileText, IconRefresh } from 
 import type { App, Release } from '../../api'
 import { useHook, useReleases, useRollback, useRotateHook } from '../../apps'
 import { formatRelative } from '../../format'
+import { confirmApp } from './confirm'
 
 const statusColor = { running: 'blue', succeeded: 'green', failed: 'red', '': 'gray' } as const
 
@@ -32,7 +33,7 @@ export function ReleasesCard({
   const current = list[0]
 
   const confirm = (r: Release) =>
-    modals.openConfirmModal({
+    confirmApp(app, {
       title: `Roll back ${app.name} to release ${r.version}?`,
       children: (
         <Text size="sm">
@@ -40,8 +41,8 @@ export function ReleasesCard({
           services and the stored spec stay as they are, so the next ordinary deploy builds from the spec again.
         </Text>
       ),
-      labels: { confirm: 'Roll back', cancel: 'Cancel' },
-      onConfirm: () => rollback.mutate(r.id, { onSuccess: (job) => onStarted(job.id) }),
+      label: 'Roll back',
+      onConfirm: (confirm) => rollback.mutate({ release: r.id, confirm }, { onSuccess: (job) => onStarted(job.id) }),
     })
 
   if (!releases.isPending && list.length === 0) return null
@@ -91,7 +92,7 @@ export function ReleasesCard({
                       )}
                     </Group>
                     <Text size="xs" c="dimmed">
-                      {r.trigger === 'webhook' ? 'from a push' : r.trigger === 'rollback' ? 'rollback' : 'deployed by hand'}
+                      {r.trigger === 'webhook' ? 'from a push' : r.trigger === 'rollback' ? 'rollback' : r.trigger === 'promote' ? 'promoted' : 'deployed by hand'}
                     </Text>
                   </Table.Td>
                   <Table.Td>

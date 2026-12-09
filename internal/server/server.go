@@ -82,6 +82,8 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("PATCH /api/environments/{id}", s.requireAuth(s.updateEnvironment))
 	api.HandleFunc("DELETE /api/environments/{id}", s.requireAuth(s.deleteEnvironment))
 	api.HandleFunc("POST /api/apps/{id}/environments", s.requireAuth(s.addToEnvironment))
+	api.HandleFunc("GET /api/apps/{id}/promote", s.requireAuth(s.promotionPlan))
+	api.HandleFunc("POST /api/apps/{id}/promote", s.requireAuth(s.promote))
 	api.HandleFunc("GET /api/apps", s.requireAuth(s.listApps))
 	api.HandleFunc("POST /api/apps", s.requireAuth(s.createApp))
 	api.HandleFunc("GET /api/apps/{id}", s.requireAuth(s.getApp))

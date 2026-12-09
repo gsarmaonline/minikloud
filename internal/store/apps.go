@@ -37,16 +37,19 @@ type App struct {
 	// one app; it is "" for an app in no environment.
 	Environment string
 	Base        string
+	// Protected is whether the environment is.
+	Protected bool
 }
 
 const appColumns = `id, name, cluster_id, spec, status, deployed_at, created_at,
-	COALESCE((SELECT e.name FROM environments e WHERE e.id = apps.environment_id), ''), base`
+	COALESCE((SELECT e.name FROM environments e WHERE e.id = apps.environment_id), ''), base,
+	COALESCE((SELECT e.protected FROM environments e WHERE e.id = apps.environment_id), 0)`
 
 func scanApp(row interface{ Scan(...any) error }) (App, error) {
 	var a App
 	var deployed sql.NullInt64
 	var created int64
-	if err := row.Scan(&a.ID, &a.Name, &a.ClusterID, &a.Spec, &a.Status, &deployed, &created, &a.Environment, &a.Base); err != nil {
+	if err := row.Scan(&a.ID, &a.Name, &a.ClusterID, &a.Spec, &a.Status, &deployed, &created, &a.Environment, &a.Base, &a.Protected); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return App{}, ErrNotFound
 		}

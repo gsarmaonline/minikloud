@@ -20,10 +20,42 @@ export const useEnvironments = () => useQuery({ queryKey: ['environments'], quer
 export function useCreateEnvironment() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ name, clusterId }: { name: string; clusterId: number | null }) =>
-      api.createEnvironment(name, clusterId),
+    mutationFn: ({ name, clusterId, isProtected }: { name: string; clusterId: number | null; isProtected: boolean }) =>
+      api.createEnvironment(name, clusterId, isProtected),
     onError: notifyError,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['environments'] }),
+  })
+}
+
+export function useSetEnvironmentProtected() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, isProtected }: { id: number; isProtected: boolean }) => api.setEnvironmentProtected(id, isProtected),
+    onError: notifyError,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['environments'] })
+      qc.invalidateQueries({ queryKey: ['apps'] })
+    },
+  })
+}
+
+export const usePromotionPlan = (id: number, from: number | null) =>
+  useQuery({
+    queryKey: ['apps', id, 'promote', from],
+    queryFn: () => api.promotionPlan(id, from!),
+    enabled: from !== null,
+    retry: false,
+  })
+
+export function usePromote(id: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ from, confirm }: { from: number; confirm?: string }) => api.promote(id, from, confirm),
+    onError: notifyError,
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['apps'] })
+      qc.invalidateQueries({ queryKey: ['apps', id, 'releases'] })
+    },
   })
 }
 
@@ -104,7 +136,7 @@ export function useReleases(id: number, enabled: boolean) {
 export function useRollback(id: number) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (release: number) => api.rollback(id, release),
+    mutationFn: ({ release, confirm }: { release: number; confirm?: string }) => api.rollback(id, release, confirm),
     onError: notifyError,
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ['apps', id] })
@@ -141,8 +173,8 @@ export function useBackupActions(id: number) {
       onSettled: refresh,
     }),
     restore: useMutation({
-      mutationFn: ({ attachment, file }: { attachment: string; file: string }) =>
-        api.restoreBackup(id, attachment, file),
+      mutationFn: ({ attachment, file, confirm }: { attachment: string; file: string; confirm?: string }) =>
+        api.restoreBackup(id, attachment, file, confirm),
       onError: notifyError,
       onSettled: refresh,
     }),
@@ -178,7 +210,7 @@ export function useUpdateAppSpec(id: number) {
 export function useDeployApp(id: number) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: () => api.deployApp(id),
+    mutationFn: (confirm?: string) => api.deployApp(id, confirm),
     onError: notifyError,
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ['apps'] })
@@ -190,9 +222,9 @@ export function useDeployApp(id: number) {
 export function useDeleteApp() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: api.deleteApp,
+    mutationFn: ({ id, confirm }: { id: number; confirm?: string }) => api.deleteApp(id, confirm),
     onError: notifyError,
-    onSuccess: (_, id) => {
+    onSuccess: (_, { id }) => {
       qc.removeQueries({ queryKey: ['apps', id] })
       qc.invalidateQueries({ queryKey: ['apps'], exact: true })
     },

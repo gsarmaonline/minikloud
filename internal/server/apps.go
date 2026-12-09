@@ -83,11 +83,13 @@ type appView struct {
 	ClusterName string `json:"cluster_name"`
 	// Environment is where the app runs, and Base is the name all its
 	// deployments share; both are empty for an app in no environment.
-	Environment string     `json:"environment,omitempty"`
-	Base        string     `json:"base,omitempty"`
-	Status      string     `json:"status"`
-	DeployedAt  *time.Time `json:"deployed_at"`
-	CreatedAt   time.Time  `json:"created_at"`
+	Environment string `json:"environment,omitempty"`
+	Base        string `json:"base,omitempty"`
+	// Protected: changes to this app need ?confirm=<its name>.
+	Protected  bool       `json:"protected,omitempty"`
+	Status     string     `json:"status"`
+	DeployedAt *time.Time `json:"deployed_at"`
+	CreatedAt  time.Time  `json:"created_at"`
 	// Spec is the spec without secret values or passwords. Sending it back
 	// keeps the stored values.
 	Spec string `json:"spec,omitempty"`
@@ -100,7 +102,7 @@ type appView struct {
 
 func (s *Server) appView(ctx context.Context, a store.App, detail bool) (appView, error) {
 	v := appView{ID: a.ID, Name: a.Name, ClusterID: a.ClusterID, Status: a.Status,
-		DeployedAt: a.DeployedAt, CreatedAt: a.CreatedAt, Environment: a.Environment, Base: a.Base}
+		DeployedAt: a.DeployedAt, CreatedAt: a.CreatedAt, Environment: a.Environment, Base: a.Base, Protected: a.Protected}
 	c, err := s.store.Cluster(ctx, a.ClusterID)
 	if err != nil {
 		return appView{}, err
@@ -281,6 +283,13 @@ func (s *Server) deployApp(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	app, err := s.store.App(r.Context(), id)
+	if s.appErr(w, "deploy app", err) {
+		return
+	}
+	if !s.confirmed(w, r, app) {
+		return
+	}
 	job, err := s.deploy.Deploy(r.Context(), id)
 	if s.appErr(w, "deploy app", err) {
 		return
@@ -326,6 +335,9 @@ func (s *Server) deleteApp(w http.ResponseWriter, r *http.Request) {
 	}
 	app, err := s.store.App(r.Context(), id)
 	if s.appErr(w, "delete app", err) {
+		return
+	}
+	if !s.confirmed(w, r, app) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Minute)
@@ -444,6 +456,13 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	app, err := s.store.App(r.Context(), id)
+	if s.appErr(w, "restore app", err) {
+		return
+	}
+	if !s.confirmed(w, r, app) {
 		return
 	}
 	job, err := s.deploy.Restore(r.Context(), id, req.Attachment, req.File)
@@ -609,6 +628,13 @@ func (s *Server) rollbackApp(w http.ResponseWriter, r *http.Request) {
 	rid, err := strconv.ParseInt(r.PathValue("release"), 10, 64)
 	if err != nil || rid < 1 {
 		writeError(w, http.StatusBadRequest, "invalid release")
+		return
+	}
+	app, err := s.store.App(r.Context(), id)
+	if s.appErr(w, "roll back app", err) {
+		return
+	}
+	if !s.confirmed(w, r, app) {
 		return
 	}
 	job, err := s.deploy.Rollback(r.Context(), id, rid)

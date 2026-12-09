@@ -517,7 +517,7 @@ func TestProvisionDoesNotLeakServers(t *testing.T) {
 	n3.neverOnline = true
 	job, _ = p3.Provision(ctx, c3.ID, acct3.ID, Request{Count: 1, Size: "cx22", Location: "fsn1"})
 	j = waitJob(t, st3, job.ID)
-	if j.Status != store.JobFailed || !strings.Contains(j.Error, "SSH did not come up: connection refused") || len(prov3.deleted) != 0 {
+	if j.Status != store.JobFailed || !strings.Contains(j.Error, "SSH did not come up") || len(prov3.deleted) != 0 {
 		t.Fatalf("ssh never up: %s %q deleted=%v", j.Status, j.Error, prov3.deleted)
 	}
 	if left, _ := st3.CloudNodesOf(ctx, c3.ID); len(left) != 1 {

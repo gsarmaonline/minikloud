@@ -1,10 +1,10 @@
 import { Alert, Badge, Button, Card, Group, Loader, Table, Text } from '@mantine/core'
-import { modals } from '@mantine/modals'
 import { IconDatabaseExport, IconRestore } from '@tabler/icons-react'
 
 import type { App, BackupSetting } from '../../api'
 import { useBackupActions, useBackups } from '../../apps'
 import { formatBytes, formatRelative } from '../../format'
+import { confirmApp } from './confirm'
 
 function policyLine(s: BackupSetting) {
   if (!s.enabled) return 'Backups are off'
@@ -28,7 +28,7 @@ export function BackupsCard({ app, onShowLog }: { app: App; onShowLog: (jobId: n
 
   const busy = app.status === 'deploying'
   const confirmRestore = (attachment: string, file: string) =>
-    modals.openConfirmModal({
+    confirmApp(app, {
       title: `Restore ${attachment} from ${file}?`,
       children: (
         <Text size="sm">
@@ -37,10 +37,10 @@ export function BackupsCard({ app, onShowLog }: { app: App; onShowLog: (jobId: n
           was taken is lost.
         </Text>
       ),
-      labels: { confirm: 'Restore', cancel: 'Cancel' },
-      confirmProps: { color: 'red' },
-      onConfirm: () =>
-        restore.mutate({ attachment, file }, { onSuccess: (job) => onShowLog(job.id) }),
+      label: 'Restore',
+      color: 'red',
+      onConfirm: (confirm) =>
+        restore.mutate({ attachment, file, confirm }, { onSuccess: (job) => onShowLog(job.id) }),
     })
 
   return (
