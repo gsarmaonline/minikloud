@@ -39,6 +39,22 @@ func Marshal(s Spec) ([]byte, error) {
 // which variables and databases the app uses.
 func MarshalPublic(s Spec) ([]byte, error) {
 	s.Secrets = redact(s.Secrets)
+	if len(s.Envs) > 0 {
+		envs := make(map[string]Override, len(s.Envs))
+		for name, o := range s.Envs {
+			o.Secrets = redact(o.Secrets)
+			if len(o.Services) > 0 {
+				svcs := make(map[string]ServiceOverride, len(o.Services))
+				for n, so := range o.Services {
+					so.Secrets = redact(so.Secrets)
+					svcs[n] = so
+				}
+				o.Services = svcs
+			}
+			envs[name] = o
+		}
+		s.Envs = envs
+	}
 	if len(s.Services) > 0 {
 		cleared := make(map[string]Service, len(s.Services))
 		for name, svc := range s.Services {

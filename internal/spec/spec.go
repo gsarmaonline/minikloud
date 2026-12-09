@@ -137,6 +137,10 @@ type Spec struct {
 	// Release runs once per deploy, in the app image, before the new
 	// processes start.
 	Release []string `yaml:"release,omitempty"`
+	// Envs are the environments this app differs in, by name. An app
+	// deployed to an environment runs the spec with that one's overrides
+	// applied.
+	Envs map[string]Override `yaml:"envs,omitempty"`
 }
 
 // Service is one stateless process. A schedule makes it a cron process, a
@@ -364,6 +368,7 @@ func (s Spec) Validate() error {
 			problems = append(problems, fmt.Sprintf("variable %q is both config and a secret", key))
 		}
 	}
+	problems = append(problems, s.validateEnvs()...)
 	for i, arg := range s.Release {
 		if arg == "" {
 			problems = append(problems, fmt.Sprintf("release command %d is empty", i))

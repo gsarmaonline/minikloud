@@ -175,6 +175,9 @@ export type App = {
   status: AppStatus
   deployed_at: string | null
   created_at: string
+  /** The environment the app runs in, and the name its deployments share. */
+  environment?: string
+  base?: string
   /** Only on a single app: the spec without secret values. */
   spec?: string
   /** Addresses served by the app's domains. */
@@ -182,6 +185,14 @@ export type App = {
   /** Why the app cannot be deployed yet. */
   problem?: string
   last_job_id?: number | null
+}
+
+export type Environment = {
+  id: number
+  name: string
+  cluster_id: number | null
+  apps: number
+  created_at: string
 }
 
 export type BackupSetting = {
@@ -370,9 +381,16 @@ export const api = {
   importCompose: (req: ImportRequest) => request<ComposeImport>('POST', '/api/compose/import', req),
   apps: () => request<App[]>('GET', '/api/apps'),
   app: (id: number) => request<App>('GET', `/api/apps/${id}`),
-  createApp: (clusterId: number, spec: string) =>
-    request<App>('POST', '/api/apps', { cluster_id: clusterId, spec }),
-  updateAppSpec: (id: number, spec: string) => request<App>('PUT', `/api/apps/${id}/spec`, { spec }),
+  createApp: (clusterId: number, spec: string, environment?: string) =>
+    request<App>('POST', '/api/apps', { cluster_id: clusterId, spec, environment }),
+  updateAppSpec: (id: number, spec: string, all = false) =>
+    request<App>('PUT', `/api/apps/${id}/spec`, { spec, all }),
+  environments: () => request<Environment[]>('GET', '/api/environments'),
+  createEnvironment: (name: string, clusterId: number | null) =>
+    request<Environment>('POST', '/api/environments', { name, cluster_id: clusterId }),
+  deleteEnvironment: (id: number) => request<void>('DELETE', `/api/environments/${id}`),
+  addToEnvironment: (id: number, environment: string, clusterId?: number) =>
+    request<App>('POST', `/api/apps/${id}/environments`, { environment, cluster_id: clusterId ?? 0 }),
   deployApp: (id: number) => request<Job>('POST', `/api/apps/${id}/deploy`, {}),
   appStatus: (id: number) => request<AppWorkloads>('GET', `/api/apps/${id}/status`),
   releases: (id: number) => request<Release[]>('GET', `/api/apps/${id}/releases`),

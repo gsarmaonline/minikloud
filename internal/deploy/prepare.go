@@ -104,6 +104,23 @@ func MergeSecrets(prev, next spec.Spec) spec.Spec {
 		return out
 	}
 	next.Secrets = fill(prev.Secrets, next.Secrets)
+	if len(next.Envs) > 0 {
+		envs := make(map[string]spec.Override, len(next.Envs))
+		for name, o := range next.Envs {
+			old := prev.Envs[name]
+			o.Secrets = fill(old.Secrets, o.Secrets)
+			if len(o.Services) > 0 {
+				svcs := make(map[string]spec.ServiceOverride, len(o.Services))
+				for n, so := range o.Services {
+					so.Secrets = fill(old.Services[n].Secrets, so.Secrets)
+					svcs[n] = so
+				}
+				o.Services = svcs
+			}
+			envs[name] = o
+		}
+		next.Envs = envs
+	}
 	if len(next.Services) > 0 {
 		svcs := make(map[string]spec.Service, len(next.Services))
 		for name, svc := range next.Services {

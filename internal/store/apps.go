@@ -32,15 +32,21 @@ type App struct {
 	Status     string
 	DeployedAt *time.Time
 	CreatedAt  time.Time
+	// Environment is the name of the environment the app runs in, or "" for
+	// an app that is in none. Base is the name shared by all deployments of
+	// one app; it is "" for an app in no environment.
+	Environment string
+	Base        string
 }
 
-const appColumns = `id, name, cluster_id, spec, status, deployed_at, created_at`
+const appColumns = `id, name, cluster_id, spec, status, deployed_at, created_at,
+	COALESCE((SELECT e.name FROM environments e WHERE e.id = apps.environment_id), ''), base`
 
 func scanApp(row interface{ Scan(...any) error }) (App, error) {
 	var a App
 	var deployed sql.NullInt64
 	var created int64
-	if err := row.Scan(&a.ID, &a.Name, &a.ClusterID, &a.Spec, &a.Status, &deployed, &created); err != nil {
+	if err := row.Scan(&a.ID, &a.Name, &a.ClusterID, &a.Spec, &a.Status, &deployed, &created, &a.Environment, &a.Base); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return App{}, ErrNotFound
 		}

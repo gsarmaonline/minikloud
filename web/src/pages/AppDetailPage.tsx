@@ -1,12 +1,13 @@
-import { Alert, Button, Card, Group, Loader, Stack, Text, Textarea, Title } from '@mantine/core'
+import { Alert, Badge, Button, Card, Checkbox, Group, Loader, Stack, Text, Textarea, Title } from '@mantine/core'
 import { modals } from '@mantine/modals'
-import { IconArrowLeft, IconFileText, IconRocket, IconTrash } from '@tabler/icons-react'
+import { IconArrowLeft, IconFileText, IconRocket, IconStack2, IconTrash } from '@tabler/icons-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
 import { useApp, useAppStatus, useDeleteApp, useDeployApp, useUpdateAppSpec } from '../apps'
 import { AppStatusBadge } from '../components/apps/AppStatusBadge'
+import { AddToEnvironmentModal } from '../components/apps/EnvironmentModals'
 import { BackupsCard } from '../components/apps/BackupsCard'
 import { PodsCard } from '../components/apps/PodsCard'
 import { PushDeployCard, ReleasesCard } from '../components/apps/ReleasesCard'
@@ -28,6 +29,8 @@ export function AppDetailPage() {
   // The user's edit, or null to show the server's copy.
   const [draft, setDraft] = useState<string | null>(null)
   const [jobId, setJobId] = useState<number | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [all, setAll] = useState(false)
 
   if (isPending) return <Loader />
   if (isError) return <Alert color="red">{error.message}</Alert>
@@ -78,6 +81,7 @@ export function AppDetailPage() {
           <Group gap="sm">
             <Title order={2}>{app.name}</Title>
             <AppStatusBadge status={app.status} />
+            {app.environment && <Badge variant="light" size="lg">{app.environment}</Badge>}
           </Group>
           <Text c="dimmed">
             on{' '}
@@ -101,6 +105,9 @@ export function AppDetailPage() {
             disabled={deploying || dirty || !!app.problem}
           >
             {app.status === 'draft' ? 'Deploy' : 'Redeploy'}
+          </Button>
+          <Button variant="default" leftSection={<IconStack2 size={16} />} onClick={() => setAdding(true)}>
+            Add to environment
           </Button>
           <Button
             color="red"
@@ -185,16 +192,39 @@ export function AppDetailPage() {
             onChange={(e) => setDraft(e.currentTarget.value)}
             disabled={deploying}
           />
+          {app.environment && (
+            <Text size="xs" c="dimmed">
+              This app runs in <b>{app.environment}</b>. Add an <code>envs: {'{'}{app.environment}: ...{'}'}</code> block to
+              change replicas, size, image, domains or variables for one environment only; everything else is shared.
+            </Text>
+          )}
           <Group justify="flex-end">
+            {app.base && (
+              <Checkbox
+                label="Apply to every environment"
+                checked={all}
+                onChange={(e) => setAll(e.currentTarget.checked)}
+              />
+            )}
             <Button variant="default" disabled={!dirty} onClick={() => setDraft(null)}>
               Discard
             </Button>
-            <Button disabled={!dirty || deploying} loading={update.isPending} onClick={() => update.mutate(spec, { onSuccess: () => setDraft(null) })}>
+            <Button disabled={!dirty || deploying} loading={update.isPending} onClick={() => update.mutate({ spec, all }, { onSuccess: () => setDraft(null) })}>
               Save spec
             </Button>
           </Group>
         </Stack>
       </Card>
+
+      <AddToEnvironmentModal
+        app={app}
+        opened={adding}
+        onClose={() => setAdding(false)}
+        onAdded={(a) => {
+          setAdding(false)
+          navigate(`/apps/${a.id}`)
+        }}
+      />
 
       <JobLogModal
         jobId={jobId}

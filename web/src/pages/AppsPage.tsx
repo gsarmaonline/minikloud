@@ -1,13 +1,19 @@
-import { Alert, Button, Card, Group, Loader, Stack, Table, Text, Title } from '@mantine/core'
-import { IconFileImport } from '@tabler/icons-react'
+import { Alert, Badge, Button, Card, Group, Loader, SegmentedControl, Stack, Table, Text, Title } from '@mantine/core'
+import { IconFileImport, IconPlus } from '@tabler/icons-react'
+import { useState } from 'react'
 import { Link } from 'react-router'
 
-import { useApps } from '../apps'
+import { useApps, useEnvironments } from '../apps'
+import { NewEnvironmentModal } from '../components/apps/EnvironmentModals'
 import { AppStatusBadge } from '../components/apps/AppStatusBadge'
 import { formatRelative } from '../format'
 
 export function AppsPage() {
-  const { data: apps, isPending, isError, error } = useApps()
+  const { data: all, isPending, isError, error } = useApps()
+  const { data: envs } = useEnvironments()
+  const [filter, setFilter] = useState('all')
+  const [newEnv, setNewEnv] = useState(false)
+  const apps = filter === 'all' ? all : all?.filter((a) => (a.environment ?? '') === filter)
 
   const importButton = (
     <Button component={Link} to="/apps/import" leftSection={<IconFileImport size={16} />}>
@@ -22,12 +28,26 @@ export function AppsPage() {
           <Title order={2}>Apps</Title>
           <Text c="dimmed">Apps deployed to your clusters.</Text>
         </div>
-        {importButton}
+        <Group gap="xs">
+          <Button variant="default" leftSection={<IconPlus size={16} />} onClick={() => setNewEnv(true)}>
+            New environment
+          </Button>
+          {importButton}
+        </Group>
       </Group>
+      <NewEnvironmentModal opened={newEnv} onClose={() => setNewEnv(false)} />
+
+      {envs && envs.length > 0 && (
+        <SegmentedControl
+          value={filter}
+          onChange={setFilter}
+          data={[{ value: 'all', label: 'All' }, ...envs.map((e) => ({ value: e.name, label: `${e.name} (${e.apps})` }))]}
+        />
+      )}
 
       {isPending && <Loader />}
       {isError && <Alert color="red">{error.message}</Alert>}
-      {apps?.length === 0 && (
+      {all?.length === 0 && (
         <Card withBorder padding="xl">
           <Stack align="flex-start">
             <Title order={4}>No apps yet</Title>
@@ -47,6 +67,7 @@ export function AppsPage() {
               <Table.Thead>
                 <Table.Tr>
                   <Table.Th>Name</Table.Th>
+                  <Table.Th>Environment</Table.Th>
                   <Table.Th>Cluster</Table.Th>
                   <Table.Th>Status</Table.Th>
                   <Table.Th>Deployed</Table.Th>
@@ -60,6 +81,7 @@ export function AppsPage() {
                         {a.name}
                       </Text>
                     </Table.Td>
+                    <Table.Td>{a.environment ? <Badge variant="light">{a.environment}</Badge> : <Text size="sm" c="dimmed">–</Text>}</Table.Td>
                     <Table.Td>
                       <Text component={Link} to={`/clusters/${a.cluster_id}`} size="sm" c="dimmed">
                         {a.cluster_name}

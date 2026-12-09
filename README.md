@@ -260,6 +260,43 @@ join as agents. The login user is the image's own: `root` at Hetzner, `ubuntu` a
   deleted again; one that starts but fails to install stays in the list, to retry or destroy.
 - `internal/cloud` has the `Provider` interface for another provider.
 
+## Environments
+
+Environments are names you choose (`dev`, `staging`, `prod`, `pr-123`) for the places an app runs.
+Create them on the Apps page, with an optional default cluster. An app in an environment is a
+deployment of its own: its name is `<app>-<environment>`, so it has its own namespace, secrets,
+database, backups, releases and alerts, and it can sit on any cluster. Apps in no environment work
+as before.
+
+One spec describes the app. An `envs:` block says how each environment differs; anything it leaves
+out is shared:
+
+```yaml
+name: shop
+services:
+  web:
+    build: {repo: https://github.com/acme/shop, ref: main}
+    port: 8000
+    replicas: 1
+    domains: [staging.shop.example.com]
+envs:
+  prod:
+    config: {LOG_LEVEL: warn}
+    secrets: {STRIPE_KEY: ""}
+    services:
+      web: {image: "ghcr.io/acme/shop:1.4", replicas: 3, size: large, domains: [shop.example.com]}
+```
+
+Per service an environment can set `image` (which replaces a build), `ref` (the branch or tag of a
+build), `replicas`, `size`, `domains`, `config` and `secrets`; it can also add config and secrets
+for the whole app. A name set as a secret in an environment replaces the same name as config.
+
+*Add to environment* on an app makes a new deployment in another environment from the same spec.
+Secret values are never copied, and a database gets a password of its own. Saving a spec with
+*Apply to every environment* changes all the app's deployments at once, each keeping its own name
+and secrets; saving without it changes only that one. An environment can be deleted when it has no
+apps.
+
 ## Existing clusters
 
 Besides clusters it builds from SSH nodes with k3s, minikloud can use a cluster that already

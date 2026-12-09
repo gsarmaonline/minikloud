@@ -15,6 +15,40 @@ export function useApps() {
   })
 }
 
+export const useEnvironments = () => useQuery({ queryKey: ['environments'], queryFn: api.environments })
+
+export function useCreateEnvironment() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ name, clusterId }: { name: string; clusterId: number | null }) =>
+      api.createEnvironment(name, clusterId),
+    onError: notifyError,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['environments'] }),
+  })
+}
+
+export function useDeleteEnvironment() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number) => api.deleteEnvironment(id),
+    onError: notifyError,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['environments'] }),
+  })
+}
+
+export function useAddToEnvironment(id: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ environment, clusterId }: { environment: string; clusterId?: number }) =>
+      api.addToEnvironment(id, environment, clusterId),
+    onError: notifyError,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['apps'] })
+      qc.invalidateQueries({ queryKey: ['environments'] })
+    },
+  })
+}
+
 export function useApp(id: number) {
   return useQuery({
     queryKey: ['apps', id],
@@ -122,7 +156,8 @@ export const useImportCompose = () =>
 export function useCreateApp() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ clusterId, spec }: { clusterId: number; spec: string }) => api.createApp(clusterId, spec),
+    mutationFn: ({ clusterId, spec, environment }: { clusterId: number; spec: string; environment?: string }) =>
+      api.createApp(clusterId, spec, environment),
     onError: notifyError,
     onSuccess: () => qc.invalidateQueries({ queryKey: ['apps'], exact: true }),
   })
@@ -131,11 +166,11 @@ export function useCreateApp() {
 export function useUpdateAppSpec(id: number) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (spec: string) => api.updateAppSpec(id, spec),
+    mutationFn: ({ spec, all }: { spec: string; all?: boolean }) => api.updateAppSpec(id, spec, all),
     onError: notifyError,
     onSuccess: (app) => {
       qc.setQueryData(['apps', id], app)
-      qc.invalidateQueries({ queryKey: ['apps'], exact: true })
+      qc.invalidateQueries({ queryKey: ['apps'] })
     },
   })
 }

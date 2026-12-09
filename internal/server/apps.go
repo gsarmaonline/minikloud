@@ -77,10 +77,14 @@ func (s *Server) importCompose(w http.ResponseWriter, r *http.Request) {
 }
 
 type appView struct {
-	ID          int64      `json:"id"`
-	Name        string     `json:"name"`
-	ClusterID   int64      `json:"cluster_id"`
-	ClusterName string     `json:"cluster_name"`
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	ClusterID   int64  `json:"cluster_id"`
+	ClusterName string `json:"cluster_name"`
+	// Environment is where the app runs, and Base is the name all its
+	// deployments share; both are empty for an app in no environment.
+	Environment string     `json:"environment,omitempty"`
+	Base        string     `json:"base,omitempty"`
 	Status      string     `json:"status"`
 	DeployedAt  *time.Time `json:"deployed_at"`
 	CreatedAt   time.Time  `json:"created_at"`
@@ -96,7 +100,7 @@ type appView struct {
 
 func (s *Server) appView(ctx context.Context, a store.App, detail bool) (appView, error) {
 	v := appView{ID: a.ID, Name: a.Name, ClusterID: a.ClusterID, Status: a.Status,
-		DeployedAt: a.DeployedAt, CreatedAt: a.CreatedAt}
+		DeployedAt: a.DeployedAt, CreatedAt: a.CreatedAt, Environment: a.Environment, Base: a.Base}
 	c, err := s.store.Cluster(ctx, a.ClusterID)
 	if err != nil {
 		return appView{}, err
@@ -105,11 +109,15 @@ func (s *Server) appView(ctx context.Context, a store.App, detail bool) (appView
 	if !detail {
 		return v, nil
 	}
-	sp, err := s.deploy.Spec(a)
+	raw, err := s.deploy.RawSpec(a)
 	if err != nil {
 		return appView{}, err
 	}
-	text, err := spec.MarshalPublic(sp)
+	sp := raw
+	if a.Environment != "" {
+		sp = raw.ForEnv(a.Environment)
+	}
+	text, err := spec.MarshalPublic(raw)
 	if err != nil {
 		return appView{}, err
 	}
@@ -177,6 +185,8 @@ func (s *Server) createApp(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ClusterID int64  `json:"cluster_id"`
 		Spec      string `json:"spec"`
+		// Environment makes the app a deployment in that environment.
+		Environment string `json:"environment"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxImportBody)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -187,7 +197,12 @@ func (s *Server) createApp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "spec: "+err.Error())
 		return
 	}
-	app, err := s.deploy.Create(r.Context(), req.ClusterID, sp)
+	var app store.App
+	if req.Environment != "" {
+		app, err = s.deploy.CreateInEnvironment(r.Context(), req.Environment, req.ClusterID, sp)
+	} else {
+		app, err = s.deploy.Create(r.Context(), req.ClusterID, sp)
+	}
 	if s.appErr(w, "create app", err) {
 		return
 	}
@@ -222,6 +237,8 @@ func (s *Server) updateAppSpec(w http.ResponseWriter, r *http.Request) {
 	}
 	var req struct {
 		Spec string `json:"spec"`
+		// All applies the change to every environment the app is in.
+		All bool `json:"all"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxImportBody)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -240,7 +257,12 @@ func (s *Server) updateAppSpec(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "spec: "+err.Error())
 		return
 	}
-	if s.appErr(w, "update app", s.deploy.Update(r.Context(), app, sp)) {
+	if req.All {
+		sp.Name = app.Name
+		if _, err := s.deploy.UpdateAll(r.Context(), app, sp); s.appErr(w, "update app", err) {
+			return
+		}
+	} else if s.appErr(w, "update app", s.deploy.Update(r.Context(), app, sp)) {
 		return
 	}
 	app, err = s.store.App(r.Context(), id)

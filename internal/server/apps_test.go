@@ -263,3 +263,113 @@ func TestAlertsAPI(t *testing.T) {
 		t.Errorf("off: %s", rec.Body)
 	}
 }
+
+func TestEnvironmentsAPI(t *testing.T) {
+	h, st := newTestServer(t, nil)
+	cookie := login(t, h, st)
+	var c struct{ ID int64 }
+	json.Unmarshal(do(h, "POST", "/api/clusters", `{"name":"prod"}`, cookie).Body.Bytes(), &c)
+
+	if rec := do(h, "POST", "/api/environments", `{"name":"Not_Valid"}`, cookie); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad name: %d", rec.Code)
+	}
+	for _, n := range []string{"dev", "prod"} {
+		if rec := do(h, "POST", "/api/environments", fmt.Sprintf(`{"name":%q,"cluster_id":%d}`, n, c.ID), cookie); rec.Code != http.StatusCreated {
+			t.Fatalf("create %s: %d %s", n, rec.Code, rec.Body)
+		}
+	}
+	if rec := do(h, "POST", "/api/environments", `{"name":"dev"}`, cookie); rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate: %d", rec.Code)
+	}
+
+	const text = `name: shop
+secrets: {KEY: devkey}
+attachments:
+  db: {engine: postgres, version: "16"}
+services:
+  web:
+    image: nginx
+    port: 80
+    replicas: 1
+    domains: [dev.shop.test]
+envs:
+  prod:
+    secrets: {KEY: ""}
+    services:
+      web: {replicas: 3, domains: [shop.test]}
+`
+	rec := do(h, "POST", "/api/apps", fmt.Sprintf(`{"spec":%s,"environment":"dev"}`, jsonString(text)), cookie)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create in dev: %d %s", rec.Code, rec.Body)
+	}
+	var dev appView
+	json.Unmarshal(rec.Body.Bytes(), &dev)
+	if dev.Name != "shop-dev" || dev.Base != "shop" || dev.Environment != "dev" || dev.ClusterID != c.ID ||
+		len(dev.URLs) != 1 || dev.URLs[0] != "http://dev.shop.test" {
+		t.Fatalf("dev: %+v", dev)
+	}
+
+	// Another environment: the same spec, no secrets, a database of its own.
+	rec = do(h, "POST", fmt.Sprintf("/api/apps/%d/environments", dev.ID), `{"environment":"prod"}`, cookie)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("add to prod: %d %s", rec.Code, rec.Body)
+	}
+	var prod appView
+	json.Unmarshal(rec.Body.Bytes(), &prod)
+	if prod.Name != "shop-prod" || prod.Base != "shop" || prod.Environment != "prod" || strings.Contains(prod.Spec, "devkey") ||
+		len(prod.URLs) != 1 || prod.URLs[0] != "http://shop.test" {
+		t.Fatalf("prod: %+v", prod)
+	}
+	if rec := do(h, "POST", fmt.Sprintf("/api/apps/%d/environments", dev.ID), `{"environment":"prod"}`, cookie); rec.Code != http.StatusConflict {
+		t.Fatalf("add twice: %d", rec.Code)
+	}
+	if rec := do(h, "POST", fmt.Sprintf("/api/apps/%d/environments", dev.ID), `{"environment":"nowhere"}`, cookie); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown environment: %d %s", rec.Code, rec.Body)
+	}
+	a, _ := st.App(t.Context(), dev.ID)
+	b, _ := st.App(t.Context(), prod.ID)
+	if string(a.Spec) == string(b.Spec) {
+		t.Error("the deployments share a sealed spec")
+	}
+
+	// An edit for all environments keeps each one's name and secrets.
+	edited := strings.Replace(text, "image: nginx", "image: nginx:1.27", 1)
+	rec = do(h, "PUT", fmt.Sprintf("/api/apps/%d/spec", dev.ID), fmt.Sprintf(`{"spec":%s,"all":true}`, jsonString(edited)), cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update all: %d %s", rec.Code, rec.Body)
+	}
+	rec = do(h, "GET", fmt.Sprintf("/api/apps/%d", prod.ID), "", cookie)
+	json.Unmarshal(rec.Body.Bytes(), &prod)
+	if !strings.Contains(prod.Spec, "nginx:1.27") || !strings.Contains(prod.Spec, "name: shop-prod") {
+		t.Fatalf("prod after update all:\n%s", prod.Spec)
+	}
+	// An edit for one leaves the other alone.
+	rec = do(h, "PUT", fmt.Sprintf("/api/apps/%d/spec", dev.ID), fmt.Sprintf(`{"spec":%s}`, jsonString(strings.Replace(strings.Replace(edited, "nginx:1.27", "nginx:1.28", 1), "shop", "shop-dev", 1))), cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update one: %d %s", rec.Code, rec.Body)
+	}
+	rec = do(h, "GET", fmt.Sprintf("/api/apps/%d", prod.ID), "", cookie)
+	json.Unmarshal(rec.Body.Bytes(), &prod)
+	if strings.Contains(prod.Spec, "1.28") {
+		t.Error("an edit of one environment reached another")
+	}
+
+	// Environments with apps cannot be deleted; empty ones can.
+	var envs []environmentView
+	json.Unmarshal(do(h, "GET", "/api/environments", "", cookie).Body.Bytes(), &envs)
+	if len(envs) != 2 || envs[0].Name != "dev" || envs[0].Apps != 1 {
+		t.Fatalf("environments: %+v", envs)
+	}
+	if rec := do(h, "DELETE", fmt.Sprintf("/api/environments/%d", envs[0].ID), "", cookie); rec.Code != http.StatusConflict {
+		t.Fatalf("delete with apps: %d %s", rec.Code, rec.Body)
+	}
+	do(h, "POST", "/api/environments", `{"name":"empty"}`, cookie)
+	json.Unmarshal(do(h, "GET", "/api/environments", "", cookie).Body.Bytes(), &envs)
+	for _, e := range envs {
+		if e.Name == "empty" {
+			if rec := do(h, "DELETE", fmt.Sprintf("/api/environments/%d", e.ID), "", cookie); rec.Code != http.StatusNoContent {
+				t.Fatalf("delete empty: %d", rec.Code)
+			}
+		}
+	}
+}

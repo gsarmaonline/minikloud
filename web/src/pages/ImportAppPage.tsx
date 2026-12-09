@@ -19,7 +19,7 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
 import type { ComposeImport, Finding } from '../api'
-import { useCreateApp, useImportCompose } from '../apps'
+import { useCreateApp, useEnvironments, useImportCompose } from '../apps'
 import { useClusters } from '../clusters'
 
 const dispositionBadge: Record<Finding['disposition'], { label: string; color: string }> = {
@@ -86,6 +86,8 @@ export function ImportAppPage() {
   const importer = useImportCompose()
   const create = useCreateApp()
   const { data: clusters } = useClusters()
+  const { data: envs } = useEnvironments()
+  const [environment, setEnvironment] = useState<string | null>(null)
 
   const [name, setName] = useState('')
   const [file, setFile] = useState('')
@@ -257,20 +259,35 @@ export function ImportAppPage() {
                 onChange={(e) => setSpec(e.currentTarget.value)}
               />
               <Group justify="space-between" align="flex-end">
-                <Select
-                  label="Cluster"
-                  placeholder="Choose a cluster"
-                  data={clusterOptions}
-                  value={clusterId}
-                  onChange={setClusterId}
-                  w={280}
-                />
+                <Group align="flex-end">
+                  <Select
+                    label="Environment"
+                    placeholder="None"
+                    clearable
+                    data={(envs ?? []).map((e) => e.name)}
+                    value={environment}
+                    onChange={(v) => {
+                      setEnvironment(v)
+                      const def = envs?.find((e) => e.name === v)?.cluster_id
+                      if (def) setClusterId(String(def))
+                    }}
+                    w={180}
+                  />
+                  <Select
+                    label="Cluster"
+                    placeholder="Choose a cluster"
+                    data={clusterOptions}
+                    value={clusterId}
+                    onChange={setClusterId}
+                    w={280}
+                  />
+                </Group>
                 <Button
                   disabled={blocked || clusterId === null || spec.trim() === ''}
                   loading={create.isPending}
                   onClick={() =>
                     create.mutate(
-                      { clusterId: Number(clusterId), spec },
+                      { clusterId: Number(clusterId), spec, environment: environment ?? undefined },
                       { onSuccess: (app) => navigate(`/apps/${app.id}`) },
                     )
                   }

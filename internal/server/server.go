@@ -77,6 +77,11 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("GET /api/clusters/{id}/platform/health", s.requireAuth(s.platformHealth))
 
 	api.HandleFunc("POST /api/compose/import", s.requireAuth(s.importCompose))
+	api.HandleFunc("GET /api/environments", s.requireAuth(s.listEnvironments))
+	api.HandleFunc("POST /api/environments", s.requireAuth(s.createEnvironment))
+	api.HandleFunc("PATCH /api/environments/{id}", s.requireAuth(s.updateEnvironment))
+	api.HandleFunc("DELETE /api/environments/{id}", s.requireAuth(s.deleteEnvironment))
+	api.HandleFunc("POST /api/apps/{id}/environments", s.requireAuth(s.addToEnvironment))
 	api.HandleFunc("GET /api/apps", s.requireAuth(s.listApps))
 	api.HandleFunc("POST /api/apps", s.requireAuth(s.createApp))
 	api.HandleFunc("GET /api/apps/{id}", s.requireAuth(s.getApp))

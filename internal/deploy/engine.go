@@ -47,13 +47,17 @@ func NewEngine(st *store.Store, runner Runner, box *secrets.Box, logger *slog.Lo
 	return &Engine{store: st, runner: runner, box: box, logger: logger, queued: map[int64]bool{}, problems: map[string]*problem{}, client: &http.Client{Timeout: 10 * time.Second}}
 }
 
-// Spec returns the stored spec of an app.
+// Spec returns the spec an app runs: the stored one, with the overrides of
+// its environment applied.
 func (e *Engine) Spec(app store.App) (spec.Spec, error) {
-	plain, err := e.box.Open(app.Spec)
+	s, err := e.RawSpec(app)
 	if err != nil {
-		return spec.Spec{}, fmt.Errorf("open spec of app %s: %w", app.Name, err)
+		return spec.Spec{}, err
 	}
-	return spec.Parse(plain)
+	if app.Environment != "" {
+		s = s.ForEnv(app.Environment)
+	}
+	return s, nil
 }
 
 func (e *Engine) seal(s spec.Spec) ([]byte, error) {
@@ -84,7 +88,7 @@ func (e *Engine) Update(ctx context.Context, app store.App, next spec.Spec) erro
 	if next.Name != app.Name {
 		return invalid("the name of an app cannot change")
 	}
-	prev, err := e.Spec(app)
+	prev, err := e.RawSpec(app)
 	if err != nil {
 		return err
 	}
