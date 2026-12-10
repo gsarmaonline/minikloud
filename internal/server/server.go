@@ -31,7 +31,7 @@ type Server struct {
 
 // New returns the HTTP handler: JSON API under /api/, and the SPA for
 // everything else.
-func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Engine, de *deploy.Engine, box *secrets.Box, cl *cloud.Provisioner, dist fs.FS, logger *slog.Logger) http.Handler {
+func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Engine, de *deploy.Engine, box *secrets.Box, cl *cloud.Provisioner, dist, site fs.FS, logger *slog.Logger) http.Handler {
 	s := &Server{cfg: cfg, store: st, nodes: nm, platform: pe, deploy: de, box: box, cloud: cl, logger: logger}
 
 	api := http.NewServeMux()
@@ -111,7 +111,22 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	// hosts differ in the content type they send.
 	mux.HandleFunc("POST /api/hooks/{id}/{token}", s.hook)
 	mux.Handle("/api/", requireJSON(api))
-	mux.Handle("/", spaHandler(dist))
+	spa := spaHandler(dist)
+	if site == nil {
+		mux.Handle("/", spa)
+	} else {
+		mux.Handle("/about/", s.siteHandler(site))
+		// Someone who is not logged in lands on the website; a logged-in
+		// user lands on the dashboard. Deep links go to the app as before,
+		// which sends them to the login page.
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" && !s.loggedIn(r) {
+				http.Redirect(w, r, "/about/", http.StatusFound)
+				return
+			}
+			spa.ServeHTTP(w, r)
+		})
+	}
 	return logRequests(logger, mux)
 }
 

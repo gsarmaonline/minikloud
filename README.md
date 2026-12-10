@@ -56,9 +56,18 @@ reach it through an SSH tunnel (`ssh -N -L 8080:localhost:8080 user@host`).
 
 ## Website
 
-`site/` is the public website: plain HTML, CSS and JavaScript with no build step, so it can be hosted
-anywhere that serves static files (GitHub Pages, Netlify, a bucket). Its top-right button says
-**Login**, or **Dashboard** when you are logged in.
+The binary serves the public website itself, from `site/` (plain HTML, CSS and JavaScript, embedded
+at build time):
+
+- **`/`** is the dashboard for someone who is logged in, and the website for anyone else (they are
+  sent to `/about/`). A deep link such as `/apps/3` goes to the app, which sends a visitor to `/login`.
+- **`/about/`** is the website at any time. Its top-right button says **Login**, or **Dashboard** when
+  you are logged in. The login page has a *Back to the website* link.
+
+The website and the app share an address, so the button needs no setup and no cross-origin request.
+
+**Hosting the website elsewhere.** `site/` also works as a static site on its own (GitHub Pages,
+Netlify, a bucket):
 
 1. Set `appUrl` in `site/config.js` to where your minikloud runs.
 2. Start minikloud with `MINIKLOUD_SITE_ORIGIN` set to the site's origin, for example
@@ -66,7 +75,7 @@ anywhere that serves static files (GitHub Pages, Netlify, a bucket). Its top-rig
 
 The site asks `GET {appUrl}/api/auth/me` with your cookie. minikloud answers that one route for that
 one origin, and nothing else is opened to it. A browser sends the session cookie only when the site
-and the app are on the same site, such as `minikloud.example.com` and `app.example.com`. On unrelated
+and the app are on the same site, such as `minikloud.example.com` and `app.example.com`; on unrelated
 domains the button stays on Login, which still goes to the right place. Preview it with
 `python3 -m http.server -d site`.
 

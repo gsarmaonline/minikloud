@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +27,11 @@ func newTestServer(t *testing.T, dist fstest.MapFS) (http.Handler, *store.Store)
 
 func newTestServerWith(t *testing.T, cfg config.Config, dist fstest.MapFS) (http.Handler, *store.Store) {
 	t.Helper()
+	return newTestServerFull(t, cfg, dist, nil)
+}
+
+func newTestServerFull(t *testing.T, cfg config.Config, dist fstest.MapFS, site fs.FS) (http.Handler, *store.Store) {
+	t.Helper()
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +47,7 @@ func newTestServerWith(t *testing.T, cfg config.Config, dist fstest.MapFS) (http
 		t.Fatal(err)
 	}
 	nm := nodes.NewManager(st, signer, box, logger)
-	h := New(cfg, st, nm, platform.NewEngine(st, nm, logger), deploy.NewEngine(st, nm, box, logger), box, cloud.NewProvisioner(st, nm, box), dist, logger)
+	h := New(cfg, st, nm, platform.NewEngine(st, nm, logger), deploy.NewEngine(st, nm, box, logger), box, cloud.NewProvisioner(st, nm, box), dist, site, logger)
 	return h, st
 }
 
@@ -343,5 +349,56 @@ func TestSiteMayAskIfLoggedIn(t *testing.T) {
 	h2.ServeHTTP(rec, req)
 	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
 		t.Error("an origin was allowed with no site configured")
+	}
+}
+
+func TestWebsiteInTheBinary(t *testing.T) {
+	dist := fstest.MapFS{"index.html": {Data: []byte("<html>dashboard</html>")}, "assets/app.js": {Data: []byte("app")}}
+	site := fstest.MapFS{
+		"index.html": {Data: []byte("<html>landing</html>")},
+		"style.css":  {Data: []byte("body{}")},
+		"config.js":  {Data: []byte("window.MINIKLOUD = { appUrl: 'http://elsewhere' }")},
+	}
+	h, st := newTestServerFull(t, config.Config{}, dist, site)
+	cookie := login(t, h, st)
+
+	// Not logged in, the root is the website.
+	rec := do(h, "GET", "/", "")
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/about/" {
+		t.Fatalf("/ logged out: %d %v", rec.Code, rec.Header())
+	}
+	if rec := do(h, "GET", "/about/", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "landing") {
+		t.Fatalf("/about/: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "GET", "/about", ""); rec.Code/100 != 3 || rec.Header().Get("Location") != "/about/" {
+		t.Fatalf("/about: %d %v", rec.Code, rec.Header())
+	}
+	if rec := do(h, "GET", "/about/style.css", ""); rec.Code != http.StatusOK || rec.Body.String() != "body{}" {
+		t.Fatalf("style: %d %q", rec.Code, rec.Body)
+	}
+	// The page talks to its own app, whatever config.js a standalone copy has.
+	if rec := do(h, "GET", "/about/config.js", ""); !strings.Contains(rec.Body.String(), "appUrl: ''") || strings.Contains(rec.Body.String(), "elsewhere") {
+		t.Fatalf("config.js: %s", rec.Body)
+	}
+
+	// Logged in, the root is the dashboard, and the website is still there.
+	if rec := do(h, "GET", "/", "", cookie); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "dashboard") {
+		t.Fatalf("/ logged in: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "GET", "/about/", "", cookie); !strings.Contains(rec.Body.String(), "landing") {
+		t.Fatalf("/about/ logged in: %s", rec.Body)
+	}
+	// A deep link still goes to the app, which sends a visitor to /login.
+	if rec := do(h, "GET", "/apps/3", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "dashboard") {
+		t.Fatalf("deep link: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "GET", "/login", ""); !strings.Contains(rec.Body.String(), "dashboard") {
+		t.Fatalf("/login: %s", rec.Body)
+	}
+	if rec := do(h, "POST", "/about/", "{}", cookie); rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /about/: %d", rec.Code)
+	}
+	if rec := do(h, "GET", "/api/health", ""); rec.Code != http.StatusOK {
+		t.Fatalf("api: %d", rec.Code)
 	}
 }

@@ -1,5 +1,6 @@
 import {
   Alert,
+  Anchor,
   Button,
   Center,
   Group,
@@ -11,7 +12,7 @@ import {
   Title,
 } from '@mantine/core'
 import { useForm } from '@mantine/form'
-import { IconAlertCircle, IconCloud } from '@tabler/icons-react'
+import { IconAlertCircle, IconArrowLeft, IconCloud } from '@tabler/icons-react'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 
 import { useCurrentUser, useLogin } from '../auth'
@@ -77,6 +78,15 @@ export function LoginPage() {
             </Button>
           </Stack>
         </form>
+        {/* A plain link: the website is served by minikloud, outside the SPA's routes. */}
+        <Group justify="center" mt="md">
+          <Anchor href="/about/" size="sm" c="dimmed">
+            <Group gap={4} component="span">
+              <IconArrowLeft size={14} />
+              Back to the website
+            </Group>
+          </Anchor>
+        </Group>
       </Paper>
     </Center>
   )

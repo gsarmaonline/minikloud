@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -208,4 +210,33 @@ func (s *Server) siteMayAsk(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+// loggedIn reports whether the request has a valid session.
+func (s *Server) loggedIn(r *http.Request) bool {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return false
+	}
+	_, err = s.store.SessionUser(r.Context(), hashToken(c.Value))
+	return err == nil
+}
+
+// siteHandler serves the public website under /about/. Its config.js is
+// generated: the website is on the same address as the app, so the Login /
+// Dashboard button needs no address and no cross-origin request.
+func (s *Server) siteHandler(site fs.FS) http.Handler {
+	files := http.StripPrefix("/about/", http.FileServerFS(site))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if r.URL.Path == "/about/config.js" {
+			w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			io.WriteString(w, "window.MINIKLOUD = { appUrl: '' }\n")
+			return
+		}
+		files.ServeHTTP(w, r)
+	})
 }

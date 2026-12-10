@@ -5,9 +5,12 @@
 // the same site (for example minikloud.example.com and app.example.com),
 // because the session cookie is not sent across sites.
 ;(function () {
-  var app = ((window.MINIKLOUD || {}).appUrl || '').replace(/\/+$/, '')
+  // An empty appUrl is the app on the same address, which is how the
+  // minikloud binary serves this page. No appUrl at all turns the button off.
+  var cfg = window.MINIKLOUD || {}
   var button = document.getElementById('account')
-  if (!button || !app) return
+  if (!button || typeof cfg.appUrl !== 'string') return
+  var app = cfg.appUrl.replace(/\/+$/, '')
 
   function show(state) {
     button.dataset.state = state
