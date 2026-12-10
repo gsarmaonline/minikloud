@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>minikloud: your own cloud platform, on servers you already have</title>
+    <meta
+      name="description"
+      content="minikloud is a self-hosted PaaS. Add servers over SSH or create them at Hetzner or AWS, and deploy apps from a docker-compose file with databases, backups and HTTPS."
+    />
+    <link rel="stylesheet" href="style.css" />
+    <script src="config.js"></script>
+    <script src="site.js" defer></script>
+  </head>
+  <body>
+    <header class="top">
+      <a class="brand" href="#top" aria-label="minikloud home"><span class="mark" aria-hidden="true"></span>minikloud</a>
+      <nav aria-label="Main">
+        <a href="#features">Features</a>
+        <a href="#how">How it works</a>
+        <a href="#install">Install</a>
+        <a href="https://github.com/gsarmaonline/minikloud">GitHub</a>
+      </nav>
+      <!-- Login until the app says there is a session, then Dashboard. -->
+      <a id="account" class="button" href="#" data-state="login">Login</a>
+    </header>
+
+    <main id="top">
+      <section class="hero">
+        <p class="eyebrow">Self-hosted PaaS</p>
+        <h1>Your own cloud platform,<br />on servers you already have.</h1>
+        <p class="lead">
+          Point minikloud at a few machines. It installs Kubernetes, then deploys your apps from a docker-compose
+          file, with databases, backups and HTTPS, from one binary and one dashboard.
+        </p>
+        <div class="actions">
+          <a class="button big" href="#install">Install minikloud</a>
+          <a class="button big ghost" href="#how">See how it works</a>
+        </div>
+      </section>
+
+      <section id="features" class="grid">
+        <h2>What you get</h2>
+        <article>
+          <h3>Servers, any way you have them</h3>
+          <p>
+            Add machines over SSH, create servers at Hetzner Cloud or AWS, or connect a cluster you already run
+            (EKS, GKE). minikloud installs k3s and keeps the firewall tight.
+          </p>
+        </article>
+        <article>
+          <h3>From docker-compose to running</h3>
+          <p>
+            Import a compose file and see exactly what was converted and what needs a decision. Build from a Git
+            repository, or pull an image.
+          </p>
+        </article>
+        <article>
+          <h3>Databases that are looked after</h3>
+          <p>
+            Postgres and Redis come with nightly backups, one-click restore, and optional encrypted copies in your
+            own object storage.
+          </p>
+        </article>
+        <article>
+          <h3>HTTPS and domains</h3>
+          <p>Point a domain at the cluster and minikloud gets and renews the certificate.</p>
+        </article>
+        <article>
+          <h3>Dev, staging, prod: or anything</h3>
+          <p>
+            One spec, a deployment per environment. Promote the exact image that was tested, and protect production
+            behind a typed confirmation.
+          </p>
+        </article>
+        <article>
+          <h3>Releases you can undo</h3>
+          <p>Every deploy is a release. Roll back in a click, deploy on a push to Git, and get alerted when pods fail.</p>
+        </article>
+      </section>
+
+      <section id="how" class="steps">
+        <h2>How it works</h2>
+        <ol>
+          <li>
+            <h3>Add servers</h3>
+            <p>Give minikloud SSH access to a machine, or let it create servers at a cloud provider for you.</p>
+          </li>
+          <li>
+            <h3>Make a cluster</h3>
+            <p>minikloud installs k3s and applies the platform: ingress, certificates, a registry and a builder.</p>
+          </li>
+          <li>
+            <h3>Deploy an app</h3>
+            <p>Import a compose file, review the result, and deploy. Each app runs in a namespace of its own.</p>
+          </li>
+        </ol>
+      </section>
+
+      <section id="install" class="install">
+        <h2>Install</h2>
+        <p>minikloud is a single Go binary with the dashboard built in. It needs Go and Node to build.</p>
+        <pre><code>git clone https://github.com/gsarmaonline/minikloud
+cd minikloud
+make build
+MINIKLOUD_ADMIN_PASSWORD=choose-one ./bin/minikloud</code></pre>
+        <p>
+          Open <code>http://localhost:8080</code> and log in as <code>admin</code>. The README covers running it as
+          a service and putting HTTPS in front of it.
+        </p>
+      </section>
+    </main>
+
+    <footer>
+      <span>minikloud</span>
+      <a href="https://github.com/gsarmaonline/minikloud">Source on GitHub</a>
+    </footer>
+  </body>
+</html>

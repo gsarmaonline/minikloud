@@ -21,6 +21,11 @@ import (
 
 func newTestServer(t *testing.T, dist fstest.MapFS) (http.Handler, *store.Store) {
 	t.Helper()
+	return newTestServerWith(t, config.Config{}, dist)
+}
+
+func newTestServerWith(t *testing.T, cfg config.Config, dist fstest.MapFS) (http.Handler, *store.Store) {
+	t.Helper()
 	st, err := store.Open(":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -36,7 +41,7 @@ func newTestServer(t *testing.T, dist fstest.MapFS) (http.Handler, *store.Store)
 		t.Fatal(err)
 	}
 	nm := nodes.NewManager(st, signer, box, logger)
-	h := New(config.Config{}, st, nm, platform.NewEngine(st, nm, logger), deploy.NewEngine(st, nm, box, logger), box, cloud.NewProvisioner(st, nm, box), dist, logger)
+	h := New(cfg, st, nm, platform.NewEngine(st, nm, logger), deploy.NewEngine(st, nm, box, logger), box, cloud.NewProvisioner(st, nm, box), dist, logger)
 	return h, st
 }
 
@@ -292,5 +297,51 @@ func TestNodeAuthValidationAndSecrecy(t *testing.T) {
 	n, _ := st.Node(context.Background(), 1)
 	if n.AuthSecret != nil {
 		t.Fatal("secret kept after switching to the minikloud key")
+	}
+}
+
+func TestSiteMayAskIfLoggedIn(t *testing.T) {
+	h, st := newTestServerWith(t, config.Config{SiteOrigin: "https://minikloud.example.com"}, nil)
+	cookie := login(t, h, st)
+	ask := func(path, origin string, session bool) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		if session {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+	const site = "https://minikloud.example.com"
+	// The site hears the answer, whether it is yes or no.
+	for session, want := range map[bool]int{true: 200, false: 401} {
+		rec := ask("/api/auth/me", site, session)
+		if rec.Code != want || rec.Header().Get("Access-Control-Allow-Origin") != site || rec.Header().Get("Access-Control-Allow-Credentials") != "true" {
+			t.Errorf("session=%v: %d %v", session, rec.Code, rec.Header())
+		}
+	}
+	// Nobody else does, and no other route is opened to the site.
+	for _, tc := range []struct{ path, origin string }{
+		{"/api/auth/me", "https://evil.example.com"},
+		{"/api/auth/me", "https://minikloud.example.com.evil.com"},
+		{"/api/auth/me", ""},
+		{"/api/nodes", site},
+	} {
+		if v := ask(tc.path, tc.origin, true).Header().Get("Access-Control-Allow-Origin"); v != "" {
+			t.Errorf("%s from %q was allowed: %q", tc.path, tc.origin, v)
+		}
+	}
+	// With no site configured, nothing is allowed.
+	h2, st2 := newTestServer(t, nil)
+	req := httptest.NewRequest("GET", "/api/auth/me", nil)
+	req.Header.Set("Origin", site)
+	req.AddCookie(login(t, h2, st2))
+	rec := httptest.NewRecorder()
+	h2.ServeHTTP(rec, req)
+	if rec.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Error("an origin was allowed with no site configured")
 	}
 }

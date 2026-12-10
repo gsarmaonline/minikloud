@@ -4,6 +4,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type Config struct {
@@ -17,6 +18,11 @@ type Config struct {
 	// SecureCookies sets the Secure flag on the session cookie. Enable it
 	// whenever minikloud is served over HTTPS.
 	SecureCookies bool
+
+	// SiteOrigin is the origin of the public website (for example
+	// https://minikloud.example.com). It may ask whether you are logged in,
+	// so its Login button can say Dashboard. Empty allows no website.
+	SiteOrigin string
 }
 
 func Load() Config {
@@ -26,6 +32,7 @@ func Load() Config {
 		AdminUsername: env("MINIKLOUD_ADMIN_USERNAME", "admin"),
 		AdminPassword: os.Getenv("MINIKLOUD_ADMIN_PASSWORD"),
 		SecureCookies: os.Getenv("MINIKLOUD_SECURE_COOKIES") == "true",
+		SiteOrigin:    strings.TrimRight(os.Getenv("MINIKLOUD_SITE_ORIGIN"), "/"),
 	}
 }
 

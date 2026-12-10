@@ -191,3 +191,21 @@ func EnsureAdmin(ctx context.Context, st *store.Store, username, password string
 	_, err = st.CreateUser(ctx, username, hash)
 	return generated, err
 }
+
+// siteMayAsk lets the public website, and only the origin named in
+// MINIKLOUD_SITE_ORIGIN, read the answer of a request with the visitor's
+// cookie, so the site can show a Dashboard button to someone who is logged
+// in. It gives that origin nothing else: no other route has these headers,
+// and a browser sends the cookie only when the site and the app are the same
+// site.
+func (s *Server) siteMayAsk(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if o := s.cfg.SiteOrigin; o != "" && r.Header.Get("Origin") == o {
+			h := w.Header()
+			h.Set("Access-Control-Allow-Origin", o)
+			h.Set("Access-Control-Allow-Credentials", "true")
+			h.Add("Vary", "Origin")
+		}
+		next(w, r)
+	}
+}

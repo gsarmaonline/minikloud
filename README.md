@@ -45,6 +45,7 @@ make run     # build and run the single binary on :8080
 | `MINIKLOUD_ADMIN_USERNAME` | `admin` | Username of the bootstrap admin |
 | `MINIKLOUD_ADMIN_PASSWORD` | _(generated)_ | Password of the bootstrap admin |
 | `MINIKLOUD_SECURE_COOKIES` | `false` | Set to `true` when serving over HTTPS |
+| `MINIKLOUD_SITE_ORIGIN` | _(none)_ | Origin of the public website (below), allowed to ask whether you are logged in |
 
 ### Running as a service
 
@@ -52,6 +53,22 @@ make run     # build and run the single binary on :8080
 minikloud at boot or login and restart it when it stops. The steps are in the comment at the top
 of each file. Both listen on `127.0.0.1:8080`: put a reverse proxy with HTTPS in front of it, or
 reach it through an SSH tunnel (`ssh -N -L 8080:localhost:8080 user@host`).
+
+## Website
+
+`site/` is the public website: plain HTML, CSS and JavaScript with no build step, so it can be hosted
+anywhere that serves static files (GitHub Pages, Netlify, a bucket). Its top-right button says
+**Login**, or **Dashboard** when you are logged in.
+
+1. Set `appUrl` in `site/config.js` to where your minikloud runs.
+2. Start minikloud with `MINIKLOUD_SITE_ORIGIN` set to the site's origin, for example
+   `https://minikloud.example.com`.
+
+The site asks `GET {appUrl}/api/auth/me` with your cookie. minikloud answers that one route for that
+one origin, and nothing else is opened to it. A browser sends the session cookie only when the site
+and the app are on the same site, such as `minikloud.example.com` and `app.example.com`. On unrelated
+domains the button stays on Login, which still goes to the right place. Preview it with
+`python3 -m http.server -d site`.
 
 ## Authentication
 
