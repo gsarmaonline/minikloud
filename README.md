@@ -480,6 +480,22 @@ Not done: auto-unseal with a cloud KMS (one unseal key and the root token are ke
 instead), a highly available OpenBao (it is one pod), backups of OpenBao's volume, AWS Secrets
 Manager, per-app access rules (every app can refer to every secret), and showing which apps use a secret.
 
+## Looking inside
+
+- **Contents.** Every database, cache and bucket that runs in a cluster has a page that shows what it
+  holds: the tables of a Postgres and their rows, the keys of a Redis and their values, the folders and
+  objects of an S3 bucket with a preview of text. It is read only: a Postgres session is opened read only,
+  and no Redis or S3 command that writes is built. Values are cut (500 characters a cell, 64 KB an object)
+  and a page is at most 100 rows. The reads run inside the service's own pod, over SSH to the cluster's
+  server. Managed cloud databases are not browsable yet.
+- **Usage history.** Nodes are measured at every check (a minute): CPU, memory, disk, network and load.
+  Apps and in-cluster data services are measured from the metrics server: CPU, memory, pods and restarts.
+  Charts on the node, cluster, app and data pages show 1 hour to 14 days, which is how long
+  measurements are kept. A gap is a time the machine could not be reached.
+- **Terminal.** A node's page has a terminal: a shell as the node's SSH user, carried over a WebSocket and
+  checked against the host key like every other connection. Only a page of minikloud's own origin can
+  open one. At most 8 are open at once, and one closes after half an hour without typing or 8 hours.
+
 ## Git sync
 
 Settings → Git sync keeps apps and cluster settings in a Git repository, in one of two modes. It is

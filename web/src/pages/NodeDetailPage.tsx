@@ -1,12 +1,15 @@
-import { Alert, Anchor, Button, Card, Code, Group, Loader, SimpleGrid, Stack, Text, Title } from '@mantine/core'
-import { IconArrowLeft, IconRefresh } from '@tabler/icons-react'
-import { Link, useParams } from 'react-router'
+import { Alert, Anchor, Button, Card, Code, Group, Loader, SimpleGrid, Stack, Tabs, Text, Title } from '@mantine/core'
+import { IconArrowLeft, IconRefresh, IconTerminal2 } from '@tabler/icons-react'
+import { lazy, Suspense } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router'
 
 import { formatDisk, formatMemory, formatRelative, formatUptime } from '../format'
 import { NodeStatusBadge } from '../components/nodes/NodeStatusBadge'
 import { NODE_CHARTS, UsagePanel } from '../components/metrics/UsagePanel'
 import { useClusters } from '../clusters'
 import { useCheckNode, useNodes } from '../nodes'
+
+const Terminal = lazy(() => import('../components/nodes/Terminal'))
 
 function Field({ label, value }: { label: string; value?: string | number | null }) {
   return (
@@ -26,6 +29,8 @@ export function NodeDetailPage() {
   const clusters = useClusters().data
   const check = useCheckNode()
   const node = nodes?.find((n) => n.id === id)
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') ?? 'overview'
 
   if (isPending) return <Loader />
   if (!node) return <Alert color="red">No such node.</Alert>
@@ -52,9 +57,18 @@ export function NodeDetailPage() {
             </Text>
           )}
         </Group>
-        <Button variant="default" leftSection={<IconRefresh size={16} />} loading={check.isPending} onClick={() => check.mutate(node.id)}>
-          Check now
-        </Button>
+        <Group gap="xs">
+          <Button variant="default" leftSection={<IconRefresh size={16} />} loading={check.isPending} onClick={() => check.mutate(node.id)}>
+            Check now
+          </Button>
+          <Button
+            leftSection={<IconTerminal2 size={16} />}
+            disabled={node.status !== 'online'}
+            onClick={() => setParams({ tab: 'terminal' }, { replace: true })}
+          >
+            Terminal
+          </Button>
+        </Group>
       </Group>
 
       {node.last_error && (
@@ -72,6 +86,13 @@ export function NodeDetailPage() {
         </Alert>
       )}
 
+      <Tabs value={tab} onChange={(v) => setParams(v && v !== 'overview' ? { tab: v } : {}, { replace: true })} keepMounted={false}>
+        <Tabs.List>
+          <Tabs.Tab value="overview">Overview</Tabs.Tab>
+          <Tabs.Tab value="terminal" disabled={node.status !== 'online'}>Terminal</Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel value="overview" pt="md">
+      <Stack>
       <Card withBorder padding="md">
         <SimpleGrid cols={{ base: 2, sm: 3, lg: 4 }}>
           <Field label="Address" value={`${node.username}@${node.host}:${node.port}`} />
@@ -106,6 +127,14 @@ export function NodeDetailPage() {
 
       <Title order={4}>Usage</Title>
       <UsagePanel subject={`node:${node.id}`} charts={NODE_CHARTS} />
+      </Stack>
+        </Tabs.Panel>
+        <Tabs.Panel value="terminal" pt="md">
+          <Suspense fallback={<Loader />}>
+            <Terminal nodeId={node.id} />
+          </Suspense>
+        </Tabs.Panel>
+      </Tabs>
     </Stack>
   )
 }
