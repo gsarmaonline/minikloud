@@ -65,6 +65,31 @@ export function useCreateCloudAccount() {
 }
 export const useProvision = (clusterId: number) =>
   useInvalidating((input: Parameters<typeof api.provision>[1]) => api.provision(clusterId, input))
+export const useCloudStatus = (clusterId: number) =>
+  useQuery({
+    queryKey: ['clusters', clusterId, 'cloud'],
+    queryFn: () => api.cloudStatus(clusterId),
+    // Look often while servers are being made, and now and then otherwise.
+    refetchInterval: (q) => (q.state.data?.working ? 3_000 : 15_000),
+  })
+
+/** Mutation that refreshes the cluster and its cloud status when it settles. */
+function useCloudAction<A, R>(fn: (a: A) => Promise<R>) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: fn,
+    onError: notifyError,
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['clusters'] })
+      qc.invalidateQueries({ queryKey: ['nodes'] })
+    },
+  })
+}
+export const useReconcileCloud = () => useCloudAction((clusterId: number) => api.reconcileCloud(clusterId))
+export const useAdoptCluster = () => useCloudAction((clusterId: number) => api.adoptCluster(clusterId))
+export const useReplaceServer = () => useCloudAction((nodeId: number) => api.replaceServer(nodeId))
+export const useUnlockState = () => useCloudAction((name: string) => api.unlockState(name))
+export const useNewStateToken = () => useMutation({ mutationFn: (name: string) => api.newStateToken(name), onError: notifyError })
 export const useDestroyServer = () => useInvalidating((nodeId: number) => api.destroyServer(nodeId))
 
 export function useDeleteCluster() {

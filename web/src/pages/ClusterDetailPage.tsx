@@ -27,6 +27,7 @@ import {
   IconFileText,
   IconPlayerPlay,
   IconPlus,
+  IconRefresh,
   IconTrash,
   IconUnlink,
 } from '@tabler/icons-react'
@@ -39,11 +40,13 @@ import {
   useCluster,
   useDeleteCluster,
   useDestroyServer,
+  useReplaceServer,
   useInstallK3s,
   useSetNodeCluster,
   useUninstallK3s,
 } from '../clusters'
 import { CloudServersModal } from '../components/clusters/CloudServersModal'
+import { CloudStatusCard } from '../components/clusters/CloudStatusCard'
 import { JobLogModal } from '../components/clusters/JobLogModal'
 import { K3sBadge } from '../components/clusters/K3sBadge'
 import { PlatformCard } from '../components/clusters/PlatformCard'
@@ -134,6 +137,7 @@ function NodeRow({
   const uninstall = useUninstallK3s()
   const setCluster = useSetNodeCluster()
   const destroy = useDestroyServer()
+  const replace = useReplaceServer()
   const { status, role } = node.k3s
   const working = status === 'installing' || status === 'uninstalling'
   const willBeServer = cluster.server_node_id === null || cluster.server_node_id === node.id
@@ -266,6 +270,29 @@ function NodeRow({
                   Uninstall k3s
                 </Menu.Item>
               )}
+              {node.cloud && (
+                <Menu.Item
+                  color="red"
+                  leftSection={<IconRefresh size={16} />}
+                  onClick={() =>
+                    modals.openConfirmModal({
+                      title: `Replace ${node.name}?`,
+                      children: (
+                        <Text size="sm">
+                          This deletes the server at the cloud provider, if it is still there, and makes a new one of the
+                          same size that joins the cluster. Whatever was on the old server is gone. minikloud refuses
+                          while the cluster has apps.
+                        </Text>
+                      ),
+                      labels: { confirm: 'Replace server', cancel: 'Cancel' },
+                      confirmProps: { color: 'red' },
+                      onConfirm: () => replace.mutate(node.id, { onSuccess: (job) => onShowLog(node, job.id) }),
+                    })
+                  }
+                >
+                  Replace server
+                </Menu.Item>
+              )}
               {node.cloud ? (
                 <Menu.Item
                   color="red"
@@ -379,6 +406,10 @@ export function ClusterDetailPage() {
         <Alert color="orange" title="Cannot read cluster state from the server">
           {cluster.k8s_error}
         </Alert>
+      )}
+
+      {cluster.capabilities.nodes && (
+        <CloudStatusCard clusterId={cluster.id} onShowLog={(job) => setLog({ jobId: job.id, nodeName: cluster.name })} />
       )}
 
       {cluster.capabilities.nodes && (

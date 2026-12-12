@@ -118,6 +118,34 @@ func (s *Server) destroyServer(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// replaceServer makes a new server in the place of one that is gone or broken.
+func (s *Server) replaceServer(w http.ResponseWriter, r *http.Request) {
+	id, ok := nodeID(w, r)
+	if !ok {
+		return
+	}
+	job, err := s.cloud.Replace(r.Context(), id)
+	if s.nodeErr(w, "replace server", err) {
+		return
+	}
+	s.logger.Info("cloud server replaced", "node", id)
+	writeJSON(w, http.StatusAccepted, toJobView(job))
+}
+
+// adoptCluster makes Terraform manage the servers of a cluster that were made
+// through the provider's API.
+func (s *Server) adoptCluster(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	job, err := s.cloud.Adopt(r.Context(), id)
+	if s.nodeErr(w, "adopt servers", err) {
+		return
+	}
+	writeJSON(w, http.StatusAccepted, toJobView(job))
+}
+
 // exportTerraform returns the Terraform files of a cluster's servers as a zip:
 // the configuration minikloud runs, and a backend block for its state.
 func (s *Server) exportTerraform(w http.ResponseWriter, r *http.Request) {
@@ -172,6 +200,14 @@ type cloudStatusView struct {
 	Working    bool       `json:"working"`
 	NextTry    *time.Time `json:"next_attempt,omitempty"`
 	ObservedAt *time.Time `json:"observed_at,omitempty"`
+	Provider   string     `json:"provider"`
+	// Driver is how the servers are managed: "native" or "terraform".
+	Driver string `json:"driver"`
+	// State is the Terraform state of a cluster managed with Terraform.
+	State       string `json:"state,omitempty"`
+	StateLocked bool   `json:"state_locked,omitempty"`
+	CanAdopt    bool   `json:"can_adopt"`
+	CanExport   bool   `json:"can_export"`
 }
 
 // cloudStatus says what a cluster's cloud servers should be, and how they are.
@@ -190,7 +226,16 @@ func (s *Server) cloudStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := cloudStatusView{ClusterID: id, AccountID: st.AccountID, Size: st.Size, Location: st.Location, Wanted: st.Count,
-		Actual: st.Actual, Status: st.Status, Message: st.Message, Attempts: st.Attempts, Working: st.Working}
+		Actual: st.Actual, Status: st.Status, Message: st.Message, Attempts: st.Attempts, Working: st.Working,
+		Provider: st.Provider, Driver: st.Driver, CanAdopt: st.CanAdopt, CanExport: st.CanExport}
+	if st.Driver == cloud.DriverTerraform {
+		if c, err := s.store.Cluster(r.Context(), id); err == nil {
+			v.State = cloud.StateName(c.Name)
+			if t, err := s.tfstate.Get(r.Context(), v.State); err == nil {
+				v.StateLocked = t.Locked()
+			}
+		}
+	}
 	if st.Status == store.CloudPending && !st.Working {
 		v.NextTry = &st.NextAttempt
 	}

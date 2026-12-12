@@ -312,17 +312,60 @@ driver writes the configuration for the cluster's servers and firewall, runs `te
 and keeps the state in minikloud's own state store (see Terraform state), so a person running
 `terraform` against it shares the state and the lock with minikloud.
 
-- When `terraform` (or `tofu`) is on the `PATH`, a **new** cluster at Hetzner is managed with it.
-  A cluster keeps the way its servers were made; the other providers use the native driver.
-  `MINIKLOUD_TERRAFORM=off` turns it off.
-- The state is named `cluster-<name>`. The provider's token reaches Terraform in the
-  environment, and is not written to disk. The first run downloads the provider's plugin.
-- Servers ignore changes to `user_data`, `image`, `ssh_keys` and `location`, because Terraform
-  would replace a server for them, and its data with it.
-- `GET /api/clusters/{id}/terraform` is a zip with `main.tf` (what minikloud runs), `backend.tf`
-  (the `http` backend of the cluster's state) and a README. With a token for the state, `terraform
-  plan` shows no changes; copy the state elsewhere (`terraform state pull`) to leave minikloud.
-- Clusters made with the native driver have no state, and cannot be exported yet.
+- When `terraform` (or `tofu`) is on the `PATH`, a **new** cluster at Hetzner or AWS is managed with
+  it. A cluster keeps the way its servers were made. `MINIKLOUD_TERRAFORM=off` turns it off.
+- The state is named `cluster-<name>`. The provider's token reaches Terraform in the environment
+  (`HCLOUD_TOKEN`, or `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`), and is not written to disk.
+  The first run downloads the provider's plugin.
+- Servers ignore changes that would replace them, and their data with them: `user_data`, `image`
+  (`ami` at AWS), `ssh_keys`, `location`, `public_net`.
+- At AWS the configuration builds what the native driver builds (newest Ubuntu 24.04 for the
+  size's architecture, a 40 GB gp3 disk, IMDSv2 only, a security group in the default VPC). The
+  security group's rules are separate resources, since the servers' addresses are in them and the
+  servers use the group. A cluster at AWS is in one region.
+- **Run it yourself.** `GET /api/clusters/{id}/terraform` is a zip with `main.tf` (what minikloud
+  runs), `backend.tf` (the `http` backend of the cluster's state) and a README. With a token for the
+  state (*Run Terraform yourself* on the cluster page), `terraform plan` shows no changes; copy the
+  state elsewhere (`terraform state pull`) to leave minikloud.
+- **Manage with Terraform.** A cluster made through Hetzner's API can be taken over (*Manage with
+  Terraform*, `POST /api/clusters/{id}/terraform/adopt`). The servers and the firewall are imported
+  into the state as they are. minikloud plans that first, and stops, having changed nothing, if the
+  plan would destroy or replace anything, or change a server in any way but a default being filled
+  in. For such a cluster the zip has `import` blocks and no backend, to take it over yourself.
+  Servers at AWS cannot be taken over: the rules of a security group are many resources, and are not
+  imported.
+
+### Keeping servers as they were asked for
+
+A cluster remembers what its cloud servers should be (how many, which size, where), and
+minikloud works toward it and looks at it now and then. *Create cloud servers* raises the number
+and starts the job; a destroyed server lowers it, so it is not made again. A cluster that had
+servers before this existed is given a record of what it has.
+
+- **Retries.** If making the servers fails (a full quota, a download that did not finish), minikloud
+  tries again by itself, after 1, 2, 4 and 8 minutes. It creates only the servers that are missing,
+  and sets up k3s on those that have none, so a retry never makes a second copy. After four
+  failures in a row it stops and says so; *Try again now*
+  (`POST /api/clusters/{id}/cloud/reconcile`) tries again. A request made after it gave up counts
+  from the servers that exist.
+- **Drift.** Every ten minutes it checks that each server exists, runs, and has the address minikloud
+  has (for Terraform, `terraform plan` against the state). A difference is **reported**, as
+  `drifted` with what differs, and nothing is changed.
+- **Replace server** (node menu, `POST /api/nodes/{id}/replace`) is how a person answers drift: the
+  server is deleted if it is still there, and a new one of the same size is made and joins the
+  cluster. What was on the old one is gone, so it is refused while the cluster has apps, as
+  *Destroy server* is. minikloud never does it by itself.
+- `GET /api/clusters/{id}/cloud` shows what is wanted, how many exist, the status (`pending`,
+  `in_sync`, `drifted`, `failed`), the last error and when it tries next. The cluster page shows it.
+
+Terraform and AWS are tested against doubles (a fake Hetzner API, and moto), not against the
+providers. With a moto server (`MOTO_AMIS_PATH=amis.json moto_server -p 5599`) and `terraform` on
+the `PATH`:
+
+```sh
+MK_E2E_TERRAFORM=1 go test ./internal/cloud -run 'Terraform'                             # Hetzner, against a fake
+MK_E2E_TERRAFORM=1 MK_E2E_AWS_ENDPOINT=http://127.0.0.1:5599 go test ./internal/cloud -run TerraformAWS
+```
 
 ## Environments
 

@@ -37,6 +37,38 @@ export type Node = {
   cloud: boolean
 }
 
+/** What a cluster's cloud servers should be, and how they are. */
+export type CloudStatus = {
+  cluster_id: number
+  account_id: number
+  provider: string
+  size: string
+  location: string
+  wanted: number
+  actual: number
+  status: 'pending' | 'in_sync' | 'drifted' | 'failed'
+  message: string
+  attempts: number
+  working: boolean
+  next_attempt?: string
+  observed_at?: string
+  /** How the servers are managed: through the provider's API, or with Terraform. */
+  driver: 'native' | 'terraform'
+  state?: string
+  state_locked?: boolean
+  can_adopt: boolean
+  can_export: boolean
+}
+
+/** A Terraform state minikloud keeps. The token is only in the answer that makes or replaces it. */
+export type TerraformState = {
+  name: string
+  address: string
+  locked: boolean
+  token?: string
+  backend?: string
+}
+
 export type CloudAccount = { id: number; name: string; provider: string; created_at: string }
 export type CloudOptions = {
   locations: { name: string; description: string }[]
@@ -360,6 +392,21 @@ export const api = {
   cloudOptions: (id: number) => request<CloudOptions>('GET', `/api/cloud/accounts/${id}/options`),
   provision: (clusterId: number, input: { account_id: number; count: number; size: string; location: string }) =>
     request<Job>('POST', `/api/clusters/${clusterId}/provision`, input),
+  /** The cloud status of a cluster, or null when minikloud made no servers for it. */
+  cloudStatus: async (clusterId: number): Promise<CloudStatus | null> => {
+    try {
+      return await request<CloudStatus>('GET', `/api/clusters/${clusterId}/cloud`)
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) return null
+      throw e
+    }
+  },
+  reconcileCloud: (clusterId: number) => request<Job>('POST', `/api/clusters/${clusterId}/cloud/reconcile`, {}),
+  adoptCluster: (clusterId: number) => request<Job>('POST', `/api/clusters/${clusterId}/terraform/adopt`, {}),
+  terraformExportUrl: (clusterId: number) => `/api/clusters/${clusterId}/terraform`,
+  replaceServer: (nodeId: number) => request<Job>('POST', `/api/nodes/${nodeId}/replace`, {}),
+  newStateToken: (name: string) => request<TerraformState>('POST', `/api/tfstates/${name}/token`, {}),
+  unlockState: (name: string) => request<void>('DELETE', `/api/tfstates/${name}/lock`),
   destroyServer: (nodeId: number) => request<void>('POST', `/api/nodes/${nodeId}/destroy`, {}),
   createCluster: (input: { name: string; kind?: Cluster['kind']; kubeconfig?: string }) =>
     request<Cluster>('POST', '/api/clusters', input),

@@ -55,9 +55,19 @@ func hetznerHCL(d Desired) string {
 	w("# The API token is read from the HCLOUD_TOKEN environment variable.\n\n")
 	w("terraform {\n  required_providers {\n    hcloud = {\n      source  = \"hetznercloud/hcloud\"\n      version = \"~> 1.48\"\n    }\n  }\n}\n\n")
 	w("provider \"hcloud\" {}\n\n")
+	if d.Import != nil {
+		w("# Servers and a firewall that exist already are taken over as they are.\n")
+		for _, m := range sortedByName(d.Servers) {
+			if m.ID != "" {
+				w("import {\n  to = hcloud_server.node[%s]\n  id = %s\n}\n\n", hclString(m.Name), hclString(m.ID))
+			}
+		}
+		if d.Import.Firewall != "" {
+			w("import {\n  to = hcloud_firewall.cluster\n  id = %s\n}\n\n", hclString(d.Import.Firewall))
+		}
+	}
 
-	servers := append([]Machine(nil), d.Servers...)
-	sort.Slice(servers, func(i, j int) bool { return servers[i].Name < servers[j].Name })
+	servers := sortedByName(d.Servers)
 	w("locals {\n  cluster = %s\n\n  servers = {\n", hclString(d.Cluster))
 	for _, m := range servers {
 		img := m.Image
@@ -92,8 +102,9 @@ func hetznerHCL(d Desired) string {
   }
 
   lifecycle {
-    # Changing these would replace the server, and its data with it.
-    ignore_changes = [user_data, image, ssh_keys, location]
+    # Changing these would replace the server, and its data with it, or power
+    # it off to change its address.
+    ignore_changes = [user_data, image, ssh_keys, location, public_net]
   }
 }
 
@@ -119,4 +130,10 @@ func hetznerHCL(d Desired) string {
 	}
 	w("\n  apply_to {\n    label_selector = \"minikloud-cluster=${local.cluster}\"\n  }\n}\n")
 	return b.String()
+}
+
+func sortedByName(ms []Machine) []Machine {
+	out := append([]Machine(nil), ms...)
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }

@@ -168,6 +168,13 @@ func (p *Provisioner) Provision(ctx context.Context, clusterID, accountID int64,
 	if _, err := p.driverName(account.Provider, have); err != nil {
 		return store.Job{}, invalid("%v", err)
 	}
+	if account.Provider == AWS {
+		for _, m := range have {
+			if m.Location != "" && m.Location != req.Location {
+				return store.Job{}, invalid("the servers of a cluster at AWS are in one region: this cluster's are in %s", m.Location)
+			}
+		}
+	}
 	job, err := p.store.StartClusterJob(ctx, clusterID, store.JobCloudProvision)
 	if err != nil {
 		return store.Job{}, err
@@ -509,7 +516,9 @@ func (p *Provisioner) Export(ctx context.Context, clusterID int64, address strin
 	}
 	for _, m := range servers {
 		if m.Driver != DriverTerraform {
-			return nil, invalid("the servers of this cluster are not managed with Terraform, so there is no state to hand over")
+			// Made through the provider's API: there is no state, so what is
+			// handed over brings the servers into one.
+			return p.exportNative(ctx, c)
 		}
 	}
 	nodes, err := p.store.CloudNodesOf(ctx, c.ID)

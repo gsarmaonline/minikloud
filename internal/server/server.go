@@ -67,6 +67,8 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("POST /api/nodes/{id}/destroy", s.requireAuth(s.destroyServer))
 	api.HandleFunc("GET /api/clusters/{id}/cloud", s.requireAuth(s.cloudStatus))
 	api.HandleFunc("POST /api/clusters/{id}/cloud/reconcile", s.requireAuth(s.reconcileCloud))
+	api.HandleFunc("POST /api/nodes/{id}/replace", s.requireAuth(s.replaceServer))
+	api.HandleFunc("POST /api/clusters/{id}/terraform/adopt", s.requireAuth(s.adoptCluster))
 	api.HandleFunc("GET /api/clusters/{id}/terraform", s.requireAuth(s.exportTerraform))
 	api.HandleFunc("GET /api/clusters/{id}/kubeconfig", s.requireAuth(s.clusterKubeconfig))
 	api.HandleFunc("GET /api/clusters/{id}/platform", s.requireAuth(s.getPlatform))

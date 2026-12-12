@@ -75,15 +75,15 @@ func TestTerraformExport(t *testing.T) {
 		t.Fatalf("no servers: %d %s", rec.Code, rec.Body)
 	}
 
-	acct, _ := st.CreateCloudAccount(ctx, "hz", "hetzner", []byte("sealed"))
+	acct, _ := st.CreateCloudAccount(ctx, "aws", "aws", []byte("sealed"))
 	n, _ := st.CreateNode(ctx, store.Node{Name: "prod-1", Host: "203.0.113.1", Port: 22, Username: "root"})
 	st.SetNodeCluster(ctx, n.ID, &c.ID)
-	if err := st.AddCloudServer(ctx, store.CloudServer{NodeID: n.ID, AccountID: acct.ID, ProviderID: "101", Location: "fsn1", Size: "cx22"}); err != nil {
+	if err := st.AddCloudServer(ctx, store.CloudServer{NodeID: n.ID, AccountID: acct.ID, ProviderID: "eu-west-1/i-1", Location: "eu-west-1", Size: "t4g.medium"}); err != nil {
 		t.Fatal(err)
 	}
-	// Servers made through the provider's API have no Terraform state.
-	if rec := do(h, "GET", path, "", cookie); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "not managed with Terraform") {
-		t.Fatalf("native servers: %d %s", rec.Code, rec.Body)
+	// Servers made through AWS's API have no Terraform state, and none can be made for them.
+	if rec := do(h, "GET", path, "", cookie); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "cannot take over servers at aws") {
+		t.Fatalf("native servers at AWS: %d %s", rec.Code, rec.Body)
 	}
 
 	h2, st3 := newTestServer(t, nil)
@@ -148,5 +148,25 @@ func TestCloudStatusAPI(t *testing.T) {
 	if rec.Code != http.StatusOK || v.Wanted != 3 || v.Actual != 0 || v.Status != "pending" || v.Attempts != 1 ||
 		!strings.Contains(v.Message, "quota exceeded") || v.NextTry == nil || v.Working || v.Size != "cx22" || v.Location != "fsn1" {
 		t.Fatalf("status: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestReplaceAndAdoptAreGuarded(t *testing.T) {
+	h, st := newTestServer(t, nil)
+	cookie := login(t, h, st)
+	ctx := t.Context()
+	c, _ := st.CreateCluster(ctx, "prod", "tok")
+	own, _ := st.CreateNode(ctx, store.Node{Name: "mine", Host: "10.0.0.9", Port: 22, Username: "root"})
+
+	// A machine of the user's is not minikloud's to replace.
+	if rec := do(h, "POST", "/api/nodes/"+itoa(own.ID)+"/replace", `{}`, cookie); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "did not create") {
+		t.Fatalf("replace: %d %s", rec.Code, rec.Body)
+	}
+	// There is no Terraform in these tests, and nothing to take over.
+	if rec := do(h, "POST", "/api/clusters/"+itoa(c.ID)+"/terraform/adopt", `{}`, cookie); rec.Code != http.StatusConflict {
+		t.Fatalf("adopt: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "POST", "/api/nodes/"+itoa(own.ID)+"/replace", `{}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("without a login: %d", rec.Code)
 	}
 }

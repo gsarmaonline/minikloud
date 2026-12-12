@@ -246,7 +246,8 @@ func (a *AWSCloud) GetServer(ctx context.Context, id string) (Server, error) {
 	if err != nil {
 		return Server{}, err
 	}
-	return Server{ID: id, IP: aws.ToString(i.PublicIpAddress), Running: i.State != nil && i.State.Name == types.InstanceStateNameRunning}, nil
+	return Server{ID: id, IP: aws.ToString(i.PublicIpAddress), Running: i.State != nil && i.State.Name == types.InstanceStateNameRunning,
+		Size: string(i.InstanceType), Location: region}, nil
 }
 
 // DeleteServer implements Provider.
@@ -422,4 +423,13 @@ func (a *AWSCloud) DeleteFirewall(ctx context.Context, cluster, location string)
 	}
 	_, err = c.DeleteSecurityGroup(ctx, &ec2.DeleteSecurityGroupInput{GroupId: group.GroupId})
 	return wrap(err)
+}
+
+// FirewallID implements FirewallFinder: the security group of the cluster.
+func (a *AWSCloud) FirewallID(ctx context.Context, cluster, location string) (string, bool, error) {
+	g, ok, err := findGroup(ctx, a.client(location), cluster)
+	if err != nil || !ok {
+		return "", false, wrap(err)
+	}
+	return aws.ToString(g.GroupId), true, nil
 }

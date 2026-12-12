@@ -57,8 +57,40 @@ func (p *Provisioner) Run(ctx context.Context, every time.Duration) {
 	}
 }
 
+// remember gives a cluster that has cloud servers but no record of what it
+// should have (one made before minikloud kept it) a record of what it has, so it
+// is looked at like the others. It asks for nothing new.
+func (p *Provisioner) remember(ctx context.Context) {
+	clusters, err := p.store.ListClusters(ctx)
+	if err != nil {
+		return
+	}
+	for _, c := range clusters {
+		if c.Kind != store.KindK3s {
+			continue
+		}
+		if _, err := p.store.CloudDesiredOf(ctx, c.ID); err != store.ErrNotFound {
+			continue
+		}
+		nodes, err := p.store.CloudNodesOf(ctx, c.ID)
+		if err != nil || len(nodes) == 0 {
+			continue
+		}
+		cs, err := p.store.CloudServerOf(ctx, nodes[len(nodes)-1].ID)
+		if err != nil {
+			continue
+		}
+		d, err := p.store.SetCloudDesired(ctx, store.CloudDesired{ClusterID: c.ID, AccountID: cs.AccountID, Size: cs.Size,
+			Location: cs.Location, Count: len(nodes)}, p.now())
+		if err == nil {
+			_ = p.store.CloudApplied(ctx, c.ID, d.Generation)
+		}
+	}
+}
+
 // ReconcileOnce goes through the clusters once.
 func (p *Provisioner) ReconcileOnce(ctx context.Context) {
+	p.remember(ctx)
 	all, err := p.store.ListCloudDesired(ctx)
 	if err != nil {
 		return
@@ -113,6 +145,11 @@ type Status struct {
 	Actual int
 	// Working is true while a job is making the servers.
 	Working bool
+	// Provider is the cloud, and Driver how the servers are managed.
+	Provider, Driver string
+	// CanAdopt is true when Terraform could take the servers over, and CanExport
+	// when there is Terraform to hand out.
+	CanAdopt, CanExport bool
 }
 
 // Status returns the status of a cluster, or store.ErrNotFound when minikloud
@@ -133,7 +170,18 @@ func (p *Provisioner) Status(ctx context.Context, clusterID int64) (Status, erro
 	if err != nil {
 		return Status{}, err
 	}
-	return Status{CloudDesired: d, Actual: len(nodes), Working: busy}, nil
+	st := Status{CloudDesired: d, Actual: len(nodes), Working: busy, Driver: DriverNative}
+	if a, err := p.store.CloudAccount(ctx, d.AccountID); err == nil {
+		st.Provider = a.Provider
+	}
+	if len(nodes) > 0 {
+		if cs, err := p.store.CloudServerOf(ctx, nodes[0].ID); err == nil {
+			st.Driver = driverOrNative(cs.Driver)
+		}
+		st.CanAdopt = st.Driver == DriverNative && p.tf != nil && adoptableProviders[st.Provider]
+		st.CanExport = st.Driver == DriverTerraform || adoptableProviders[st.Provider]
+	}
+	return st, nil
 }
 
 // Observe looks at a cluster's servers and records whether they are as they

@@ -66,10 +66,21 @@ type Desired struct {
 	// own already knows this from Servers; a driver without one needs it.
 	Remove []Machine
 	Rules  FirewallRules
+	// Import says that the servers that exist, and the firewall, were not made
+	// by this driver, and are to be taken over as they are. Only Terraform
+	// needs it: it has no state for them yet.
+	Import *Import
 	// Created is called for each server once it runs, before the driver goes
 	// on, so the caller records it at once. When it returns an error the
 	// driver deletes the server again and stops.
 	Created func(ctx context.Context, m Machine) error
+}
+
+// Import is what a driver takes over.
+type Import struct {
+	// Firewall is the provider's id of the cluster's firewall; empty when
+	// there is none.
+	Firewall string
 }
 
 // Result is what exists after an Apply.

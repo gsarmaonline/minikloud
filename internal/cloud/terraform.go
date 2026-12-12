@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -71,7 +72,10 @@ func FindTerraform(setting, dir string, states *tfstate.Service) *Terraform {
 }
 
 // terraformProviders are the providers there is HCL for.
-var terraformProviders = map[string]bool{Hetzner: true}
+var terraformProviders = map[string]bool{Hetzner: true, AWS: true}
+
+// adoptableProviders are those whose servers can be taken over by Terraform.
+var adoptableProviders = map[string]bool{Hetzner: true}
 
 // credentialEnv is how a provider's token reaches its Terraform provider,
 // which keeps the token out of the files written to disk.
@@ -81,6 +85,13 @@ func credentialEnv(kind, token string) []string {
 		env := []string{"HCLOUD_TOKEN=" + token}
 		if api := os.Getenv("MINIKLOUD_HETZNER_API"); api != "" {
 			env = append(env, "HCLOUD_ENDPOINT="+api)
+		}
+		return env
+	case AWS:
+		id, secret, _ := strings.Cut(token, ":")
+		env := []string{"AWS_ACCESS_KEY_ID=" + id, "AWS_SECRET_ACCESS_KEY=" + secret, "AWS_EC2_METADATA_DISABLED=true"}
+		if ep := os.Getenv("MINIKLOUD_AWS_ENDPOINT"); ep != "" {
+			env = append(env, "AWS_ENDPOINT_URL="+ep)
 		}
 		return env
 	}
@@ -141,7 +152,7 @@ func (d *tfDriver) Apply(ctx context.Context, want Desired, log io.Writer) (Resu
 		}
 	}()
 
-	run := &tfRun{tf: d.tf, dir: d.tf.workDir(name), name: name, lock: lock, env: d.env, log: log}
+	run := &tfRun{tf: d.tf, dir: d.tf.workDir(name), name: name, lock: lock, env: d.env, log: log, kind: d.kind, region: regionOf(d.kind, want)}
 	if err := run.prepare(ctx); err != nil {
 		return Result{}, err
 	}
@@ -152,7 +163,7 @@ func (d *tfDriver) Apply(ctx context.Context, want Desired, log io.Writer) (Resu
 	// Servers minikloud has that this state does not: someone made them
 	// another way. Terraform would plan to create them again.
 	for _, m := range want.Servers {
-		if m.ID != "" && !known.has(m.ID) {
+		if m.ID != "" && !known.has(m.ID) && want.Import == nil {
 			return Result{}, fmt.Errorf("server %s is not in the Terraform state %s, so Terraform cannot manage it", m.Name, name)
 		}
 	}
@@ -235,6 +246,8 @@ func hclFor(kind string, want Desired) (string, error) {
 	switch kind {
 	case Hetzner:
 		return hetznerHCL(want), nil
+	case AWS:
+		return awsHCL(want)
 	}
 	return "", fmt.Errorf("there is no Terraform for provider %q", kind)
 }
@@ -265,6 +278,9 @@ type tfRun struct {
 	lock string
 	env  []string
 	log  io.Writer
+	// kind is the provider, which says what the servers in the state are
+	// called; region is where AWS servers are, for their ids.
+	kind, region string
 }
 
 func (r *tfRun) statePath() string { return filepath.Join(r.dir, "terraform.tfstate") }
@@ -363,26 +379,174 @@ func (r *tfRun) machines() (tfServers, error) {
 			Type      string `json:"type"`
 			Name      string `json:"name"`
 			Instances []struct {
-				IndexKey   string `json:"index_key"`
-				Attributes struct {
-					ID   json.RawMessage `json:"id"`
-					IPv4 string          `json:"ipv4_address"`
-				} `json:"attributes"`
+				IndexKey   string     `json:"index_key"`
+				Attributes stateAttrs `json:"attributes"`
 			} `json:"instances"`
 		} `json:"resources"`
 	}
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return out, fmt.Errorf("the state is not readable: %w", err)
 	}
+	typ, ipOf := "hcloud_server", func(a stateAttrs) string { return a.IPv4 }
+	if r.kind == AWS {
+		typ, ipOf = "aws_instance", func(a stateAttrs) string { return a.PublicIP }
+	}
 	for _, res := range st.Resources {
-		if res.Type != "hcloud_server" || res.Name != "node" {
+		if res.Type != typ || res.Name != "node" {
 			continue
 		}
 		for _, in := range res.Instances {
 			id := strings.Trim(string(in.Attributes.ID), `"`)
-			out.byName[in.IndexKey] = Machine{Name: in.IndexKey, ID: id, IP: in.Attributes.IPv4}
+			if r.kind == AWS {
+				id = r.region + "/" + id // the id minikloud keeps
+			}
+			out.byName[in.IndexKey] = Machine{Name: in.IndexKey, ID: id, IP: ipOf(in.Attributes)}
 			out.ids[id] = true
 		}
 	}
 	return out, nil
+}
+
+var planCountsRe = regexp.MustCompile(`Plan: (\d+) to import, (\d+) to add, (\d+) to change, (\d+) to destroy`)
+
+// Adopt takes over servers and a firewall that exist, which Terraform did not
+// make, into the cluster's state. It plans first, and goes on only if the plan
+// destroys and replaces nothing: taking over must not change what runs.
+func (d *tfDriver) Adopt(ctx context.Context, want Desired, log io.Writer) error {
+	if want.Import == nil || want.Cluster == "" {
+		return errors.New("nothing to take over")
+	}
+	name := StateName(want.Cluster)
+	svc := d.tf.States
+	if _, _, err := svc.Create(ctx, name); err != nil && !errors.Is(err, store.ErrConflict) {
+		return err
+	}
+	id := make([]byte, 8)
+	_, _ = rand.Read(id)
+	lock := hex.EncodeToString(id)
+	info, _ := json.Marshal(map[string]string{"ID": lock, "Operation": "OperationTypeApply", "Who": "minikloud (taking over servers)",
+		"Version": "minikloud", "Created": time.Now().UTC().Format(time.RFC3339)})
+	if held, err := svc.Lock(ctx, name, info); err != nil {
+		if errors.Is(err, store.ErrLocked) {
+			return fmt.Errorf("the Terraform state %s is locked by %s", name, who(held.LockInfo))
+		}
+		return err
+	}
+	defer func() {
+		bg, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, _ = svc.Unlock(bg, name, info)
+	}()
+
+	run := &tfRun{tf: d.tf, dir: d.tf.workDir(name), name: name, lock: lock, env: d.env, log: log}
+	if err := run.prepare(ctx); err != nil {
+		return err
+	}
+	if have, err := run.machines(); err != nil {
+		return err
+	} else if len(have.byName) > 0 {
+		return fmt.Errorf("the Terraform state %s holds servers already", name)
+	}
+	hcl, err := d.hcl(want)
+	if err != nil {
+		return err
+	}
+	if err := run.write(hcl); err != nil {
+		return err
+	}
+	fmt.Fprintf(log, "==> Terraform: init\n")
+	if err := run.command(ctx, log, "init", "-no-color", "-input=false"); err != nil {
+		return err
+	}
+	fmt.Fprintf(log, "==> Terraform: plan\n")
+	var out bytes.Buffer
+	if err := run.command(ctx, io.MultiWriter(log, &out), "plan", "-no-color", "-input=false", "-out=adopt.tfplan"); err != nil {
+		return err
+	}
+	if m := planCountsRe.FindStringSubmatch(out.String()); m != nil && m[4] != "0" {
+		return fmt.Errorf("taking over would destroy %s resource(s); nothing was changed", m[4])
+	}
+	if strings.Contains(out.String(), "must be replaced") {
+		return errors.New("taking over would replace a resource; nothing was changed")
+	}
+	// A server may differ from the configuration only in what is a default
+	// that the provider fills in; anything else would change a server that runs.
+	if err := run.checkServersUntouched(ctx, "adopt.tfplan"); err != nil {
+		return err
+	}
+	fmt.Fprintf(log, "==> Terraform: apply\n")
+	applyErr := run.command(ctx, log, "apply", "-no-color", "-input=false", "adopt.tfplan")
+	if err := run.push(ctx); err != nil && applyErr == nil {
+		applyErr = err
+	}
+	return applyErr
+}
+
+// harmless are the attributes of a server that an import leaves empty and the
+// provider then sets to their defaults, which changes nothing at the provider.
+var harmless = map[string]bool{
+	"keep_disk": true, "shutdown_before_deletion": true, "backups": true, "delete_protection": true,
+	"rebuild_protection": true, "allow_deprecated_images": true, "ignore_remote_firewall_ids": true,
+}
+
+// checkServersUntouched reads a saved plan and refuses it if it would change a
+// server in a way that is not a default being filled in.
+func (r *tfRun) checkServersUntouched(ctx context.Context, plan string) error {
+	var out bytes.Buffer
+	if err := r.command(ctx, &out, "show", "-json", plan); err != nil {
+		return err
+	}
+	var p struct {
+		ResourceChanges []struct {
+			Address string `json:"address"`
+			Type    string `json:"type"`
+			Change  struct {
+				Actions []string       `json:"actions"`
+				Before  map[string]any `json:"before"`
+				After   map[string]any `json:"after"`
+			} `json:"change"`
+		} `json:"resource_changes"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &p); err != nil {
+		return fmt.Errorf("the plan is not readable: %w", err)
+	}
+	for _, rc := range p.ResourceChanges {
+		if rc.Type != "hcloud_server" && rc.Type != "aws_instance" {
+			continue
+		}
+		for _, a := range rc.Change.Actions {
+			if a != "update" {
+				continue
+			}
+			var keys []string
+			for k, v := range rc.Change.After {
+				if b, ok := rc.Change.Before[k]; !ok || fmt.Sprint(b) != fmt.Sprint(v) {
+					if !harmless[k] {
+						keys = append(keys, k)
+					}
+				}
+			}
+			if len(keys) > 0 {
+				sort.Strings(keys)
+				return fmt.Errorf("taking over would change %s (%s); nothing was changed", rc.Address, strings.Join(keys, ", "))
+			}
+		}
+	}
+	return nil
+}
+
+// stateAttrs are the attributes of a server in a state that minikloud reads.
+type stateAttrs struct {
+	ID       json.RawMessage `json:"id"`
+	IPv4     string          `json:"ipv4_address"` // Hetzner
+	PublicIP string          `json:"public_ip"`    // AWS
+}
+
+// regionOf is where a cluster's AWS servers are; it is empty for other providers.
+func regionOf(kind string, d Desired) string {
+	if kind != AWS {
+		return ""
+	}
+	r, _ := awsRegion(d)
+	return r
 }

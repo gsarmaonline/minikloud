@@ -203,3 +203,12 @@ func (s *Store) ClusterAppCount(ctx context.Context, clusterID int64) (int, erro
 	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM apps WHERE cluster_id = ?`, clusterID).Scan(&n)
 	return n, err
 }
+
+// SetCloudServerDriver changes how a server is managed, and records what it is
+// (the provider's own answer, which a server made long ago may lack).
+func (s *Store) SetCloudServerDriver(ctx context.Context, nodeID int64, driver, size string) error {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE cloud_servers SET driver = ?, size = CASE WHEN ? != '' THEN ? ELSE size END WHERE node_id = ?`,
+		driverOrNative(driver), size, size, nodeID)
+	return affected(res, err)
+}

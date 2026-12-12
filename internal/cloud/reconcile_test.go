@@ -245,3 +245,91 @@ func TestClusterWithoutDesiredState(t *testing.T) {
 		t.Fatalf("reconcile: %v", err)
 	}
 }
+
+func TestClustersMadeBeforeAreRemembered(t *testing.T) {
+	ctx := context.Background()
+	p, _, st, c, acct := newProvisioner(t, &fakeProvider{})
+	newClock(p)
+	// Two servers from before minikloud kept what a cluster should have.
+	for _, name := range []string{"old-1", "old-2"} {
+		n, _ := st.CreateNode(ctx, store.Node{Name: name, Host: "198.51.100.7", Port: 22, Username: "root"})
+		st.SetNodeCluster(ctx, n.ID, &c.ID)
+		if err := st.AddCloudServer(ctx, store.CloudServer{NodeID: n.ID, AccountID: acct.ID, ProviderID: name, Location: "fsn1", Size: "cx22"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := p.Status(ctx, c.ID); err != store.ErrNotFound {
+		t.Fatalf("before: %v", err)
+	}
+	p.ReconcileOnce(ctx)
+	s := idle(t, p, c.ID)
+	if s.Status != store.CloudInSync || s.Count != 2 || s.Actual != 2 || s.Size != "cx22" || s.Location != "fsn1" || s.AccountID != acct.ID {
+		t.Fatalf("remembered: %+v", s)
+	}
+}
+
+func TestAVanishedServerIsReplaced(t *testing.T) {
+	ctx := context.Background()
+	prov := &fakeProvider{}
+	p, nodes, st, c, acct := newProvisioner(t, prov)
+	newClock(p)
+	p.Provision(ctx, c.ID, acct.ID, Request{Count: 2, Size: "cx22", Location: "fsn1"})
+	idle(t, p, c.ID)
+	ns, _ := st.CloudNodesOf(ctx, c.ID)
+	prov.mu.Lock()
+	prov.gone = map[string]bool{"901": true}
+	prov.mu.Unlock()
+
+	// Not a machine minikloud made.
+	own, _ := st.CreateNode(ctx, store.Node{Name: "mine", Host: "10.0.0.9", Port: 22, Username: "root"})
+	if _, err := p.Replace(ctx, own.ID); err == nil || !strings.Contains(err.Error(), "did not create") {
+		t.Fatalf("replace a machine of the user's: %v", err)
+	}
+
+	// Apps keep their data on the servers.
+	app, _ := st.CreateApp(ctx, "shop", c.ID, []byte("x"))
+	if _, err := p.Replace(ctx, ns[0].ID); err == nil || !strings.Contains(err.Error(), "delete the apps first") {
+		t.Fatalf("replace with apps: %v", err)
+	}
+	if len(prov.created) != 2 || len(prov.deleted) != 0 {
+		t.Fatalf("a refused replace did something: created %d, deleted %v", len(prov.created), prov.deleted)
+	}
+	st.DeleteApp(ctx, app.ID)
+
+	job, err := p.Replace(ctx, ns[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := waitJob(t, st, job.ID); j.Status != store.JobSucceeded {
+		t.Fatalf("job: %s %s\n%s", j.Status, j.Error, j.Log)
+	}
+	s := idle(t, p, c.ID)
+	if s.Status != store.CloudInSync || s.Count != 2 || s.Actual != 2 {
+		t.Fatalf("after: %+v", s)
+	}
+	// The old one was deleted (it was already gone), and a new one made with the same name.
+	if len(prov.created) != 3 || prov.created[2].Name != "prod-1" || prov.created[2].Size != "cx22" || len(prov.deleted) != 1 || prov.deleted[0] != "901" {
+		t.Fatalf("created %+v, deleted %v", prov.created, prov.deleted)
+	}
+	after, _ := st.CloudNodesOf(ctx, c.ID)
+	if len(after) != 2 {
+		t.Fatalf("nodes: %+v", after)
+	}
+	for _, n := range after {
+		cs, _ := st.CloudServerOf(ctx, n.ID)
+		switch n.Name {
+		case "prod-1":
+			// The new server has its own id, and k3s on it.
+			if cs.ProviderID != "903" || n.K3sStatus != store.K3sInstalled {
+				t.Fatalf("the replacement: %+v %+v", n, cs)
+			}
+		case "prod-2":
+			if cs.ProviderID != "902" {
+				t.Fatalf("the other server changed: %+v", cs)
+			}
+		default:
+			t.Fatalf("unexpected node %s", n.Name)
+		}
+	}
+	_ = nodes
+}

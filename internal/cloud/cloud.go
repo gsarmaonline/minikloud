@@ -60,6 +60,18 @@ type Server struct {
 	IP string
 	// Running is true once the provider reports the server as started.
 	Running bool
+	// Size and Location are what the provider says the server is; empty when
+	// it does not say.
+	Size     string
+	Location string
+}
+
+// FirewallFinder is what a provider offers to name the firewall of a cluster,
+// for Terraform to take it over.
+type FirewallFinder interface {
+	// FirewallID returns the provider's id of the cluster's firewall, and
+	// false when there is none.
+	FirewallID(ctx context.Context, cluster, location string) (string, bool, error)
 }
 
 // Firewall is what a cluster's servers allow in. The provider applies it to

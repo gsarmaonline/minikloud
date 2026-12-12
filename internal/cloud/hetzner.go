@@ -140,8 +140,16 @@ func (h *HetznerCloud) Options(ctx context.Context) (Options, error) {
 }
 
 type hetznerServer struct {
-	ID        int64  `json:"id"`
-	Status    string `json:"status"`
+	ID         int64  `json:"id"`
+	Status     string `json:"status"`
+	ServerType struct {
+		Name string `json:"name"`
+	} `json:"server_type"`
+	Datacenter struct {
+		Location struct {
+			Name string `json:"name"`
+		} `json:"location"`
+	} `json:"datacenter"`
 	PublicNet struct {
 		IPv4 struct {
 			IP string `json:"ip"`
@@ -150,7 +158,8 @@ type hetznerServer struct {
 }
 
 func (s hetznerServer) server() Server {
-	return Server{ID: strconv.FormatInt(s.ID, 10), IP: s.PublicNet.IPv4.IP, Running: s.Status == "running"}
+	return Server{ID: strconv.FormatInt(s.ID, 10), IP: s.PublicNet.IPv4.IP, Running: s.Status == "running",
+		Size: s.ServerType.Name, Location: s.Datacenter.Location.Name}
 }
 
 // CreateServer implements Provider.
@@ -268,4 +277,10 @@ func (h *HetznerCloud) DeleteFirewall(ctx context.Context, cluster, _ string) er
 	// A firewall still applied to a server being deleted is refused for a
 	// moment; the caller retries by deleting again.
 	return h.do(ctx, http.MethodDelete, fmt.Sprintf("/firewalls/%d", id), nil, nil)
+}
+
+// FirewallID implements FirewallFinder.
+func (h *HetznerCloud) FirewallID(ctx context.Context, cluster, _ string) (string, bool, error) {
+	id, ok, err := h.findFirewall(ctx, cluster)
+	return strconv.FormatInt(id, 10), ok, err
 }

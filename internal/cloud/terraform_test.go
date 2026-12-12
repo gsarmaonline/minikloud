@@ -49,7 +49,7 @@ func TestHetznerHCL(t *testing.T) {
 		`"prod-1" = {`, `"prod-2" = {`,
 		`user_data = "#cloud-config\nkey: $${x}\n"`,
 		`image     = "ubuntu-24.04"`, // the default for a server that exists
-		`ignore_changes = [user_data, image, ssh_keys, location]`,
+		`ignore_changes = [user_data, image, ssh_keys, location, public_net]`,
 		`name   = "minikloud-${local.cluster}"`,
 		`port       = "22"`, `port       = "6443"`, `protocol   = "udp"`,
 		`label_selector = "minikloud-cluster=${local.cluster}"`,
@@ -222,6 +222,12 @@ func (f *hcloudFake) handle(w http.ResponseWriter, r *http.Request) {
 		f.reply(w, 201, map[string]any{"actions": []any{okAction}})
 	case r.Method == "POST" && strings.HasSuffix(p, "/actions/apply_to_resources"):
 		f.reply(w, 201, map[string]any{"actions": []any{okAction}})
+	case r.Method == "PUT" && strings.HasPrefix(p, "/servers/"):
+		sid := id("/servers/")
+		if labels, ok := body["labels"]; ok {
+			f.servers[sid]["labels"] = labels
+		}
+		f.reply(w, 200, map[string]any{"server": f.serverJSON(sid)})
 	case r.Method == "PUT" && strings.HasPrefix(p, "/firewalls/"):
 		for k, v := range body {
 			f.firewalls[id("/firewalls/")][k] = v
@@ -428,3 +434,187 @@ func waitJobLong(t *testing.T, st *store.Store, id int64) store.Job {
 }
 
 var _ = io.Discard
+
+// tfProvisioner is a Provisioner against the fake Hetzner API, with or without Terraform.
+func tfProvisioner(t *testing.T, fake *hcloudFake, bin string) (*Provisioner, *tfstate.Service, *store.Store, store.Cluster, store.CloudAccount) {
+	t.Helper()
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "mk.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	box, _ := secrets.New(make([]byte, 32))
+	states := tfstate.New(st, box)
+	p := NewProvisioner(st, &fakeNodes{st: st, checks: map[int64]int{}}, box)
+	if bin != "" {
+		dir := os.Getenv("MK_E2E_TERRAFORM_DIR")
+		if dir == "" {
+			dir = t.TempDir()
+		}
+		p.WithTerraform(&Terraform{Bin: bin, Dir: dir, States: states})
+	}
+	p.poll = time.Millisecond
+	acct, err := p.AddAccount(ctx, "hz", Hetzner, hcloudToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := st.CreateCluster(ctx, "prod", "tok")
+	return p, states, st, c, acct
+}
+
+func TestTerraformTakesOverANativeCluster(t *testing.T) {
+	if os.Getenv("MK_E2E_TERRAFORM") == "" {
+		t.Skip("set MK_E2E_TERRAFORM=1 to run Terraform against a fake Hetzner API")
+	}
+	bin, err := exec.LookPath("terraform")
+	if err != nil {
+		t.Skip("no terraform")
+	}
+	fake := newHcloudFake(t)
+	t.Setenv("MINIKLOUD_HETZNER_API", fake.srv.URL)
+	ctx := context.Background()
+
+	// Made through the provider's API, as before Terraform.
+	p, states, st, c, acct := tfProvisioner(t, fake, "")
+	job, err := p.Provision(ctx, c.ID, acct.ID, Request{Count: 2, Size: "cx22", Location: "fsn1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := waitJobLong(t, st, job.ID); j.Status != store.JobSucceeded {
+		t.Fatalf("native provision: %s %s\n%s", j.Status, j.Error, j.Log)
+	}
+	if len(fake.servers) != 2 || len(fake.firewalls) != 1 {
+		t.Fatalf("at the provider: %d servers, %d firewalls", len(fake.servers), len(fake.firewalls))
+	}
+	ids := map[int64]bool{}
+	for id := range fake.servers {
+		ids[id] = true
+	}
+	var fwID int64
+	for id := range fake.firewalls {
+		fwID = id
+	}
+	cn, _ := st.CloudNodesOf(ctx, c.ID)
+	if cs, _ := st.CloudServerOf(ctx, cn[0].ID); cs.Driver != DriverNative {
+		t.Fatalf("setup: %+v", cs)
+	}
+
+	// Without Terraform there is nothing to take over with, and no state to export.
+	if _, err := p.Adopt(ctx, c.ID); err == nil {
+		t.Fatal("adopted without terraform")
+	}
+
+	p.WithTerraform(&Terraform{Bin: bin, Dir: os.Getenv("MK_E2E_TERRAFORM_DIR"), States: states})
+	if p.tf.Dir == "" {
+		p.tf.Dir = t.TempDir()
+	}
+
+	// What is handed over would import the servers and the firewall, and nothing else.
+	files, err := p.Export(ctx, c.ID, "http://minikloud.example/api/tfstate/cluster-prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(files["main.tf"], `to = hcloud_server.node["prod-1"]`) || !strings.Contains(files["main.tf"], fmt.Sprintf(`id = "%d"`, fwID)) || files["backend.tf"] != "" {
+		t.Fatalf("export of a native cluster:\n%s", files["main.tf"])
+	}
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "main.tf"), []byte(files["main.tf"]), 0o600)
+	for _, args := range [][]string{{"init", "-no-color", "-input=false"}, {"plan", "-no-color", "-input=false"}} {
+		cmd := exec.Command(bin, args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "HCLOUD_TOKEN="+hcloudToken, "HCLOUD_ENDPOINT="+fake.srv.URL, "TF_PLUGIN_CACHE_DIR="+filepath.Join(p.tf.Dir, "plugins"))
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("terraform %s on the export: %v\n%s", args[0], err, out)
+		}
+		if args[0] == "plan" && (!strings.Contains(string(out), "3 to import") || strings.Contains(string(out), "to destroy") && !strings.Contains(string(out), "0 to destroy")) {
+			t.Fatalf("the export would do more than import:\n%s", out)
+		}
+	}
+
+	// A server that differs from what minikloud would run (someone relabelled
+	// it) is not touched: taking over stops, and nothing has changed.
+	var first int64
+	for id := range fake.servers {
+		if first == 0 || id < first {
+			first = id
+		}
+	}
+	good := fake.servers[first]["labels"]
+	fake.mu.Lock()
+	fake.servers[first]["labels"] = map[string]any{"minikloud-cluster": "prod", "managed-by": "minikloud", "owner": "someone-else"}
+	fake.mu.Unlock()
+	job, err = p.Adopt(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := waitJobLong(t, st, job.ID); j.Status != store.JobFailed || !strings.Contains(j.Error, "would change") || !strings.Contains(j.Error, "labels") {
+		t.Fatalf("a changed server was taken over: %s %q", j.Status, j.Error)
+	}
+	if cs, _ := st.CloudServerOf(ctx, cn[0].ID); cs.Driver != DriverNative {
+		t.Fatalf("a refused take-over changed the driver: %+v", cs)
+	}
+	if raw, _ := states.Read(ctx, StateName("prod")); strings.Contains(string(raw), `"hcloud_server"`) {
+		t.Fatal("a refused take-over left servers in the state")
+	}
+	if l, _ := json.Marshal(fake.servers[first]["labels"]); !strings.Contains(string(l), "someone-else") {
+		t.Fatalf("a refused take-over changed the server: %s", l)
+	}
+	fake.mu.Lock()
+	fake.servers[first]["labels"] = good
+	fake.mu.Unlock()
+
+	// Taking over in minikloud.
+	job, err = p.Adopt(ctx, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := waitJobLong(t, st, job.ID); j.Status != store.JobSucceeded {
+		t.Fatalf("adopt: %s %s\n%s", j.Status, j.Error, j.Log)
+	}
+	for _, n := range cn {
+		if cs, _ := st.CloudServerOf(ctx, n.ID); cs.Driver != DriverTerraform || cs.Size != "cx22" {
+			t.Fatalf("after taking over: %+v", cs)
+		}
+	}
+	for id := range ids {
+		if _, ok := fake.servers[id]; !ok {
+			t.Fatalf("server %d did not survive being taken over", id)
+		}
+	}
+	if len(fake.servers) != 2 || len(fake.firewalls) != 1 {
+		t.Fatalf("taking over changed the provider: %d servers, %d firewalls", len(fake.servers), len(fake.firewalls))
+	}
+	if raw, _ := states.Read(ctx, StateName("prod")); !strings.Contains(string(raw), `"hcloud_server"`) || !strings.Contains(string(raw), `"hcloud_firewall"`) {
+		t.Fatalf("state: %s", raw)
+	}
+	// It is the same as if Terraform had made them: nothing to change.
+	p.Observe(ctx, c.ID)
+	if s, _ := p.Status(ctx, c.ID); s.Status != store.CloudInSync {
+		t.Fatalf("after taking over: %+v", s)
+	}
+
+	// And from here, through Terraform: one more server, and the old ones stay.
+	job, _ = p.Provision(ctx, c.ID, acct.ID, Request{Count: 1, Size: "cx22", Location: "fsn1"})
+	if j := waitJobLong(t, st, job.ID); j.Status != store.JobSucceeded {
+		t.Fatalf("provision: %s %s\n%s", j.Status, j.Error, j.Log)
+	}
+	if len(fake.servers) != 3 {
+		t.Fatalf("servers: %d", len(fake.servers))
+	}
+	for id := range ids {
+		if _, ok := fake.servers[id]; !ok {
+			t.Fatalf("server %d was replaced", id)
+		}
+	}
+	cn, _ = st.CloudNodesOf(ctx, c.ID)
+	for _, n := range cn {
+		if err := p.Destroy(ctx, n.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(fake.servers) != 0 || len(fake.firewalls) != 0 {
+		t.Fatalf("after destroying all: %d servers, %d firewalls", len(fake.servers), len(fake.firewalls))
+	}
+}
