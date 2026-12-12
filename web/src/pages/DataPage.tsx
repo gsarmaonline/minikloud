@@ -1,5 +1,5 @@
 import {
-  Alert, Anchor, Badge, Breadcrumbs, Button, Card, Code, Group, Loader, ScrollArea, Stack, Table, Text, TextInput, Title,
+  Alert, Anchor, Badge, Breadcrumbs, Button, Card, Code, Group, Loader, ScrollArea, Stack, Table, Tabs, Text, TextInput, Title,
 } from '@mantine/core'
 import { IconArrowLeft, IconFolder, IconFile } from '@tabler/icons-react'
 import { useState } from 'react'
@@ -7,6 +7,7 @@ import { Link, useParams, useSearchParams } from 'react-router'
 
 import type { DataView } from '../api'
 import { useApp, useAttachments, useBrowse } from '../apps'
+import { DATA_CHARTS, UsagePanel } from '../components/metrics/UsagePanel'
 
 const size = (n: number) =>
   n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`
@@ -17,6 +18,8 @@ export function DataPage() {
   const name = useParams().name ?? ''
   const { data: app } = useApp(id)
   const engine = useEngine(id, name)
+  const [p, setP] = useSearchParams()
+  const tab = p.get('tab') ?? 'contents'
 
   return (
     <Stack>
@@ -44,9 +47,20 @@ export function DataPage() {
       <Text size="sm" c="dimmed">
         Read only. Nothing here changes the data.
       </Text>
-      {engine === 'postgres' && <Postgres id={id} name={name} />}
-      {engine === 'redis' && <Redis id={id} name={name} />}
-      {engine === 's3' && <S3 id={id} name={name} />}
+      <Tabs value={tab} onChange={(v) => setP(v && v !== 'contents' ? { tab: v } : {}, { replace: true })} keepMounted={false}>
+        <Tabs.List>
+          <Tabs.Tab value="contents">Contents</Tabs.Tab>
+          <Tabs.Tab value="usage">Usage</Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel value="contents" pt="md">
+          {engine === 'postgres' && <Postgres id={id} name={name} />}
+          {engine === 'redis' && <Redis id={id} name={name} />}
+          {engine === 's3' && <S3 id={id} name={name} />}
+        </Tabs.Panel>
+        <Tabs.Panel value="usage" pt="md">
+          <UsagePanel subject={`attachment:${id}/${name}`} charts={DATA_CHARTS} />
+        </Tabs.Panel>
+      </Tabs>
       {app && engine === null && <Alert color="orange">This app has no data service called {name}.</Alert>}
     </Stack>
   )

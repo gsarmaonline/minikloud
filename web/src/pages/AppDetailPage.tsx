@@ -9,6 +9,7 @@ import { AppStatusBadge } from '../components/apps/AppStatusBadge'
 import { confirmApp } from '../components/apps/confirm'
 import { AddToEnvironmentModal, PromoteModal } from '../components/apps/EnvironmentModals'
 import { AttachmentsCard } from '../components/apps/AttachmentsCard'
+import { APP_CHARTS, UsagePanel } from '../components/metrics/UsagePanel'
 import { ClusterCard } from '../components/apps/ClusterCard'
 import { BackupsCard } from '../components/apps/BackupsCard'
 import { PodsCard } from '../components/apps/PodsCard'
@@ -198,6 +199,7 @@ export function AppDetailPage() {
         <Tabs.List>
           <Tabs.Tab value="overview">Overview</Tabs.Tab>
           <Tabs.Tab value="releases">Releases</Tabs.Tab>
+          <Tabs.Tab value="metrics">Metrics</Tabs.Tab>
           <Tabs.Tab value="storage">Storage</Tabs.Tab>
           <Tabs.Tab value="spec">Spec</Tabs.Tab>
         </Tabs.List>
@@ -232,6 +234,9 @@ export function AppDetailPage() {
 
             <PushDeployCard app={app} />
           </Stack>
+        </Tabs.Panel>
+        <Tabs.Panel value="metrics" pt="md">
+          <UsagePanel subject={`app:${app.id}`} charts={APP_CHARTS} />
         </Tabs.Panel>
         <Tabs.Panel value="storage" pt="md">
           <Stack>

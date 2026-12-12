@@ -46,6 +46,7 @@ import {
   useSetNodeCluster,
   useUninstallK3s,
 } from '../clusters'
+import { NODE_CHARTS, UsagePanel } from '../components/metrics/UsagePanel'
 import { AppsCard } from '../components/clusters/AppsCard'
 import { StorageCard } from '../components/clusters/StorageCard'
 import { CloudServersModal } from '../components/clusters/CloudServersModal'
@@ -423,6 +424,7 @@ export function ClusterDetailPage() {
           {cluster.capabilities.nodes && <Tabs.Tab value="nodes">Nodes</Tabs.Tab>}
           <Tabs.Tab value="apps">Apps</Tabs.Tab>
           <Tabs.Tab value="storage">Storage</Tabs.Tab>
+          <Tabs.Tab value="usage">Usage</Tabs.Tab>
           <Tabs.Tab value="platform">Platform</Tabs.Tab>
         </Tabs.List>
         {cluster.capabilities.nodes && (
@@ -486,6 +488,9 @@ export function ClusterDetailPage() {
         </Tabs.Panel>
         <Tabs.Panel value="storage" pt="md">
               <StorageCard clusterId={cluster.id} />
+        </Tabs.Panel>
+        <Tabs.Panel value="usage" pt="md">
+          <UsagePanel subject={`cluster:${cluster.id}`} charts={NODE_CHARTS} />
         </Tabs.Panel>
         <Tabs.Panel value="platform" pt="md">
               <PlatformCard

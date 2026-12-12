@@ -48,6 +48,12 @@ kubectl -n %[1]s top pods --no-headers </dev/null 2>/dev/null || true
 `, namespace, topMarker)
 }
 
+// AllPodsUsageScript is AllPodsScript with what each pod uses, from the
+// metrics server; without one the usage part is empty.
+func AllPodsUsageScript() string {
+	return AllPodsScript() + "echo " + topMarker + "\nkubectl top pods -A -l minikloud.io/app --no-headers </dev/null 2>/dev/null || true\n"
+}
+
 // AllPodsScript prints the pods of every app on the cluster as JSON, without
 // metrics.
 func AllPodsScript() string {
@@ -136,7 +142,11 @@ func ParsePods(out []byte) ([]Pod, error) {
 				p.Reason = "OOMKilled"
 			}
 		}
-		if u, ok := usage[p.Name]; ok {
+		u, ok := usage[p.Namespace+"/"+p.Name]
+		if !ok {
+			u, ok = usage[p.Name]
+		}
+		if ok {
 			cpu, mem := u.cpu, u.mem
 			p.MilliCPU, p.MemoryBytes = &cpu, &mem
 		}
@@ -162,10 +172,15 @@ func parseTop(s string) map[string]sample {
 		if len(f) < 3 {
 			continue
 		}
+		// Across namespaces a row starts with the namespace.
+		key := f[0]
+		if len(f) >= 4 {
+			key, f = f[0]+"/"+f[1], f[1:]
+		}
 		cpu, ok1 := parseCPU(f[1])
 		mem, ok2 := parseMemory(f[2])
 		if ok1 && ok2 {
-			out[f[0]] = sample{cpu, mem}
+			out[key] = sample{cpu, mem}
 		}
 	}
 	return out

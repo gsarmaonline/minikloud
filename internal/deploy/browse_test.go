@@ -2,6 +2,7 @@ package deploy
 
 import (
 	"encoding/base64"
+	"minikloud/internal/kube"
 	"strconv"
 	"strings"
 	"testing"
@@ -109,3 +110,25 @@ func TestBrowseS3(t *testing.T) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+func TestPodMeasures(t *testing.T) {
+	i := func(n int64) *int64 { return &n }
+	pods := []kube.Pod{
+		{Name: "web-abc-1", App: "shop", Process: "web", Phase: "Running", Ready: true, MilliCPU: i(20), MemoryBytes: i(100)},
+		{Name: "web-abc-2", App: "shop", Process: "web", Phase: "Running", Restarts: 2, MilliCPU: i(30), MemoryBytes: i(50)},
+		{Name: "db-0", App: "shop", Process: "db", Phase: "Running", Ready: true, MilliCPU: i(5), MemoryBytes: i(900)},
+		{Name: "db-backup-1", App: "shop", Process: "db-backup", Phase: "Succeeded"},
+		{Name: "other-0", App: "ghost", Process: "x", Phase: "Running"},
+	}
+	got := podMeasures(pods, map[string]int64{"shop": 7})
+	app, db := got["app:7"], got["attachment:7/db"]
+	if app["cpu"] != 50 || app["mem"] != 150 || app["restarts"] != 2 || app["pods"] != 2 || app["ready"] != 1 {
+		t.Errorf("app: %v", app)
+	}
+	if db["cpu"] != 5 || db["mem"] != 900 || db["pods"] != 1 {
+		t.Errorf("db: %v", db)
+	}
+	if len(got) != 2 {
+		t.Errorf("subjects: %v", got)
+	}
+}

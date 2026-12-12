@@ -83,6 +83,25 @@ func (s *Server) metricSubjects(ctx context.Context, subject string) ([]metricSu
 			return nil, errBadSubject
 		}
 		return []metricSubject{{key: subject}}, nil
+	case "app":
+		id, err := strconv.ParseInt(rest, 10, 64)
+		if err != nil {
+			return nil, errBadSubject
+		}
+		if _, err := s.store.App(ctx, id); err != nil {
+			return nil, errBadSubject
+		}
+		return []metricSubject{{key: subject}}, nil
+	case "attachment":
+		idText, name, _ := strings.Cut(rest, "/")
+		id, err := strconv.ParseInt(idText, 10, 64)
+		if err != nil || name == "" {
+			return nil, errBadSubject
+		}
+		if _, err := s.store.App(ctx, id); err != nil {
+			return nil, errBadSubject
+		}
+		return []metricSubject{{key: subject}}, nil
 	case "cluster":
 		id, err := strconv.ParseInt(rest, 10, 64)
 		if err != nil {

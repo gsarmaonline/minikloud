@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -429,5 +430,8 @@ func (e *Engine) RemoveWith(ctx context.Context, app store.App, destroyResources
 			}
 		}
 	}
+	id := strconv.FormatInt(app.ID, 10)
+	_ = e.store.DeleteMetrics(ctx, "app:"+id)
+	_ = e.store.DeleteMetrics(ctx, "attachment:"+id+"/")
 	return e.store.DeleteApp(ctx, app.ID)
 }

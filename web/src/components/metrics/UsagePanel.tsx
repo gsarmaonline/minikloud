@@ -87,6 +87,19 @@ export function UsagePanel({ subject, charts }: { subject: string; charts: Chart
   )
 }
 
+export const APP_CHARTS: ChartSpec[] = [
+  { title: 'CPU', unit: 'millicores', metrics: [{ metric: 'cpu', name: 'all processes' }] },
+  { title: 'Memory', unit: 'bytes', metrics: [{ metric: 'mem', name: 'all processes' }] },
+  { title: 'Pods', unit: 'number', metrics: [{ metric: 'pods', name: 'running' }, { metric: 'ready', name: 'ready' }] },
+  { title: 'Restarts', unit: 'number', metrics: [{ metric: 'restarts', name: 'restarts' }] },
+]
+
+export const DATA_CHARTS: ChartSpec[] = [
+  { title: 'CPU', unit: 'millicores', metrics: [{ metric: 'cpu', name: 'cpu' }] },
+  { title: 'Memory', unit: 'bytes', metrics: [{ metric: 'mem', name: 'memory' }] },
+  { title: 'Restarts', unit: 'number', metrics: [{ metric: 'restarts', name: 'restarts' }] },
+]
+
 export const NODE_CHARTS: ChartSpec[] = [
   { title: 'CPU', unit: 'percent', metrics: [{ metric: 'cpu', name: 'busy' }] },
   { title: 'Memory', unit: 'percent', metrics: [{ metric: 'mem', name: 'used' }] },

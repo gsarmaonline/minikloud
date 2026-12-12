@@ -86,6 +86,7 @@ func run(logger *slog.Logger) error {
 	de := deploy.NewEngine(st, runner, box, logger)
 	go purgeExpiredSessions(ctx, st, logger)
 	go de.RunAlerts(ctx, 2*time.Minute)
+	go de.RunUsage(ctx, time.Minute)
 	go nm.Run(ctx, time.Minute)
 
 	// New clusters at a provider Terraform has code for are managed with it
