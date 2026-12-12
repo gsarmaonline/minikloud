@@ -9,6 +9,7 @@ import {
   Modal,
   PasswordInput,
   SegmentedControl,
+  Select,
   Stack,
   Table,
   Text,
@@ -19,11 +20,12 @@ import { useDisclosure } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
 import { IconCopy, IconPlus, IconTrash } from '@tabler/icons-react'
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router'
 
 import type { SecretStore } from '../api'
-import { useDeleteSecret, usePutSecret, useSecrets, useSecretStore, useSetSecretStore } from '../secrets'
+import { useDeleteSecret, useOpenBao, usePutSecret, useSecrets, useSecretStore, useSetSecretStore } from '../secrets'
 
-const titles = { builtin: 'Built in', openbao: 'OpenBao' } as const
+const titles = { builtin: 'Built in', openbao: 'OpenBao', 'openbao-cluster': 'OpenBao on a cluster' } as const
 
 function WhereSecretsLive({ current }: { current: SecretStore }) {
   const save = useSetSecretStore()
@@ -31,15 +33,20 @@ function WhereSecretsLive({ current }: { current: SecretStore }) {
   const [address, setAddress] = useState(current.address ?? '')
   const [mount, setMount] = useState(current.mount || 'secret')
   const [token, setToken] = useState('')
+  const [clusterId, setClusterId] = useState<string | null>(current.cluster_id ? String(current.cluster_id) : null)
+  const onCluster = kind === 'openbao-cluster'
+  const baos = useOpenBao(onCluster)
+  const chosen = baos.data?.find((b) => String(b.cluster_id) === clusterId)
   useEffect(() => {
     setKind(current.kind)
     setAddress(current.address ?? '')
     setMount(current.mount || 'secret')
-  }, [current.kind, current.address, current.mount])
+    setClusterId(current.cluster_id ? String(current.cluster_id) : null)
+  }, [current.kind, current.address, current.mount, current.cluster_id])
 
   const bao = kind === 'openbao'
-  const changed = kind !== current.kind || (bao && (address !== (current.address ?? '') || mount !== (current.mount || 'secret') || token !== ''))
-  const ready = !bao || (address.trim() !== '' && (token !== '' || (current.kind === 'openbao' && current.has_token)))
+  const changed = kind !== current.kind || (onCluster && clusterId !== (current.cluster_id ? String(current.cluster_id) : null)) || (bao && (address !== (current.address ?? '') || mount !== (current.mount || 'secret') || token !== ''))
+  const ready = onCluster ? clusterId !== null && chosen?.installed === true : !bao || (address.trim() !== '' && (token !== '' || (current.kind === 'openbao' && current.has_token)))
 
   return (
     <Card withBorder padding="lg">
@@ -65,11 +72,53 @@ function WhereSecretsLive({ current }: { current: SecretStore }) {
           onChange={setKind}
           data={[
             { value: 'builtin', label: 'Built in' },
-            { value: 'openbao', label: 'OpenBao' },
+            { value: 'openbao-cluster', label: 'OpenBao on a cluster' },
+            { value: 'openbao', label: 'OpenBao elsewhere' },
           ]}
           w="fit-content"
         />
-        {bao ? (
+        {onCluster ? (
+          <>
+            <Text size="sm">
+              minikloud installs OpenBao on one of your clusters, sets it up and unseals it, so there is nothing to run
+              yourself. Apps on every cluster can use it. It is reached through the cluster and is not exposed.
+            </Text>
+            <Select
+              label="Cluster"
+              placeholder={baos.isPending ? 'Looking…' : 'Choose a cluster'}
+              data={(baos.data ?? []).map((b) => ({ value: String(b.cluster_id), label: b.cluster_name }))}
+              value={clusterId}
+              onChange={setClusterId}
+              allowDeselect={false}
+            />
+            {chosen && !chosen.installed && (
+              <Alert color="yellow">
+                OpenBao is not on {chosen.cluster_name} yet. Turn it on in that cluster&apos;s{' '}
+                <Text component={Link} to={`/clusters/${chosen.cluster_id}`} inherit c="blue">
+                  platform settings
+                </Text>{' '}
+                and apply the platform, then come back.
+              </Alert>
+            )}
+            {chosen?.installed && (
+              <Text size="sm" c={chosen.ready ? 'green' : 'dimmed'}>
+                {chosen.error
+                  ? chosen.error
+                  : !chosen.running
+                    ? 'OpenBao is starting.'
+                    : chosen.ready
+                      ? 'OpenBao is set up and unsealed.'
+                      : chosen.sealed
+                        ? 'OpenBao is sealed. Saving unseals it.'
+                        : 'OpenBao is running and needs setting up. Saving does it.'}
+              </Text>
+            )}
+            <Text size="xs" c="dimmed">
+              minikloud keeps OpenBao&apos;s unseal key and root token sealed in its own database, and unseals OpenBao
+              again after every restart. Removing the add-on deletes its secrets.
+            </Text>
+          </>
+        ) : bao ? (
           <>
             <Text size="sm">
               OpenBao (or Vault) with a KV version 2 engine. Give minikloud a token whose policy lets it read and write
@@ -102,7 +151,7 @@ function WhereSecretsLive({ current }: { current: SecretStore }) {
             disabled={!changed || !ready}
             onClick={() =>
               save.mutate(
-                { kind, address: address.trim(), mount: mount.trim(), token },
+                { kind, address: address.trim(), mount: mount.trim(), token, cluster_id: clusterId ? Number(clusterId) : undefined },
                 {
                   onSuccess: () => {
                     setToken('')
@@ -112,7 +161,7 @@ function WhereSecretsLive({ current }: { current: SecretStore }) {
               )
             }
           >
-            {bao ? 'Test and save' : 'Save'}
+            {onCluster ? 'Set up and use' : bao ? 'Test and save' : 'Save'}
           </Button>
         </Group>
       </Stack>

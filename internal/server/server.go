@@ -41,7 +41,7 @@ type Server struct {
 // New returns the HTTP handler: JSON API under /api/, and the SPA for
 // everything else.
 func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Engine, de *deploy.Engine, box *secrets.Box, cl *cloud.Provisioner, dist, site fs.FS, logger *slog.Logger) http.Handler {
-	s := &Server{cfg: cfg, store: st, nodes: nm, platform: pe, deploy: de, box: box, cloud: cl, logger: logger, tfstate: tfstate.New(st, box), secretstore: secretstore.New(st, box)}
+	s := &Server{cfg: cfg, store: st, nodes: nm, platform: pe, deploy: de, box: box, cloud: cl, logger: logger, tfstate: tfstate.New(st, box), secretstore: secretstore.New(st, box).WithCluster(nm)}
 
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/health", health)
@@ -64,6 +64,7 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 
 	api.HandleFunc("GET /api/secret-store", s.requireAuth(s.getSecretStore))
 	api.HandleFunc("PUT /api/secret-store", s.requireAuth(s.setSecretStore))
+	api.HandleFunc("GET /api/openbao", s.requireAuth(s.listOpenBao))
 	api.HandleFunc("GET /api/secrets", s.requireAuth(s.listSecrets))
 	api.HandleFunc("PUT /api/secrets/{path...}", s.requireAuth(s.putSecret))
 	api.HandleFunc("DELETE /api/secrets/{path...}", s.requireAuth(s.deleteSecret))

@@ -97,7 +97,9 @@ func run(logger *slog.Logger) error {
 	// Cloud servers are kept as they were asked for: retried when making them
 	// failed, and looked at now and then.
 	de.WithResources(provisioner.Resources())
-	de.WithSecrets(secretstore.New(st, box))
+	ss := secretstore.New(st, box).WithCluster(nm)
+	de.WithSecrets(ss)
+	go ss.Run(ctx, time.Minute, logger)
 	go de.RunResourceChecks(ctx, time.Hour)
 	go provisioner.Run(ctx, time.Minute)
 

@@ -30,7 +30,7 @@ func TestPlatformAPI(t *testing.T) {
 		t.Fatalf("get: %d %s", rec.Code, rec.Body)
 	}
 	json.Unmarshal(rec.Body.Bytes(), &v)
-	if v.Ready || v.Applied != "" || v.LastJob != nil || len(v.Components) != 10 || v.Changes != 6 {
+	if v.Ready || v.Applied != "" || v.LastJob != nil || len(v.Components) != 11 || v.Changes != 6 {
 		t.Fatalf("new cluster: %+v", v)
 	}
 

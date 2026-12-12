@@ -6,6 +6,8 @@ import { api } from './api'
 const fail = (err: Error) => notifications.show({ color: 'red', title: 'Request failed', message: err.message })
 
 export const useSecretStore = () => useQuery({ queryKey: ['secret-store'], queryFn: api.secretStore })
+export const useOpenBao = (enabled: boolean) =>
+  useQuery({ queryKey: ['openbao'], queryFn: api.openbao, enabled, refetchInterval: 10_000 })
 export const useSecrets = () => useQuery({ queryKey: ['secrets'], queryFn: api.secrets })
 
 export function useSetSecretStore() {

@@ -21,6 +21,11 @@ type bao struct {
 	mount string
 	token string
 	http  *http.Client
+	// kind is what Kind reports; empty means OpenBao on an address.
+	kind string
+	// onSealed is called once when the server says it is sealed, so it can
+	// be unsealed; the request is then tried again.
+	onSealed func(ctx context.Context) error
 }
 
 // NewOpenBao returns a backend for the KV v2 engine at mount of the server at
@@ -40,7 +45,12 @@ func NewOpenBao(address, mount, token string) (Backend, error) {
 	return &bao{addr: u.String(), mount: mount, token: token, http: &http.Client{Timeout: 20 * time.Second}}, nil
 }
 
-func (b *bao) Kind() string { return OpenBao }
+func (b *bao) Kind() string {
+	if b.kind != "" {
+		return b.kind
+	}
+	return OpenBao
+}
 
 type baoError struct {
 	status int
@@ -51,6 +61,18 @@ func (e *baoError) Error() string { return fmt.Sprintf("OpenBao answered %d: %s"
 
 // do sends one request and decodes the JSON answer into out, when given.
 func (b *bao) do(ctx context.Context, method, path string, body, out any) error {
+	err := b.send(ctx, method, path, body, out)
+	var be *baoError
+	if b.onSealed != nil && errors.As(err, &be) && be.status == http.StatusServiceUnavailable {
+		if uerr := b.onSealed(ctx); uerr != nil {
+			return fmt.Errorf("OpenBao is sealed and could not be unsealed: %w", uerr)
+		}
+		return b.send(ctx, method, path, body, out)
+	}
+	return err
+}
+
+func (b *bao) send(ctx context.Context, method, path string, body, out any) error {
 	var rd io.Reader
 	if body != nil {
 		buf, _ := json.Marshal(body)

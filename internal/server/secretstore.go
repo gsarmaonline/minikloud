@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"minikloud/internal/backend"
 	"minikloud/internal/secretstore"
 )
 
@@ -50,18 +51,27 @@ func (s *Server) setSecretStore(w http.ResponseWriter, r *http.Request) {
 		Address string `json:"address"`
 		Mount   string `json:"mount"`
 		Token   string `json:"token"`
+		// ClusterID is the cluster whose OpenBao to use, for openbao-cluster.
+		ClusterID *int64 `json:"cluster_id"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.Kind != secretstore.Builtin && req.Kind != secretstore.OpenBao {
-		writeError(w, http.StatusBadRequest, "the secret store must be builtin or openbao")
+	switch req.Kind {
+	case secretstore.Builtin, secretstore.OpenBao, secretstore.OpenBaoOnCluster:
+	default:
+		writeError(w, http.StatusBadRequest, "the secret store must be builtin, openbao or openbao-cluster")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	// Setting up an OpenBao on a cluster waits for its pod and unseals it.
+	timeout := 20 * time.Second
+	if req.Kind == secretstore.OpenBaoOnCluster {
+		timeout = 3 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
-	if err := s.secretstore.Save(ctx, req.Kind, strings.TrimSpace(req.Address), strings.TrimSpace(req.Mount), strings.TrimSpace(req.Token)); err != nil {
+	if err := s.secretstore.Save(ctx, req.Kind, strings.TrimSpace(req.Address), strings.TrimSpace(req.Mount), strings.TrimSpace(req.Token), req.ClusterID); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -152,4 +162,30 @@ func (s *Server) deleteSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type openbaoCluster struct {
+	ClusterID   int64  `json:"cluster_id"`
+	ClusterName string `json:"cluster_name"`
+	secretstore.ClusterStatus
+}
+
+// listOpenBao says, for every cluster minikloud installs a platform on, whether
+// its OpenBao add-on is there and working.
+func (s *Server) listOpenBao(w http.ResponseWriter, r *http.Request) {
+	clusters, err := s.store.ListClusters(r.Context())
+	if err != nil {
+		s.internalError(w, "list clusters", err)
+		return
+	}
+	out := []openbaoCluster{}
+	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+	defer cancel()
+	for _, c := range clusters {
+		if !backend.CapabilitiesOf(c.Kind).Platform {
+			continue
+		}
+		out = append(out, openbaoCluster{ClusterID: c.ID, ClusterName: c.Name, ClusterStatus: s.secretstore.Status(ctx, c.ID)})
+	}
+	writeJSON(w, http.StatusOK, out)
 }

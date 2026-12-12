@@ -121,7 +121,7 @@ func (b Bundle) Lookup(name string) (Component, bool) {
 
 // Current is the bundle minikloud applies.
 var Current = Bundle{
-	Version: "2026.12.3",
+	Version: "2026.12.4",
 	Components: []Component{
 		{
 			Name:        "cert-manager",
@@ -257,6 +257,38 @@ pvc:
     size: 20Gi
 vector:
   enabled: true
+`,
+			},
+		},
+		{
+			Name:        "openbao",
+			Title:       "OpenBao",
+			Description: "A secret manager that apps can read secrets from. minikloud sets it up and unseals it.",
+			Optional:    true,
+			Namespace:   "openbao",
+			Version:     "0.30.8",
+			Helm: &Helm{
+				Repo:  "https://openbao.github.io/openbao-helm",
+				Chart: "openbao",
+				// One server with its own volume. A sealed or new server still
+				// counts as ready, so the install finishes and minikloud can
+				// initialise and unseal it.
+				Values: `fullnameOverride: openbao
+injector:
+  enabled: false
+ui:
+  enabled: true
+server:
+  # The chart's default, OnDelete, cannot be waited for.
+  updateStrategyType: RollingUpdate
+  readinessProbe:
+    enabled: true
+    path: "/v1/sys/health?standbyok=true&sealedcode=204&uninitcode=204"
+  standalone:
+    enabled: true
+  dataStorage:
+    enabled: true
+    size: 1Gi
 `,
 			},
 		},

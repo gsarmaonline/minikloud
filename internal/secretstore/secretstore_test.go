@@ -156,16 +156,16 @@ func TestOpenBaoBackend(t *testing.T) {
 	defer srv.Close()
 	svc, _ := newService(t)
 
-	if err := svc.Save(ctx, OpenBao, srv.URL, "secret", "bad"); err == nil || !strings.Contains(err.Error(), "did not accept the token") {
+	if err := svc.Save(ctx, OpenBao, srv.URL, "secret", "bad", nil); err == nil || !strings.Contains(err.Error(), "did not accept the token") {
 		t.Fatalf("a bad token was saved: %v", err)
 	}
-	if err := svc.Save(ctx, OpenBao, srv.URL, "old", "good"); err == nil || !strings.Contains(err.Error(), "version 2") {
+	if err := svc.Save(ctx, OpenBao, srv.URL, "old", "good", nil); err == nil || !strings.Contains(err.Error(), "version 2") {
 		t.Fatalf("a KV v1 engine was accepted: %v", err)
 	}
 	if c, _ := svc.Config(ctx); c.Kind != Builtin {
 		t.Fatalf("a failed save changed the choice: %+v", c)
 	}
-	if err := svc.Save(ctx, OpenBao, srv.URL, "secret", "good"); err != nil {
+	if err := svc.Save(ctx, OpenBao, srv.URL, "secret", "good", nil); err != nil {
 		t.Fatal(err)
 	}
 	c, _ := svc.Config(ctx)
@@ -173,7 +173,7 @@ func TestOpenBaoBackend(t *testing.T) {
 		t.Fatalf("config: %+v", c)
 	}
 	// Saving again without a token keeps the one saved.
-	if err := svc.Save(ctx, OpenBao, srv.URL, "secret", ""); err != nil {
+	if err := svc.Save(ctx, OpenBao, srv.URL, "secret", "", nil); err != nil {
 		t.Fatalf("keep the token: %v", err)
 	}
 

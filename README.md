@@ -449,16 +449,23 @@ The admin chooses where secrets are kept, on the **Secrets** page. Apps do not c
 when the choice does:
 
 - **Built in** (default): sealed in minikloud's database with its key. Nothing else to run.
-- **OpenBao** (or Vault): minikloud uses its HTTP API with a KV version 2 engine. Give it
-  the address, the engine's mount path and a token whose policy can read and write secrets
+- **OpenBao on a cluster**: an add-on of the platform. Turn it on for a cluster, apply the
+  platform, then choose the cluster on the Secrets page. minikloud initialises it (one unseal
+  key), unseals it, enables a KV version 2 engine, and unseals it again after every restart,
+  so there is nothing to run. It is reached through the cluster's server node, so it is not
+  exposed. Apps on every cluster can use it. minikloud keeps the unseal key and the root token
+  sealed in its own database, so anyone with minikloud's data directory could unseal it. Removing
+  the add-on deletes the secrets in it.
+- **OpenBao elsewhere** (or Vault): minikloud uses the HTTP API with a KV version 2 engine. Give
+  it the address, the engine's mount path and a token whose policy can read and write secrets
   there. The token is tried when saved, then stored sealed.
 
 Values are write-only: the API lists names and never returns a value. Changing the choice
 does not copy secrets from the old manager to the new one.
 
-Not done: a manager that is installed on a cluster by minikloud (OpenBao has to be unsealed
-after each restart, so that needs a decision on where its keys live), AWS Secrets Manager,
-per-app access rules (every app can refer to every secret), and showing which apps use a secret.
+Not done: auto-unseal with a cloud KMS (one unseal key and the root token are kept by minikloud
+instead), a highly available OpenBao (it is one pod), backups of OpenBao's volume, AWS Secrets
+Manager, per-app access rules (every app can refer to every secret), and showing which apps use a secret.
 
 ## Environments
 
