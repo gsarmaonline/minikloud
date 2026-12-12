@@ -252,3 +252,56 @@ func (s *Server) exportResource(w http.ResponseWriter, r *http.Request) {
 	}
 	s.writeZip(w, rec.State+"-terraform.zip", files)
 }
+
+// attachmentView is a database or cache that runs inside an app's cluster.
+type attachmentView struct {
+	App         string `json:"app"`
+	AppID       int64  `json:"app_id"`
+	Environment string `json:"environment,omitempty"`
+	ClusterID   int64  `json:"cluster_id"`
+	ClusterName string `json:"cluster_name"`
+	Name        string `json:"name"`
+	Engine      string `json:"engine"`
+	Version     string `json:"version,omitempty"`
+	Status      string `json:"status"`
+}
+
+// listAttachments lists the data services that run in the clusters, which
+// the app specs declare under attachments. The cloud ones are resources.
+func (s *Server) listAttachments(w http.ResponseWriter, r *http.Request) {
+	apps, err := s.store.ListApps(r.Context())
+	if err != nil {
+		s.internalError(w, "list attachments", err)
+		return
+	}
+	out := []attachmentView{}
+	for _, a := range apps {
+		raw, err := s.deploy.RawSpec(a)
+		if err != nil {
+			continue
+		}
+		sp := raw
+		if a.Environment != "" {
+			sp = raw.ForEnv(a.Environment)
+		}
+		if len(sp.Attachments) == 0 {
+			continue
+		}
+		c, err := s.store.Cluster(r.Context(), a.ClusterID)
+		if err != nil {
+			s.internalError(w, "list attachments", err)
+			return
+		}
+		names := make([]string, 0, len(sp.Attachments))
+		for n := range sp.Attachments {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			at := sp.Attachments[n]
+			out = append(out, attachmentView{App: a.Name, AppID: a.ID, Environment: a.Environment, ClusterID: a.ClusterID,
+				ClusterName: c.Name, Name: n, Engine: string(at.Engine), Version: at.Version, Status: a.Status})
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}

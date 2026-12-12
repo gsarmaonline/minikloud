@@ -126,6 +126,7 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("POST /api/apps/{id}/promote", s.requireAuth(s.promote))
 	api.HandleFunc("GET /api/cloud/capabilities", s.requireAuth(s.capabilities))
 	api.HandleFunc("GET /api/resources", s.requireAuth(s.listResources))
+	api.HandleFunc("GET /api/attachments", s.requireAuth(s.listAttachments))
 	api.HandleFunc("GET /api/apps/{id}/resources", s.requireAuth(s.appResources))
 	api.HandleFunc("POST /api/apps/{id}/resources/check", s.requireAuth(s.checkAppResources))
 	api.HandleFunc("DELETE /api/resources/{app}/{name}", s.requireAuth(s.destroyResource))

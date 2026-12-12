@@ -1,7 +1,10 @@
 import { Alert, Badge, Card, Group, Loader, Stack, Table, Text, Title, Tooltip } from '@mantine/core'
 
 import type { CapabilityCell, ResourceKind } from '../api'
-import { useResources } from '../apps'
+import { Link } from 'react-router'
+
+import { useAttachments, useResources } from '../apps'
+import { AppStatusBadge } from '../components/apps/AppStatusBadge'
 import { ResourcesList } from '../components/apps/ResourcesList'
 import { useCapabilities } from '../clusters'
 
@@ -59,6 +62,7 @@ function Offer({ cell }: { cell: CapabilityCell }) {
 export function StoragePage() {
   const { data, isLoading, error } = useCapabilities()
   const resources = useResources()
+  const attachments = useAttachments()
   if (isLoading) return <Loader />
   if (error || !data) return <Alert color="red">Could not load what the providers offer.</Alert>
   const at = (k: ResourceKind, p: string) => data.map.find((c) => c.kind === k && c.provider === p)
@@ -68,8 +72,8 @@ export function StoragePage() {
       <div>
         <Title order={2}>Storage</Title>
         <Text c="dimmed" size="sm">
-          Databases, Redis, buckets and DNS records, made by Terraform in a cloud account and given to an app as
-          variables. Where a provider offers nothing, Postgres and Redis run inside the cluster.
+          Databases and caches that run inside your clusters, and the databases, Redis, buckets and DNS records that
+          Terraform makes in a cloud account. Both are given to an app as variables.
         </Text>
       </div>
       <Card withBorder padding={0}>
@@ -98,8 +102,56 @@ export function StoragePage() {
         </Table>
       </Card>
       <Card withBorder padding={0}>
+        <Group p="md" gap="xs">
+          <Text fw={600}>Running in your clusters</Text>
+          {attachments.data && <Badge variant="light">{attachments.data.length}</Badge>}
+        </Group>
+        {attachments.data && attachments.data.length > 0 ? (
+          <Table.ScrollContainer minWidth={560}>
+            <Table verticalSpacing="sm" horizontalSpacing="md" highlightOnHover>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Name</Table.Th>
+                  <Table.Th>Engine</Table.Th>
+                  <Table.Th>App</Table.Th>
+                  <Table.Th>Cluster</Table.Th>
+                  <Table.Th>Status</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {attachments.data.map((a) => (
+                  <Table.Tr key={`${a.app_id}/${a.name}`}>
+                    <Table.Td fw={500}>{a.name}</Table.Td>
+                    <Table.Td>
+                      <Badge variant="light">{a.version ? `${a.engine} ${a.version}` : a.engine}</Badge>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text component={Link} to={`/apps/${a.app_id}`} size="sm" c="inherit">
+                        {a.app}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <Text component={Link} to={`/clusters/${a.cluster_id}`} size="sm" c="dimmed">
+                        {a.cluster_name}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>
+                      <AppStatusBadge status={a.status} />
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
+        ) : (
+          <Text size="sm" c="dimmed" px="md" pb="md">
+            None. An app gets a Postgres or Redis in its cluster with an <code>attachments:</code> entry in its spec.
+          </Text>
+        )}
+      </Card>
+      <Card withBorder padding={0}>
         <Group p="md">
-          <Text fw={600}>Made for your apps</Text>
+          <Text fw={600}>Made in a cloud account</Text>
         </Group>
         {resources.data && resources.data.length > 0 ? (
           <ResourcesList resources={resources.data} showApp />

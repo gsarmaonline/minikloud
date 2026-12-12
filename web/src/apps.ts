@@ -255,6 +255,10 @@ export function usePlatformHealth(clusterId: number, enabled: boolean) {
 export const useResources = (appId?: number) =>
   useQuery({ queryKey: ['resources', appId ?? 'all'], queryFn: () => api.resources(appId), refetchInterval: 15_000 })
 
+/** The databases and caches that run inside the clusters. */
+export const useAttachments = () =>
+  useQuery({ queryKey: ['attachments'], queryFn: api.attachments, refetchInterval: 15_000 })
+
 export function useCheckResources(appId: number) {
   const qc = useQueryClient()
   return useMutation({

@@ -99,6 +99,19 @@ export type Capabilities = {
   modules: ResourceModule[]
 }
 
+/** A database or cache that runs inside a cluster, declared by an app. */
+export type Attachment = {
+  app: string
+  app_id: number
+  environment?: string
+  cluster_id: number
+  cluster_name: string
+  name: string
+  engine: string
+  version?: string
+  status: AppStatus
+}
+
 /** A cloud resource an app asked for, or one that was kept when it stopped asking. */
 export type AppResource = {
   app: string
@@ -607,6 +620,7 @@ export const api = {
   /** The resources of one app, or of every app when none is named. */
   resources: (appId?: number) =>
     request<AppResource[]>('GET', appId === undefined ? '/api/resources' : `/api/apps/${appId}/resources`),
+  attachments: () => request<Attachment[]>('GET', '/api/attachments'),
   checkResources: (appId: number) => request<AppResource[]>('POST', `/api/apps/${appId}/resources/check`, {}),
   destroyResource: (app: string, name: string) =>
     request<void>('DELETE', `/api/resources/${app}/${name}?confirm=${encodeURIComponent(`${app}/${name}`)}`),
