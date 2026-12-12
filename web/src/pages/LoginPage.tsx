@@ -9,13 +9,13 @@ import {
   Stack,
   Text,
   TextInput,
-  Title,
 } from '@mantine/core'
 import { useForm } from '@mantine/form'
-import { IconAlertCircle, IconArrowLeft, IconCloud } from '@tabler/icons-react'
+import { IconAlertCircle, IconArrowLeft } from '@tabler/icons-react'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 
 import { useCurrentUser, useLogin } from '../auth'
+import { Logo } from '../components/Logo'
 
 export function LoginPage() {
   const { data: user } = useCurrentUser()
@@ -45,10 +45,7 @@ export function LoginPage() {
         >
           <Stack>
             <Stack gap={4} align="center">
-              <Group gap="xs">
-                <IconCloud size={28} />
-                <Title order={2}>minikloud</Title>
-              </Group>
+              <Logo size={40} fz={30} />
               <Text c="dimmed" size="sm">
                 Sign in to your account
               </Text>

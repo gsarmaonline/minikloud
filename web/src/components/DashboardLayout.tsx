@@ -8,7 +8,6 @@ import {
   NavLink,
   ScrollArea,
   Text,
-  Title,
   UnstyledButton,
   useComputedColorScheme,
   useMantineColorScheme,
@@ -17,7 +16,6 @@ import { useDisclosure } from '@mantine/hooks'
 import {
   IconApps,
   IconChevronUp,
-  IconCloud,
   IconDatabase,
   IconKey,
   IconLayoutDashboard,
@@ -32,6 +30,7 @@ import {
 import { Link as RouterLink, matchPath, Outlet, useLocation, useNavigate } from 'react-router'
 
 import { useCurrentUser, useLogout } from '../auth'
+import { Logo } from './Logo'
 
 const navItems = [
   { to: '/', label: 'Overview', icon: IconLayoutDashboard, end: true },
@@ -105,8 +104,7 @@ export function DashboardLayout() {
         <Group h="100%" justify="space-between">
           <Group gap="xs">
             <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" />
-            <IconCloud size={24} />
-            <Title order={4}>minikloud</Title>
+            <Logo />
           </Group>
           <ColorSchemeToggle />
         </Group>
