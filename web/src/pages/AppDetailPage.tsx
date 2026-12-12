@@ -10,6 +10,7 @@ import { confirmApp } from '../components/apps/confirm'
 import { AddToEnvironmentModal, PromoteModal } from '../components/apps/EnvironmentModals'
 import { AttachmentsCard } from '../components/apps/AttachmentsCard'
 import { APP_CHARTS, UsagePanel } from '../components/metrics/UsagePanel'
+import { AppLinks } from '../components/apps/AppLinks'
 import { ClusterCard } from '../components/apps/ClusterCard'
 import { BackupsCard } from '../components/apps/BackupsCard'
 import { PodsCard } from '../components/apps/PodsCard'
@@ -171,15 +172,7 @@ export function AppDetailPage() {
         </Alert>
       )}
 
-      {app.urls && app.urls.length > 0 && (
-        <Group gap="md">
-          {app.urls.map((u) => (
-            <Text key={u} component="a" href={u} target="_blank" rel="noreferrer" size="sm" td="underline">
-              {u}
-            </Text>
-          ))}
-        </Group>
-      )}
+      {app.urls && app.urls.length > 0 && <AppLinks urls={app.urls} />}
       {app.status === 'failed' && (
         <Alert color="red" title="The last deploy failed">
           Open the log to see why. Fix the cause and deploy again; deploying is safe to repeat.
