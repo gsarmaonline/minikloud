@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Card, Group, Loader, SegmentedControl, Select, Stack, Switch, Table, Text, Title } from '@mantine/core'
+import { Alert, Anchor, Badge, Button, Card, Group, Loader, SegmentedControl, Select, Stack, Switch, Table, Text, Title } from '@mantine/core'
 import { IconFileImport, IconPlus } from '@tabler/icons-react'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
@@ -8,6 +8,7 @@ import { NewEnvironmentModal } from '../components/apps/EnvironmentModals'
 import { AppStatusBadge } from '../components/apps/AppStatusBadge'
 import { useClusters } from '../clusters'
 import { formatRelative } from '../format'
+import { groupApps, groupStatus, latestDeploy, statusColor } from '../appgroups'
 
 export function AppsPage() {
   const { data: all, isPending, isError, error } = useApps()
@@ -24,6 +25,7 @@ export function AppsPage() {
   const apps = all
     ?.filter((a) => filter === 'all' || (a.environment ?? '') === filter)
     .filter((a) => !cluster || String(a.cluster_id) === cluster)
+  const groups = apps ? groupApps(apps) : undefined
 
   const importButton = (
     <Button component={Link} to="/apps/import" leftSection={<IconFileImport size={16} />}>
@@ -98,49 +100,79 @@ export function AppsPage() {
         </Card>
       )}
 
-      {all && all.length > 0 && apps?.length === 0 && (
+      {all && all.length > 0 && groups?.length === 0 && (
         <Text c="dimmed" size="sm">
           No apps match.
         </Text>
       )}
 
-      {apps && apps.length > 0 && (
+      {groups && groups.length > 0 && (
         <Card withBorder padding={0}>
           <Table.ScrollContainer minWidth={560}>
             <Table verticalSpacing="sm" horizontalSpacing="md" highlightOnHover>
               <Table.Thead>
                 <Table.Tr>
                   <Table.Th>Name</Table.Th>
-                  <Table.Th>Environment</Table.Th>
+                  <Table.Th>Environments</Table.Th>
                   <Table.Th>Cluster</Table.Th>
                   <Table.Th>Status</Table.Th>
                   <Table.Th>Deployed</Table.Th>
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {apps.map((a) => (
-                  <Table.Tr key={a.id}>
-                    <Table.Td>
-                      <Text component={Link} to={`/apps/${a.id}`} fw={600} size="sm" c="inherit">
-                        {a.name}
-                      </Text>
-                    </Table.Td>
-                    <Table.Td>{a.environment ? <Badge variant="light">{a.environment}</Badge> : <Text size="sm" c="dimmed">–</Text>}</Table.Td>
-                    <Table.Td>
-                      <Text component={Link} to={`/clusters/${a.cluster_id}`} size="sm" c="dimmed">
-                        {a.cluster_name}
-                      </Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <AppStatusBadge status={a.status} />
-                    </Table.Td>
-                    <Table.Td>
-                      <Text size="sm" c="dimmed">
-                        {a.deployed_at ? formatRelative(a.deployed_at) : 'never'}
-                      </Text>
-                    </Table.Td>
-                  </Table.Tr>
-                ))}
+                {groups.map((g) => {
+                  const clusters = [...new Map(g.apps.map((a) => [a.cluster_id, a.cluster_name])).entries()]
+                  const deployed = latestDeploy(g.apps)
+                  return (
+                    <Table.Tr key={g.apps[0].id}>
+                      <Table.Td>
+                        <Text component={Link} to={`/apps/${g.apps[0].id}`} fw={600} size="sm" c="inherit">
+                          {g.name}
+                        </Text>
+                      </Table.Td>
+                      <Table.Td>
+                        {g.environments ? (
+                          <Group gap={6}>
+                            {g.apps.map((a) => (
+                              <Badge
+                                key={a.id}
+                                component={Link}
+                                to={`/apps/${a.id}`}
+                                variant="light"
+                                color={statusColor[a.status]}
+                                style={{ cursor: 'pointer' }}
+                                title={`${a.status} on ${a.cluster_name}`}
+                              >
+                                {a.environment}
+                                {clusters.length > 1 ? ` · ${a.cluster_name}` : ''}
+                                {a.protected ? ' 🔒' : ''}
+                              </Badge>
+                            ))}
+                          </Group>
+                        ) : (
+                          <Text size="sm" c="dimmed">–</Text>
+                        )}
+                      </Table.Td>
+                      <Table.Td>
+                        <Group gap={6}>
+                          {clusters.map(([id, name]) => (
+                            <Anchor key={id} component={Link} to={`/clusters/${id}`} size="sm" c="dimmed">
+                              {name}
+                            </Anchor>
+                          ))}
+                        </Group>
+                      </Table.Td>
+                      <Table.Td>
+                        <AppStatusBadge status={groupStatus(g.apps)} />
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm" c="dimmed">
+                          {deployed ? formatRelative(deployed) : 'never'}
+                        </Text>
+                      </Table.Td>
+                    </Table.Tr>
+                  )
+                })}
               </Table.Tbody>
             </Table>
           </Table.ScrollContainer>

@@ -15,6 +15,7 @@ import { Link } from 'react-router'
 import { api } from '../api'
 import { useCurrentUser } from '../auth'
 import { AppStatusBadge } from '../components/apps/AppStatusBadge'
+import { appLabel } from '../appgroups'
 import { useApps, useResources } from '../apps'
 import { useClusters } from '../clusters'
 import { useNodes } from '../nodes'
@@ -100,7 +101,7 @@ export function OverviewPage() {
     ...failed.map((a) => ({
       key: `app-${a.id}`,
       to: `/apps/${a.id}`,
-      title: `${a.name} failed to deploy`,
+      title: `${appLabel(a)} failed to deploy`,
       detail: a.problem ?? 'Open the app to read the deploy log.',
     })),
     ...badResources.map((r) => ({
@@ -249,7 +250,7 @@ export function OverviewPage() {
                     <Table.Tr key={a.id}>
                       <Table.Td>
                         <Text component={Link} to={`/apps/${a.id}`} fw={600} c="inherit" size="sm">
-                          {a.name}
+                          {appLabel(a)}
                         </Text>
                         <Text size="xs" c="dimmed">
                           <Text component={Link} to={`/clusters/${a.cluster_id}`} span inherit c="dimmed">

@@ -1,6 +1,7 @@
 import { Anchor, Badge, Card, Group, Loader, Table, Text } from '@mantine/core'
 import { Link } from 'react-router'
 
+import { appLabel } from '../../appgroups'
 import { useApps } from '../../apps'
 import { formatRelative } from '../../format'
 import { AppStatusBadge } from '../apps/AppStatusBadge'
@@ -45,7 +46,7 @@ export function AppsCard({ clusterId }: { clusterId: number }) {
                 <Table.Tr key={a.id}>
                   <Table.Td>
                     <Text component={Link} to={`/apps/${a.id}`} fw={600} size="sm" c="inherit">
-                      {a.name}
+                      {appLabel(a)}
                     </Text>
                   </Table.Td>
                   <Table.Td>

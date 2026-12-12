@@ -1,10 +1,11 @@
-import { Alert, Badge, Button, Card, Checkbox, Group, Loader, Stack, Tabs, Text, Textarea, Title } from '@mantine/core'
+import { Alert, Badge, Button, Card, Checkbox, Group, Loader, SegmentedControl, Stack, Tabs, Text, Textarea, Title } from '@mantine/core'
 import { IconArrowLeft, IconArrowUpRight, IconFileText, IconRocket, IconStack2, IconTrash } from '@tabler/icons-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 
-import { useApp, useAppStatus, useDeleteApp, useDeployApp, useResources, useUpdateAppSpec } from '../apps'
+import { appName, statusColor } from '../appgroups'
+import { useApp, useApps, useAppStatus, useDeleteApp, useDeployApp, useResources, useUpdateAppSpec } from '../apps'
 import { AppStatusBadge } from '../components/apps/AppStatusBadge'
 import { confirmApp } from '../components/apps/confirm'
 import { AddToEnvironmentModal, PromoteModal } from '../components/apps/EnvironmentModals'
@@ -24,6 +25,7 @@ export function AppDetailPage() {
   const id = Number(useParams().id)
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
+  const allApps = useApps().data
   const tab = params.get('tab') ?? 'overview'
   const qc = useQueryClient()
   const { data: app, isPending, isError, error } = useApp(id)
@@ -48,6 +50,7 @@ export function AppDetailPage() {
   const dirty = draft !== null && draft !== app.spec
   const deploying = app.status === 'deploying'
   const lastJob = app.last_job_id ?? null
+  const siblings = app.base ? (allApps ?? []).filter((x) => x.base === app.base) : []
 
   const confirmDeploy = () =>
     confirmApp(app, {
@@ -110,7 +113,7 @@ export function AppDetailPage() {
       <Group justify="space-between" align="flex-start">
         <div>
           <Group gap="sm">
-            <Title order={2}>{app.name}</Title>
+            <Title order={2}>{appName(app)}</Title>
             <AppStatusBadge status={app.status} />
             {app.environment && (
               <Badge variant="light" size="lg" color={app.protected ? 'orange' : undefined}>
@@ -119,6 +122,11 @@ export function AppDetailPage() {
             )}
           </Group>
           <Text c="dimmed">
+            {app.environment && app.name !== appName(app) && (
+              <>
+                <code>{app.name}</code> ·{' '}
+              </>
+            )}
             {app.deployed_at ? `Deployed ${formatRelative(app.deployed_at)}` : 'Not deployed yet'}
           </Text>
         </div>
@@ -147,7 +155,7 @@ export function AppDetailPage() {
             </Button>
           )}
           <Button variant="default" leftSection={<IconStack2 size={16} />} onClick={() => setAdding(true)}>
-            Add to environment
+            {app.base ? 'Add environment' : 'Add to environment'}
           </Button>
           <Button
             color="red"
@@ -161,6 +169,28 @@ export function AppDetailPage() {
           </Button>
         </Group>
       </Group>
+
+      {siblings.length > 1 && (
+        <Group>
+          <SegmentedControl
+            value={String(app.id)}
+            onChange={(v) => navigate({ pathname: `/apps/${v}`, search: params.toString() })}
+            data={siblings.map((a) => ({
+              value: String(a.id),
+              label: (
+                <Group gap={6} wrap="nowrap" justify="center">
+                  <span style={{ width: 8, height: 8, borderRadius: 4, background: `var(--mantine-color-${statusColor[a.status]}-6)` }} />
+                  {a.environment}
+                  {a.protected ? ' 🔒' : ''}
+                </Group>
+              ),
+            }))}
+          />
+          <Text size="sm" c="dimmed">
+            {siblings.length} environments of {appName(app)}
+          </Text>
+        </Group>
+      )}
 
       <ClusterCard app={app} />
 
