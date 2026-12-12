@@ -57,13 +57,15 @@ type Provisioner struct {
 	// tf manages servers with Terraform; nil when there is none to run.
 	tf   *Terraform
 	poll time.Duration
+	// now is the time; tests move it.
+	now func() time.Time
 	// How long each wait lasts before the job gives up.
 	runningWait, sshWait, installWait time.Duration
 }
 
 // NewProvisioner returns a Provisioner.
 func NewProvisioner(st *store.Store, nodes Nodes, box *secrets.Box) *Provisioner {
-	return &Provisioner{store: st, nodes: nodes, box: box, provider: New, poll: defaultPoll,
+	return &Provisioner{store: st, nodes: nodes, box: box, provider: New, poll: defaultPoll, now: time.Now,
 		runningWait: runningWait, sshWait: sshWait, installWait: installWait}
 }
 
@@ -134,9 +136,10 @@ func userData(publicKey string) string {
 	return "#cloud-config\ndisable_root: false\npackage_update: false\nssh_authorized_keys:\n  - " + strings.TrimSpace(publicKey) + "\n"
 }
 
-// Provision starts a job that creates servers for a cluster, makes them nodes,
-// and installs k3s on them. The first server of a cluster becomes its k3s
-// server; the others join it.
+// Provision asks for more servers in a cluster: it raises what the cluster
+// should have by req.Count, and starts the job that makes it so. If that job
+// fails, minikloud tries again by itself (see Run), so a quota that was full a
+// minute ago does not leave the cluster short for good.
 func (p *Provisioner) Provision(ctx context.Context, clusterID, accountID int64, req Request) (store.Job, error) {
 	c, err := p.store.Cluster(ctx, clusterID)
 	if err != nil {
@@ -151,27 +154,54 @@ func (p *Provisioner) Provision(ctx context.Context, clusterID, accountID int64,
 	if !optionNameRe.MatchString(req.Size) || !optionNameRe.MatchString(req.Location) {
 		return store.Job{}, invalid("choose a size and a location")
 	}
-	prov, account, token, err := p.openWithToken(ctx, accountID)
+	if _, _, _, err := p.openWithToken(ctx, accountID); err != nil {
+		return store.Job{}, err
+	}
+	have, err := p.machinesOf(ctx, c.ID)
 	if err != nil {
 		return store.Job{}, err
 	}
-	servers, err := p.machinesOf(ctx, c.ID)
+	account, err := p.store.CloudAccount(ctx, accountID)
 	if err != nil {
 		return store.Job{}, err
 	}
-	name, err := p.driverName(account.Provider, servers)
-	if err != nil {
+	if _, err := p.driverName(account.Provider, have); err != nil {
 		return store.Job{}, invalid("%v", err)
 	}
-	drv := p.driver(name, account.Provider, token, prov)
 	job, err := p.store.StartClusterJob(ctx, clusterID, store.JobCloudProvision)
 	if err != nil {
 		return store.Job{}, err
 	}
-	go p.nodes.RunJob(job, jobTimeout, func(ctx context.Context, log io.Writer) error {
-		return p.provision(ctx, log, drv, name, prov, account, c, req)
-	}, func(context.Context, error) {})
+
+	// What was asked for before still counts, unless it was given up on: then
+	// the request is for this many more than there are.
+	base := len(have)
+	if d, err := p.store.CloudDesiredOf(ctx, c.ID); err == nil && d.Status != store.CloudFailed && d.Count > base {
+		base = d.Count
+	}
+	d, err := p.store.SetCloudDesired(ctx, store.CloudDesired{ClusterID: c.ID, AccountID: accountID, Size: req.Size,
+		Location: req.Location, Count: base + req.Count}, p.now().Add(backoff(1)))
+	if err != nil {
+		_ = p.store.FinishJob(ctx, job.ID, err)
+		return store.Job{}, err
+	}
+	p.run(job, c, d)
 	return job, nil
+}
+
+// run starts the job that makes a cluster's servers what d says. The cluster's
+// job slot is taken already.
+func (p *Provisioner) run(job store.Job, c store.Cluster, d store.CloudDesired) {
+	go p.nodes.RunJob(job, jobTimeout, func(ctx context.Context, log io.Writer) error {
+		return p.converge(ctx, log, c, d)
+	}, func(ctx context.Context, err error) {
+		if err == nil {
+			_ = p.store.CloudApplied(ctx, c.ID, d.Generation)
+			return
+		}
+		n := d.Attempts + 1
+		_ = p.store.CloudAttemptFailed(ctx, c.ID, d.Generation, err.Error(), p.now().Add(backoff(n)), n >= maxAttempts)
+	})
 }
 
 // driverName picks how the servers of a cluster are managed: the way the ones
@@ -252,52 +282,76 @@ func (p *Provisioner) nodeNames(ctx context.Context, cluster string, count int) 
 	return names, nil
 }
 
-func (p *Provisioner) provision(ctx context.Context, log io.Writer, drv Driver, driverName string, prov Provider, account store.CloudAccount, c store.Cluster, req Request) error {
-	fmt.Fprintf(log, "==> Creating %d %s server(s) in %s at %s\n", req.Count, req.Size, req.Location, account.Provider)
-
-	servers, err := p.machinesOf(ctx, c.ID)
+// converge makes the servers of a cluster what d says: it creates those that
+// are missing, and sets up k3s on every server that has none. It never deletes,
+// so a server that is there but not wanted is left to a person.
+func (p *Provisioner) converge(ctx context.Context, log io.Writer, c store.Cluster, d store.CloudDesired) error {
+	prov, account, token, err := p.openWithToken(ctx, d.AccountID)
 	if err != nil {
 		return err
 	}
-	names, err := p.nodeNames(ctx, c.Name, req.Count)
+	have, err := p.machinesOf(ctx, c.ID)
 	if err != nil {
 		return err
 	}
-	for _, name := range names {
-		servers = append(servers, Machine{Name: name, Location: req.Location, Size: req.Size, Image: image, UserData: userData(p.nodes.PublicKey())})
+	driverName, err := p.driverName(account.Provider, have)
+	if err != nil {
+		return err
 	}
+	drv := p.driver(driverName, account.Provider, token, prov)
 
-	// Each server becomes a node as soon as it runs. One that was made and
-	// then could not be recorded is deleted again by the driver; one that is a
-	// node is visible, and can be destroyed from the UI.
-	var created []store.Node
-	record := func(ctx context.Context, m Machine) error {
-		node, err := p.store.CreateNode(ctx, store.Node{Name: m.Name, Host: m.IP, Port: 22, Username: prov.SSHUser()})
+	if missing := d.Count - len(have); missing > 0 {
+		fmt.Fprintf(log, "==> Creating %d %s server(s) in %s at %s\n", missing, d.Size, d.Location, account.Provider)
+		names, err := p.nodeNames(ctx, c.Name, missing)
 		if err != nil {
-			return fmt.Errorf("register %s: %w", m.Name, err)
-		}
-		if err := p.store.SetNodeCluster(ctx, node.ID, &c.ID); err != nil {
-			_ = p.store.ForgetNode(ctx, node.ID)
 			return err
 		}
-		if err := p.store.AddCloudServer(ctx, store.CloudServer{NodeID: node.ID, AccountID: account.ID, ProviderID: m.ID, Location: req.Location, Driver: driverName, Size: req.Size}); err != nil {
-			_ = p.store.ForgetNode(ctx, node.ID)
+		servers := have
+		for _, name := range names {
+			servers = append(servers, Machine{Name: name, Location: d.Location, Size: d.Size, Image: image, UserData: userData(p.nodes.PublicKey())})
+		}
+		// Each server becomes a node as soon as it runs. One that was made and
+		// then could not be recorded is deleted again by the driver; one that
+		// is a node is visible, and can be destroyed from the UI.
+		record := func(ctx context.Context, m Machine) error {
+			node, err := p.store.CreateNode(ctx, store.Node{Name: m.Name, Host: m.IP, Port: 22, Username: prov.SSHUser()})
+			if err != nil {
+				return fmt.Errorf("register %s: %w", m.Name, err)
+			}
+			if err := p.store.SetNodeCluster(ctx, node.ID, &c.ID); err != nil {
+				_ = p.store.ForgetNode(ctx, node.ID)
+				return err
+			}
+			if err := p.store.AddCloudServer(ctx, store.CloudServer{NodeID: node.ID, AccountID: account.ID, ProviderID: m.ID, Location: d.Location, Driver: driverName, Size: d.Size}); err != nil {
+				_ = p.store.ForgetNode(ctx, node.ID)
+				return err
+			}
+			return nil
+		}
+		if _, err := drv.Apply(ctx, Desired{Cluster: c.Name, Location: d.Location, Servers: servers, Rules: rules, Created: record}, log); err != nil {
 			return err
 		}
-		created = append(created, node)
-		return nil
-	}
-	if _, err := drv.Apply(ctx, Desired{Cluster: c.Name, Location: req.Location, Servers: servers, Rules: rules, Created: record}, log); err != nil {
-		return err
 	}
 
-	for _, n := range created {
+	// k3s goes on every server that has none, which includes one a failed
+	// attempt left behind.
+	nodes, err := p.store.CloudNodesOf(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	var todo []store.Node
+	for _, n := range nodes {
+		if n.K3sStatus == store.K3sNone || n.K3sStatus == store.K3sFailed || n.K3sStatus == "" {
+			todo = append(todo, n)
+		}
+	}
+	for _, n := range todo {
 		fmt.Fprintf(log, "==> Waiting for SSH on %s\n", n.Name)
 		if err := p.waitSSH(ctx, n.ID); err != nil {
 			return fmt.Errorf("%s: %w", n.Name, err)
 		}
 	}
-	for _, n := range created {
+	for _, n := range todo {
 		fmt.Fprintf(log, "==> Installing k3s on %s\n", n.Name)
 		if err := p.install(ctx, n.ID); err != nil {
 			return fmt.Errorf("install k3s on %s: %w", n.Name, err)
@@ -416,6 +470,10 @@ func (p *Provisioner) Destroy(ctx context.Context, nodeID int64) error {
 	}
 	if err := p.store.ForgetNode(ctx, nodeID); err != nil {
 		return err
+	}
+	if node.ClusterID != nil {
+		// A server that was destroyed on purpose is not made again.
+		_ = p.store.ShrinkCloudDesired(ctx, *node.ClusterID, len(d.Servers))
 	}
 	if applyErr != nil {
 		return fmt.Errorf("the server is destroyed, but %w", applyErr)

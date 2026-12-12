@@ -303,6 +303,41 @@ func TestTerraformDriverAgainstFake(t *testing.T) {
 		}
 	}
 
+	// A server that vanishes at the provider is drift: Terraform's plan says so,
+	// and nothing is created or deleted to put it right.
+	if s, _ := p.Status(ctx, c.ID); s.Status != store.CloudInSync {
+		t.Fatalf("after provisioning: %+v", s)
+	}
+	p.Observe(ctx, c.ID)
+	if s, _ := p.Status(ctx, c.ID); s.Status != store.CloudInSync {
+		t.Fatalf("a look at servers that are fine: %+v", s)
+	}
+	var vanished int64
+	for id := range fake.servers {
+		vanished = id
+	}
+	saved := fake.servers[vanished]
+	fake.mu.Lock()
+	delete(fake.servers, vanished)
+	fake.mu.Unlock()
+	p.Observe(ctx, c.ID)
+	if s, _ := p.Status(ctx, c.ID); s.Status != store.CloudDrifted || !strings.Contains(s.Message, "terraform: hcloud_server.node") {
+		t.Fatalf("a vanished server: %+v", s)
+	}
+	if len(fake.servers) != 1 {
+		t.Fatalf("looking changed the provider: %d servers", len(fake.servers))
+	}
+	fake.mu.Lock()
+	fake.servers[vanished] = saved
+	fake.mu.Unlock()
+	p.Observe(ctx, c.ID)
+	if s, _ := p.Status(ctx, c.ID); s.Status != store.CloudInSync {
+		t.Fatalf("back again: %+v", s)
+	}
+	if s, _ := states.Get(ctx, StateName("prod")); s.Locked() {
+		t.Fatal("a look left the state locked")
+	}
+
 	before := map[int64]bool{}
 	for id := range fake.servers {
 		before[id] = true

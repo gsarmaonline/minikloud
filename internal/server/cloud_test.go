@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"minikloud/internal/store"
 )
@@ -114,5 +115,38 @@ func TestTerraformExport(t *testing.T) {
 	}
 	if strings.Contains(got["main.tf"], "sealed") || strings.Contains(got["backend.tf"], "mk_") {
 		t.Error("a secret is in the export")
+	}
+}
+
+func TestCloudStatusAPI(t *testing.T) {
+	h, st := newTestServer(t, nil)
+	cookie := login(t, h, st)
+	ctx := t.Context()
+	c, _ := st.CreateCluster(ctx, "prod", "tok")
+	path := "/api/clusters/" + itoa(c.ID) + "/cloud"
+
+	if rec := do(h, "GET", path, "", cookie); rec.Code != http.StatusNotFound {
+		t.Fatalf("a cluster minikloud made nothing for: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "POST", path+"/reconcile", `{}`, cookie); rec.Code != http.StatusNotFound {
+		t.Fatalf("reconcile it: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "GET", path, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("without a login: %d", rec.Code)
+	}
+
+	acct, _ := st.CreateCloudAccount(ctx, "hz", "hetzner", []byte("sealed"))
+	if _, err := st.SetCloudDesired(ctx, store.CloudDesired{ClusterID: c.ID, AccountID: acct.ID, Size: "cx22", Location: "fsn1", Count: 3}, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CloudAttemptFailed(ctx, c.ID, 1, "quota exceeded (resource_limit_exceeded)", time.Now().Add(time.Minute), false); err != nil {
+		t.Fatal(err)
+	}
+	rec := do(h, "GET", path, "", cookie)
+	var v cloudStatusView
+	json.Unmarshal(rec.Body.Bytes(), &v)
+	if rec.Code != http.StatusOK || v.Wanted != 3 || v.Actual != 0 || v.Status != "pending" || v.Attempts != 1 ||
+		!strings.Contains(v.Message, "quota exceeded") || v.NextTry == nil || v.Working || v.Size != "cx22" || v.Location != "fsn1" {
+		t.Fatalf("status: %d %s", rec.Code, rec.Body)
 	}
 }

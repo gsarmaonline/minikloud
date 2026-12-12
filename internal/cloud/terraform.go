@@ -141,12 +141,8 @@ func (d *tfDriver) Apply(ctx context.Context, want Desired, log io.Writer) (Resu
 		}
 	}()
 
-	dir := filepath.Join(d.tf.Dir, name)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return Result{}, err
-	}
-	run := &tfRun{tf: d.tf, dir: dir, name: name, lock: lock, env: d.env, log: log}
-	if err := run.pull(ctx); err != nil {
+	run := &tfRun{tf: d.tf, dir: d.tf.workDir(name), name: name, lock: lock, env: d.env, log: log}
+	if err := run.prepare(ctx); err != nil {
 		return Result{}, err
 	}
 	known, err := run.machines()
@@ -304,29 +300,44 @@ func (r *tfRun) push(ctx context.Context) error {
 	return err
 }
 
-func (r *tfRun) command(ctx context.Context, args ...string) error {
+func (r *tfRun) command(ctx context.Context, out io.Writer, args ...string) error {
 	cmd := exec.CommandContext(ctx, r.tf.Bin, args...)
 	cmd.Dir = r.dir
 	plugins := filepath.Join(r.tf.Dir, "plugins")
 	_ = os.MkdirAll(plugins, 0o700)
 	cmd.Env = append(append(append(os.Environ(), "TF_IN_AUTOMATION=1", "TF_INPUT=0", "CHECKPOINT_DISABLE=1", "TF_PLUGIN_CACHE_DIR="+plugins), r.tf.Env...), r.env...)
-	cmd.Stdout, cmd.Stderr = r.log, r.log
+	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("%s %s: %w", filepath.Base(r.tf.Bin), args[0], err)
 	}
 	return nil
 }
 
+func (r *tfRun) write(hcl string) error {
+	return os.WriteFile(filepath.Join(r.dir, "main.tf"), []byte(hcl), 0o600)
+}
+
 func (r *tfRun) apply(ctx context.Context, hcl string) error {
-	if err := os.WriteFile(filepath.Join(r.dir, "main.tf"), []byte(hcl), 0o600); err != nil {
+	if err := r.write(hcl); err != nil {
 		return err
 	}
 	fmt.Fprintf(r.log, "==> Terraform: init\n")
-	if err := r.command(ctx, "init", "-no-color", "-input=false"); err != nil {
+	if err := r.command(ctx, r.log, "init", "-no-color", "-input=false"); err != nil {
 		return err
 	}
 	fmt.Fprintf(r.log, "==> Terraform: apply\n")
-	return r.command(ctx, "apply", "-no-color", "-input=false", "-auto-approve")
+	return r.command(ctx, r.log, "apply", "-no-color", "-input=false", "-auto-approve")
+}
+
+// workDir is where the files of a state are kept.
+func (t *Terraform) workDir(name string) string { return filepath.Join(t.Dir, name) }
+
+// prepare makes the working directory and puts the stored state in it.
+func (r *tfRun) prepare(ctx context.Context) error {
+	if err := os.MkdirAll(r.dir, 0o700); err != nil {
+		return err
+	}
+	return r.pull(ctx)
 }
 
 // tfServers are the servers in a state.

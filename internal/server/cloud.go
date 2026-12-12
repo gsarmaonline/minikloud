@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"sort"
@@ -156,4 +157,63 @@ func (s *Server) exportTerraform(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+cloud.StateName(c.Name)+`-terraform.zip"`)
 	_, _ = w.Write(buf.Bytes())
+}
+
+type cloudStatusView struct {
+	ClusterID  int64      `json:"cluster_id"`
+	AccountID  int64      `json:"account_id"`
+	Size       string     `json:"size"`
+	Location   string     `json:"location"`
+	Wanted     int        `json:"wanted"`
+	Actual     int        `json:"actual"`
+	Status     string     `json:"status"`
+	Message    string     `json:"message"`
+	Attempts   int        `json:"attempts"`
+	Working    bool       `json:"working"`
+	NextTry    *time.Time `json:"next_attempt,omitempty"`
+	ObservedAt *time.Time `json:"observed_at,omitempty"`
+}
+
+// cloudStatus says what a cluster's cloud servers should be, and how they are.
+func (s *Server) cloudStatus(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	st, err := s.cloud.Status(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "minikloud was never asked to make servers for this cluster")
+		return
+	}
+	if err != nil {
+		s.internalError(w, "cloud status", err)
+		return
+	}
+	v := cloudStatusView{ClusterID: id, AccountID: st.AccountID, Size: st.Size, Location: st.Location, Wanted: st.Count,
+		Actual: st.Actual, Status: st.Status, Message: st.Message, Attempts: st.Attempts, Working: st.Working}
+	if st.Status == store.CloudPending && !st.Working {
+		v.NextTry = &st.NextAttempt
+	}
+	if !st.ObservedAt.IsZero() && st.ObservedAt.Unix() > 0 {
+		v.ObservedAt = &st.ObservedAt
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// reconcileCloud makes a cluster's servers what they should be now, and tries
+// again even when minikloud had stopped trying.
+func (s *Server) reconcileCloud(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	job, err := s.cloud.Reconcile(r.Context(), id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "minikloud was never asked to make servers for this cluster")
+		return
+	}
+	if s.nodeErr(w, "reconcile cloud servers", err) {
+		return
+	}
+	writeJSON(w, http.StatusAccepted, toJobView(job))
 }

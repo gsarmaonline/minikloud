@@ -287,6 +287,24 @@ join as agents. The login user is the image's own: `root` at Hetzner, `ubuntu` a
   deleted again; one that starts but fails to install stays in the list, to retry or destroy.
 - `internal/cloud` has the `Provider` interface for another provider.
 
+### Keeping servers as they were asked for
+
+A cluster remembers what its cloud servers should be (how many, which size, where), and
+minikloud works toward it and looks at it now and then. *Add servers* raises the number and starts
+the job; a destroyed server lowers it, so it is not made again.
+
+- **Retries.** If making the servers fails (a full quota, a download that did not finish), minikloud
+  tries again by itself, after 1, 2, 4 and 8 minutes. It creates only the servers that are missing,
+  and sets up k3s on those that have none, so a retry never makes a second copy. After four
+  failures in a row it stops and says so; *Reconcile* (`POST /api/clusters/{id}/cloud/reconcile`)
+  tries again. A request made after it gave up counts from the servers that exist.
+- **Drift.** Every ten minutes it checks that each server exists, runs, and has the address minikloud
+  has (for Terraform, `terraform plan` against the state). A difference is **reported**, as
+  `drifted` with what differs, and nothing is changed: whether to replace a server that vanished,
+  with the data on it, is for a person.
+- `GET /api/clusters/{id}/cloud` shows what is wanted, how many exist, the status (`pending`,
+  `in_sync`, `drifted`, `failed`), the last error and when it tries next.
+
 ### Terraform
 
 How servers are made is a *driver*. The native driver calls the provider's API. The Terraform

@@ -93,6 +93,9 @@ func run(logger *slog.Logger) error {
 		logger.Info("cloud servers are managed with terraform", "binary", tf.Bin)
 	}
 	provisioner := cloud.NewProvisioner(st, nm, box).WithTerraform(tf)
+	// Cloud servers are kept as they were asked for: retried when making them
+	// failed, and looked at now and then.
+	go provisioner.Run(ctx, time.Minute)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,

@@ -230,6 +230,8 @@ type fakeProvider struct {
 	failCreateAt int // 1-based; 0 never
 	neverRuns    bool
 	next         int
+	// gone and stopped are servers that vanished, or are not running, at the provider.
+	gone, stopped map[string]bool
 }
 
 func (p *fakeProvider) Check(context.Context) error { return nil }
@@ -247,6 +249,15 @@ func (p *fakeProvider) CreateServer(_ context.Context, s ServerSpec) (Server, er
 	return Server{ID: fmt.Sprint(900 + p.next)}, nil
 }
 func (p *fakeProvider) GetServer(_ context.Context, id string) (Server, error) {
+	p.mu.Lock()
+	gone, stopped := p.gone[id], p.stopped[id]
+	p.mu.Unlock()
+	if gone {
+		return Server{}, &APIError{Status: 404, Message: "server not found"}
+	}
+	if stopped {
+		return Server{ID: id, IP: "198.51.100.9"}, nil
+	}
 	if p.neverRuns {
 		return Server{ID: id}, nil
 	}
@@ -315,8 +326,12 @@ func (n *fakeNodes) StartK3sInstall(ctx context.Context, id int64) (store.Job, e
 	n.mu.Unlock()
 	go func() {
 		var jerr error
-		if n.failFor == node.Name {
+		n.mu.Lock()
+		fail := n.failFor == node.Name
+		n.mu.Unlock()
+		if fail {
 			jerr = errors.New("download failed")
+			_ = n.st.SetNodeK3s(context.Background(), id, role, store.K3sFailed, "")
 		} else {
 			_ = n.st.SetNodeK3s(context.Background(), id, role, store.K3sInstalled, "v1")
 		}
