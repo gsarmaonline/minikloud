@@ -99,6 +99,27 @@ export type Capabilities = {
   modules: ResourceModule[]
 }
 
+/** What a data service holds, in the shape of its engine. */
+export type DataView = {
+  engine: 'postgres' | 'redis' | 's3'
+  error?: string
+  tables?: { schema: string; name: string; rows: number; bytes: number }[]
+  table?: string
+  columns?: string[]
+  rows?: (string | null)[][]
+  offset?: number
+  limit?: number
+  has_more?: boolean
+  db_size?: number
+  keys?: string[]
+  cursor?: string
+  key?: { key: string; type: string; ttl: number; size: number; value: unknown; cut?: boolean }
+  bucket?: string
+  prefix?: string
+  objects?: { name: string; dir?: boolean; size: number; modified?: string; type?: string }[]
+  object?: { key: string; name: string; size: number; modified?: string; type?: string; text?: string; binary?: boolean; cut?: boolean }
+}
+
 /** A database or cache that runs inside a cluster, declared by an app. */
 export type Attachment = {
   app: string
@@ -621,6 +642,8 @@ export const api = {
   resources: (appId?: number) =>
     request<AppResource[]>('GET', appId === undefined ? '/api/resources' : `/api/apps/${appId}/resources`),
   attachments: () => request<Attachment[]>('GET', '/api/attachments'),
+  browse: (appId: number, name: string, params: Record<string, string | number>) =>
+    request<DataView>('GET', `/api/apps/${appId}/data/${encodeURIComponent(name)}?${new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]))}`),
   checkResources: (appId: number) => request<AppResource[]>('POST', `/api/apps/${appId}/resources/check`, {}),
   destroyResource: (app: string, name: string) =>
     request<void>('DELETE', `/api/resources/${app}/${name}?confirm=${encodeURIComponent(`${app}/${name}`)}`),

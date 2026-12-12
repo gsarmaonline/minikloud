@@ -255,6 +255,10 @@ export function usePlatformHealth(clusterId: number, enabled: boolean) {
 export const useResources = (appId?: number) =>
   useQuery({ queryKey: ['resources', appId ?? 'all'], queryFn: () => api.resources(appId), refetchInterval: 15_000 })
 
+/** What a database, cache or bucket of an app holds. */
+export const useBrowse = (appId: number, name: string, params: Record<string, string | number>) =>
+  useQuery({ queryKey: ['browse', appId, name, params], queryFn: () => api.browse(appId, name, params), retry: false })
+
 /** The databases and caches that run inside the clusters. */
 export const useAttachments = () =>
   useQuery({ queryKey: ['attachments'], queryFn: api.attachments, refetchInterval: 15_000 })

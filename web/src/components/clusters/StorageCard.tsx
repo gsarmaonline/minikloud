@@ -40,7 +40,11 @@ export function StorageCard({ clusterId }: { clusterId: number }) {
             <Table.Tbody>
               {items.map((a) => (
                 <Table.Tr key={`${a.app_id}/${a.name}`}>
-                  <Table.Td fw={500}>{a.name}</Table.Td>
+                  <Table.Td>
+                    <Text component={Link} to={`/apps/${a.app_id}/data/${a.name}`} fw={500} size="sm" c="inherit">
+                      {a.name}
+                    </Text>
+                  </Table.Td>
                   <Table.Td>
                     <Badge variant="light">{a.version ? `${a.engine} ${a.version}` : a.engine}</Badge>
                   </Table.Td>

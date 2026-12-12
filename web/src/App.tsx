@@ -24,6 +24,7 @@ const router = createBrowserRouter([
       { path: 'apps', lazy: async () => ({ Component: (await import('./pages/AppsPage')).AppsPage }) },
       { path: 'apps/import', lazy: async () => ({ Component: (await import('./pages/ImportAppPage')).ImportAppPage }) },
       { path: 'apps/:id', lazy: async () => ({ Component: (await import('./pages/AppDetailPage')).AppDetailPage }) },
+      { path: 'apps/:id/data/:name', lazy: async () => ({ Component: (await import('./pages/DataPage')).DataPage }) },
       { path: 'storage', lazy: async () => ({ Component: (await import('./pages/StoragePage')).StoragePage }) },
       { path: 'secrets', lazy: async () => ({ Component: (await import('./pages/SecretsPage')).SecretsPage }) },
       { path: 'settings', lazy: async () => ({ Component: (await import('./pages/SettingsPage')).SettingsPage }) },
