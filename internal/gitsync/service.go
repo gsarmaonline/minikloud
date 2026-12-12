@@ -46,6 +46,10 @@ type Service struct {
 	check  func(context.Context, spec.Spec) (spec.Spec, error)
 	logger *slog.Logger
 
+	forgeDial  ForgeDial
+	forgeMu    sync.Mutex
+	forgePorts map[int64]int
+
 	mu         sync.Mutex
 	wake       chan struct{}
 	allowLocal bool
@@ -260,7 +264,13 @@ func (s *Service) open(ctx context.Context) (*repo, store.GitSync, string, error
 	if err := checkRepoURL(g.Repo, s.allowLocal); err != nil {
 		return nil, g, "", invalid("%v", err)
 	}
-	r := &repo{dir: filepath.Join(s.dir, "repo"), url: g.Repo, branch: g.Branch, allowLocal: s.allowLocal}
+	remote := g.Repo
+	if strings.HasPrefix(remote, "forgejo://") {
+		if remote, err = s.forgeURL(remote); err != nil {
+			return nil, g, "", invalid("%v", err)
+		}
+	}
+	r := &repo{dir: filepath.Join(s.dir, "repo"), url: remote, branch: g.Branch, allowLocal: s.allowLocal}
 	if len(g.Token) > 0 {
 		b, err := s.box.Open(g.Token)
 		if err != nil {

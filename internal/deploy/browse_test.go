@@ -9,8 +9,10 @@ import (
 )
 
 func TestBrowsePostgres(t *testing.T) {
-	v, err := parsePostgres([]byte(`[{"schema":"public","name":"users","rows":3,"bytes":8192}]`), BrowseQuery{})
-	if err != nil || len(v.Tables) != 1 || v.Tables[0].Name != "users" {
+	v, err := parsePostgres([]byte(`[{"schema":"public","name":"users","rows":3,"bytes":8192}]`+"\n"+
+		`{"version":"PostgreSQL 16","size":1,"connections":1,"max_connections":100}`+"\n"+
+		`[{"schema":"public","table":"users","name":"users_pkey","scans":4,"primary":true}]`), BrowseQuery{})
+	if err != nil || len(v.Tables) != 1 || v.Tables[0].Name != "users" || v.PgStats == nil || len(v.Indexes) != 1 || v.Indexes[0].Table != "users" {
 		t.Fatalf("tables: %+v %v", v, err)
 	}
 	out := "[\"id\",\"name\",\"bio\"]\n" +

@@ -138,6 +138,7 @@ func TestPlanActions(t *testing.T) {
 		"victoria-logs":             ActionRemove,
 		"victoria-metrics":          ActionAbsent,
 		"openbao":                   ActionAbsent,
+		"forgejo":                   ActionAbsent,
 		"letsencrypt":               ActionAbsent,
 		"grafana":                   ActionInstall,
 		"buildkit":                  ActionInstall,

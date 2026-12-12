@@ -76,9 +76,14 @@ type Portal struct {
 	Login string
 	// Landing is the page the link opens, under the portal path.
 	Landing string
+	// StripPrefix removes the portal path before the request reaches the
+	// tool, for one that is told its sub-path but serves from its root, as
+	// Forgejo does.
+	StripPrefix bool
 }
 
-// Helm is a chart from a Helm repository.
+// Helm is a chart from a Helm repository, or an OCI registry when Chart is an
+// oci:// address and Repo is empty.
 type Helm struct {
 	Repo  string
 	Chart string
@@ -121,7 +126,7 @@ func (b Bundle) Lookup(name string) (Component, bool) {
 
 // Current is the bundle minikloud applies.
 var Current = Bundle{
-	Version: "2026.12.4",
+	Version: "2026.12.5",
 	Components: []Component{
 		{
 			Name:        "cert-manager",
@@ -289,6 +294,48 @@ server:
   dataStorage:
     enabled: true
     size: 1Gi
+`,
+			},
+		},
+		{
+			Name:        "forgejo",
+			Title:       "Forgejo",
+			Description: "Hosts Git repositories in the cluster, with a web UI. Git sync can use one as its repository.",
+			Optional:    true,
+			Namespace:   "forgejo",
+			Version:     "17.3.4",
+			Portal:      &Portal{Service: "forgejo-http", Port: 3000, Login: "forgejo", Landing: "", StripPrefix: true},
+			Helm: &Helm{
+				Chart: "oci://code.forgejo.org/forgejo-helm/forgejo",
+				// One pod with SQLite and its repositories on a volume. Only
+				// minikloud reaches the web UI, through its portal, which
+				// sends the admin's name in a header that Forgejo trusts, so
+				// there is no login page and nobody registers. The admin
+				// password is made by the chart and kept in its secret.
+				Values: `fullnameOverride: forgejo
+persistence:
+  enabled: true
+  size: 10Gi
+gitea:
+  admin:
+    username: minikloud
+    email: minikloud@forgejo.local
+    passwordMode: initialOnlyNoReset
+  config:
+    server:
+      ROOT_URL: "http://forgejo-http.forgejo.svc:3000{{.PortalPath "forgejo"}}/"
+      DOMAIN: forgejo-http.forgejo.svc
+      OFFLINE_MODE: true
+    service:
+      DISABLE_REGISTRATION: true
+      ENABLE_REVERSE_PROXY_AUTHENTICATION: true
+      ENABLE_REVERSE_PROXY_AUTO_REGISTRATION: false
+      REQUIRE_SIGNIN_VIEW: true
+    security:
+      REVERSE_PROXY_TRUSTED_PROXIES: "*"
+      REVERSE_PROXY_AUTHENTICATION_USER: X-WEBAUTH-USER
+    repository:
+      DEFAULT_BRANCH: main
 `,
 			},
 		},

@@ -3,8 +3,12 @@ package gitsync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -752,5 +756,44 @@ func TestAnAppMadeInMinikloudIsKeptInStepBeforeAnyRun(t *testing.T) {
 	}
 	if _, ok := r.fileAtHead("clusters/prod/apps/scratch.yaml"); ok {
 		t.Error("an app the repository did not declare was written to it")
+	}
+}
+
+func TestForgeURL(t *testing.T) {
+	for _, ok := range []string{"forgejo://1/acme/config", "forgejo://12/acme/config.git", "forgejo://3/a.b/c-d_e"} {
+		if err := checkRepoURL(ok, false); err != nil {
+			t.Errorf("%s: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"forgejo://x/acme/config", "forgejo://0/a/b", "forgejo://1/acme", "forgejo://1/a/b/c", "forgejo://1/../x", "forgejo://u:p@1/a/b", "forgejo://1/a/b?x=1", "forgejo:///a/b"} {
+		if err := checkRepoURL(bad, false); err == nil {
+			t.Errorf("%s was accepted", bad)
+		}
+	}
+	// The tunnel carries a connection to the cluster's Forgejo.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "forgejo:"+r.URL.Path) }))
+	defer srv.Close()
+	s := &Service{logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	s.WithForge(func(ctx context.Context, cluster int64) (net.Conn, error) {
+		if cluster != 7 {
+			return nil, fmt.Errorf("no cluster %d", cluster)
+		}
+		return net.Dial("tcp", srv.Listener.Addr().String())
+	})
+	u, err := s.forgeURL("forgejo://7/acme/config")
+	if err != nil || !strings.HasPrefix(u, "http://127.0.0.1:") || !strings.HasSuffix(u, "/acme/config.git") {
+		t.Fatalf("url: %q %v", u, err)
+	}
+	resp, err := http.Get(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(body) != "forgejo:/acme/config.git" {
+		t.Fatalf("through the tunnel: %q", body)
+	}
+	if u2, _ := s.forgeURL("forgejo://7/acme/other"); !strings.HasPrefix(u2, u[:strings.LastIndex(u, "/acme")]) {
+		t.Errorf("a second repository of the cluster should share the tunnel: %s vs %s", u, u2)
 	}
 }

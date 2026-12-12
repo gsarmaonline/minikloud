@@ -186,6 +186,7 @@ Every cluster runs the same platform software, pinned by a versioned **bundle**
 | VictoriaMetrics single | chart 0.52.0 | optional |
 | VictoriaLogs single (with Vector) | chart 0.13.14 | optional |
 | Grafana | chart 14.7.1 | optional; data sources follow the optional components |
+| Forgejo | chart 17.3.4 | optional; Git hosting with a web UI, SQLite and a 10 Gi volume; see "Git hosting" below |
 
 Helm charts are installed as k3s `HelmChart` resources (the built-in Helm
 controller); BuildKit and system-upgrade-controller come from manifests
@@ -507,6 +508,18 @@ Manager, per-app access rules (every app can refer to every secret), and showing
 - **Terminal.** A node's page has a terminal: a shell as the node's SSH user, carried over a WebSocket and
   checked against the host key like every other connection. Only a page of minikloud's own origin can
   open one. At most 8 are open at once, and one closes after half an hour without typing or 8 hours.
+
+## Git hosting
+
+Turning on **Forgejo** in a cluster's Platform tab runs a Git server there, with its repositories on a
+volume. Its web UI opens from the Platform tab through minikloud's portal, signed in as an admin
+(`minikloud`); nothing is exposed outside the cluster and registration is closed. Make a repository there
+and an access token (Settings, Applications), then use it for Git sync with the address
+`forgejo://<cluster id>/<owner>/<name>`: minikloud carries git's connection through the cluster's server
+node, so the repository needs no public address, and the token is entered as for any other repository.
+Forgejo's repositories are not part of minikloud's offsite backups. Anything that runs in the cluster
+can send the portal's sign-in header to Forgejo and so act as its admin; keep untrusted workloads out of
+a cluster that hosts it, or leave Forgejo off.
 
 ## Git sync
 

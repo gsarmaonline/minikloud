@@ -85,6 +85,9 @@ type PgColumn struct {
 }
 
 type PgIndex struct {
+	// Schema and Table are set when indexes of the whole database are listed.
+	Schema  string `json:"schema,omitempty"`
+	Table   string `json:"table,omitempty"`
 	Name    string `json:"name"`
 	Def     string `json:"def"`
 	Unique  bool   `json:"unique"`
@@ -168,6 +171,7 @@ type DataView struct {
 
 	Tables  []TableInfo `json:"tables,omitempty"`
 	PgStats *PgStats    `json:"pg_stats,omitempty"`
+	Indexes []PgIndex   `json:"indexes,omitempty"`
 	Meta    *PgMeta     `json:"meta,omitempty"`
 	Table   string      `json:"table,omitempty"`
 	Columns []string    `json:"columns,omitempty"`
@@ -271,7 +275,16 @@ select jsonb_build_object('version', version(), 'size', pg_database_size(current
   'max_connections', current_setting('max_connections')::int,
   'commits', xact_commit, 'rollbacks', xact_rollback, 'blks_hit', blks_hit, 'blks_read', blks_read,
   'deadlocks', deadlocks, 'temp_bytes', temp_bytes, 'since', stats_reset)
-  from pg_stat_database where datname = current_database();`
+  from pg_stat_database where datname = current_database();
+select coalesce(jsonb_agg(jsonb_build_object('schema', n.nspname, 'table', t.relname, 'name', i.relname,
+  'def', pg_get_indexdef(i.oid), 'unique', x.indisunique, 'primary', x.indisprimary, 'valid', x.indisvalid,
+  'bytes', pg_relation_size(i.oid), 'scans', coalesce(s.idx_scan, 0), 'tup_read', coalesce(s.idx_tup_read, 0),
+  'tup_fetch', coalesce(s.idx_tup_fetch, 0), 'blks_hit', coalesce(io.idx_blks_hit, 0), 'blks_read', coalesce(io.idx_blks_read, 0))
+  order by n.nspname, t.relname, i.relname), '[]')
+from pg_index x join pg_class i on i.oid = x.indexrelid join pg_class t on t.oid = x.indrelid
+join pg_namespace n on n.oid = t.relnamespace
+left join pg_stat_all_indexes s on s.indexrelid = i.oid left join pg_statio_all_indexes io on io.indexrelid = i.oid
+where n.nspname not in ('pg_catalog', 'information_schema') and n.nspname not like 'pg_toast%' and n.nspname not like 'pg_temp%';`
 
 // pgMeta is one line of JSON: the columns, indexes, constraints and statistics of the table %[1]s.%[2]s.
 const pgMeta = `select jsonb_build_object(
@@ -347,10 +360,12 @@ func parsePostgres(out []byte, q BrowseQuery) (DataView, error) {
 		if err := json.Unmarshal([]byte(first), &v.Tables); err != nil {
 			return DataView{}, fmt.Errorf("%w: %s", errBrowse, firstLines(text, 3))
 		}
+		second, third, _ := strings.Cut(rest, "\n")
 		var st PgStats
-		if json.Unmarshal([]byte(strings.TrimSpace(rest)), &st) == nil && st.Version != "" {
+		if json.Unmarshal([]byte(strings.TrimSpace(second)), &st) == nil && st.Version != "" {
 			v.PgStats = &st
 		}
+		_ = json.Unmarshal([]byte(strings.TrimSpace(third)), &v.Indexes)
 		return v, nil
 	}
 	lines := strings.Split(text, "\n")

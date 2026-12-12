@@ -57,7 +57,7 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	if s.gitsync == nil {
 		s.gitsync = gitsync.New(st, de, pe, box, filepath.Join(cfg.DataDir, "gitsync"), nil, logger)
 	}
-	s.gitsync.WithCheck(s.checkResources)
+	s.gitsync.WithCheck(s.checkResources).WithForge(s.forgeDial)
 
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/health", health)

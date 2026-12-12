@@ -23,9 +23,13 @@ func checkRepoURL(raw string, allowLocal bool) error {
 	if allowLocal && strings.HasPrefix(raw, "file://") {
 		return nil
 	}
+	if strings.HasPrefix(raw, "forgejo://") {
+		_, _, err := parseForge(raw)
+		return err
+	}
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return errors.New("the repository is an http(s) URL, such as https://github.com/acme/config.git")
+		return errors.New("the repository is an http(s) URL, such as https://github.com/acme/config.git, or one in a cluster's Forgejo: forgejo://<cluster id>/<owner>/<name>")
 	}
 	if u.User != nil {
 		return errors.New("leave the credentials out of the URL: enter the access token in its own field")

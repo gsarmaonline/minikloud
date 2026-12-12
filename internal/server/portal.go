@@ -193,6 +193,8 @@ func (s *Server) portal(w http.ResponseWriter, r *http.Request) {
 		switch c.Portal.Login {
 		case "grafana":
 			header.Set("X-WEBAUTH-USER", "admin")
+		case "forgejo":
+			header.Set("X-WEBAUTH-USER", "minikloud")
 		case "argocd":
 			var token string
 			if token, err = s.argoToken(lctx, cluster, c, addr); err == nil {
@@ -217,6 +219,14 @@ func (s *Server) portal(w http.ResponseWriter, r *http.Request) {
 			pr.Out.URL.Host = addr
 			// pr.Out.Host stays the one the browser used, so the tool builds
 			// its own links for this address.
+			if c.Portal.StripPrefix {
+				prefix := "/portal/" + strconv.FormatInt(cluster, 10) + "/" + c.Name
+				pr.Out.URL.Path = strings.TrimPrefix(pr.Out.URL.Path, prefix)
+				if pr.Out.URL.Path == "" {
+					pr.Out.URL.Path = "/"
+				}
+				pr.Out.URL.RawPath = ""
+			}
 			pr.SetXForwarded()
 			dropCookie(pr.Out, sessionCookie)
 			pr.Out.Header.Del("X-Webauth-User")
@@ -343,4 +353,28 @@ func (s *Server) componentLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, logsView{Log: out.String()})
+}
+
+// forgeDial opens a connection to the Forgejo of a cluster, for git sync.
+func (s *Server) forgeDial(ctx context.Context, cluster int64) (net.Conn, error) {
+	c, ok := s.platform.Bundle().Lookup("forgejo")
+	if !ok {
+		return nil, errors.New("this bundle has no Forgejo")
+	}
+	installed, err := s.store.ClusterComponents(ctx, cluster)
+	if err != nil {
+		return nil, err
+	}
+	if !hasComponent(installed, c.Name) {
+		return nil, fmt.Errorf("Forgejo is not installed on cluster %d: turn it on in the cluster's platform and apply it", cluster)
+	}
+	addr, err := s.portalAddr(ctx, cluster, c)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := s.nodes.DialServer(ctx, cluster, addr)
+	if err != nil {
+		s.portals.forget(portalKey(cluster, c.Name))
+	}
+	return conn, err
 }

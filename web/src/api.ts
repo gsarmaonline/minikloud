@@ -137,6 +137,21 @@ export type PgStats = {
   temp_bytes: number
   since?: string
 }
+export type PgIndex = {
+  schema?: string
+  table?: string
+  name: string
+  def: string
+  unique: boolean
+  primary: boolean
+  valid: boolean
+  bytes: number
+  scans: number
+  tup_read: number
+  tup_fetch: number
+  blks_hit: number
+  blks_read: number
+}
 export type PgMeta = {
   columns: { name: string; type: string; nullable: boolean; default: string | null }[]
   indexes: {
@@ -176,6 +191,7 @@ export type DataView = {
   error?: string
   tables?: PgTable[]
   pg_stats?: PgStats
+  indexes?: PgIndex[]
   meta?: PgMeta
   table?: string
   columns?: string[]

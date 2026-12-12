@@ -5,6 +5,7 @@ import { Link } from 'react-router'
 import { useEffect, useState } from 'react'
 
 import type { GitSync, GitSyncItem, GitSyncMode, GitSyncReport } from '../api'
+import { useClusters, usePlatform } from '../clusters'
 import { formatRelative } from '../format'
 import {
   useGitSync,
@@ -33,6 +34,38 @@ const actionText: Record<GitSyncItem['action'], string> = {
   unchanged: 'no change',
   orphan: 'not in repo',
   invalid: 'invalid',
+}
+
+/** One cluster with Forgejo installed: a button that starts the address of a repository in it. */
+function ForgejoOption({ id, name, onPick }: { id: number; name: string; onPick: (prefix: string) => void }) {
+  const platform = usePlatform(id)
+  const on = platform.data?.components.some((c) => c.name === 'forgejo' && c.installed !== '')
+  if (!on) return null
+  return (
+    <Group gap="xs">
+      <Button size="compact-xs" variant="light" onClick={() => onPick(`forgejo://${id}/`)}>
+        Use the Forgejo of {name}
+      </Button>
+      <Text size="xs" c="dimmed">
+        Make the repository and an access token in{' '}
+        <a href={`/portal/${id}/forgejo/`} target="_blank" rel="noopener">
+          Forgejo
+        </a>{' '}
+        (Settings, Applications), then enter the token below.
+      </Text>
+    </Group>
+  )
+}
+
+function ForgejoPicks({ onPick }: { onPick: (prefix: string) => void }) {
+  const clusters = useClusters().data ?? []
+  return (
+    <>
+      {clusters.map((c) => (
+        <ForgejoOption key={c.id} id={c.id} name={c.name} onPick={onPick} />
+      ))}
+    </>
+  )
 }
 
 function ItemList({ report, showUnchanged }: { report: GitSyncReport; showUnchanged: boolean }) {
@@ -181,9 +214,15 @@ function Form({ data }: { data: GitSync }) {
             <TextInput
               label="Repository"
               placeholder="https://github.com/acme/minikloud-config.git"
+              description={
+                <>
+                  An http(s) address, or a repository in a cluster’s Forgejo: <code>forgejo://&lt;cluster id&gt;/owner/name</code>.
+                </>
+              }
               value={repo}
               onChange={(e) => setRepo(e.currentTarget.value)}
             />
+            <ForgejoPicks onPick={(prefix) => setRepo(repo.startsWith('forgejo://') ? repo : `${prefix}owner/minikloud-config`)} />
             <Group grow align="flex-start">
               <TextInput label="Branch" value={branch} onChange={(e) => setBranch(e.currentTarget.value)} />
               <PasswordInput
