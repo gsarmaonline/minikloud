@@ -1,4 +1,7 @@
-import { Alert, Badge, Card, Group, Loader, Stack, Table, Text, Title, Tooltip } from '@mantine/core'
+import { Alert, Badge, Button, Card, Collapse, Group, Loader, Stack, Table, Text, Title, Tooltip } from '@mantine/core'
+
+import { useDisclosure } from '@mantine/hooks'
+import { IconChevronDown, IconChevronRight } from '@tabler/icons-react'
 
 import type { CapabilityCell, ResourceKind } from '../api'
 import { Link } from 'react-router'
@@ -55,17 +58,70 @@ function Offer({ cell }: { cell: CapabilityCell }) {
   )
 }
 
+/** What each provider offers for each kind of storage. Reference, so it starts closed. */
+function Offers() {
+  const [open, { toggle }] = useDisclosure(false)
+  const { data, isLoading, error } = useCapabilities()
+  const at = (k: ResourceKind, p: string) => data?.map.find((c) => c.kind === k && c.provider === p)
+
+  return (
+    <Stack gap="xs">
+      <div>
+        <Button variant="subtle" size="compact-sm" onClick={toggle} px={0}
+          leftSection={open ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}>
+          What each cloud provider offers
+        </Button>
+      </div>
+      <Collapse expanded={open}>
+        <Stack gap="xs">
+          <Text size="sm" c="dimmed">
+            What minikloud does when an app asks for a kind of storage under <code>resources:</code>. A managed service
+            is made by a Terraform module. <b>Runs in the cluster</b>: the provider has no managed service, so it runs
+            as a pod. <b>Not offered</b>: the spec is refused. Tested: the module was run against a stand-in for the
+            cloud, or not run yet.
+          </Text>
+          {isLoading && <Loader size="sm" />}
+          {(error || (!isLoading && !data)) && <Alert color="red">Could not load what the providers offer.</Alert>}
+          {data && (
+        <Card withBorder padding={0}>
+          <Table>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Kind</Table.Th>
+                {data.providers.map((p) => (
+                  <Table.Th key={p} tt="capitalize">
+                    {p}
+                  </Table.Th>
+                ))}
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {data.kinds.map((k) => (
+                <Table.Tr key={k}>
+                  <Table.Td fw={500}>{KIND[k]}</Table.Td>
+                  {data.providers.map((p) => {
+                    const cell = at(k, p)
+                    return <Table.Td key={p}>{cell ? <Offer cell={cell} /> : null}</Table.Td>
+                  })}
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </Card>
+          )}
+        </Stack>
+      </Collapse>
+    </Stack>
+  )
+}
+
 /**
  * The data services and cloud resources an app can ask for, and which
  * provider offers which. The map comes from the modules minikloud carries.
  */
 export function StoragePage() {
-  const { data, isLoading, error } = useCapabilities()
   const resources = useResources()
   const attachments = useAttachments()
-  if (isLoading) return <Loader />
-  if (error || !data) return <Alert color="red">Could not load what the providers offer.</Alert>
-  const at = (k: ResourceKind, p: string) => data.map.find((c) => c.kind === k && c.provider === p)
 
   return (
     <Stack gap="md">
@@ -76,31 +132,6 @@ export function StoragePage() {
           Terraform makes in a cloud account. Both are given to an app as variables.
         </Text>
       </div>
-      <Card withBorder padding={0}>
-        <Table>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Kind</Table.Th>
-              {data.providers.map((p) => (
-                <Table.Th key={p} tt="capitalize">
-                  {p}
-                </Table.Th>
-              ))}
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {data.kinds.map((k) => (
-              <Table.Tr key={k}>
-                <Table.Td fw={500}>{KIND[k]}</Table.Td>
-                {data.providers.map((p) => {
-                  const cell = at(k, p)
-                  return <Table.Td key={p}>{cell ? <Offer cell={cell} /> : null}</Table.Td>
-                })}
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-      </Card>
       <Card withBorder padding={0}>
         <Group p="md" gap="xs">
           <Text fw={600}>Running in your clusters</Text>
@@ -166,6 +197,7 @@ export function StoragePage() {
         Add one to an app's spec under <code>resources:</code> with a <code>kind</code> and a cloud <code>account</code>.
         A kind a provider does not offer is refused when the spec is saved.
       </Text>
+      <Offers />
     </Stack>
   )
 }
