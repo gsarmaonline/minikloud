@@ -28,6 +28,10 @@ type CloudServer struct {
 	ProviderID string
 	// Location is where the server was created.
 	Location string
+	// Driver is how the server is managed: "native" or "terraform".
+	Driver string
+	// Size is the kind of server it was created as.
+	Size string
 }
 
 func (s *Store) CreateCloudAccount(ctx context.Context, name, provider string, sealedToken []byte) (CloudAccount, error) {
@@ -93,11 +97,18 @@ func (s *Store) DeleteCloudAccount(ctx context.Context, id int64) error {
 	return affected(res, err)
 }
 
+func driverOrNative(d string) string {
+	if d == "" {
+		return "native"
+	}
+	return d
+}
+
 // AddCloudServer records the server created for a node.
 func (s *Store) AddCloudServer(ctx context.Context, c CloudServer) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO cloud_servers (node_id, account_id, provider_id, location) VALUES (?, ?, ?, ?)`,
-		c.NodeID, c.AccountID, c.ProviderID, c.Location)
+		`INSERT INTO cloud_servers (node_id, account_id, provider_id, location, driver, size) VALUES (?, ?, ?, ?, ?, ?)`,
+		c.NodeID, c.AccountID, c.ProviderID, c.Location, driverOrNative(c.Driver), c.Size)
 	return err
 }
 
@@ -106,8 +117,8 @@ func (s *Store) AddCloudServer(ctx context.Context, c CloudServer) error {
 func (s *Store) CloudServerOf(ctx context.Context, nodeID int64) (CloudServer, error) {
 	var c CloudServer
 	err := s.db.QueryRowContext(ctx,
-		`SELECT node_id, account_id, provider_id, location FROM cloud_servers WHERE node_id = ?`, nodeID).
-		Scan(&c.NodeID, &c.AccountID, &c.ProviderID, &c.Location)
+		`SELECT node_id, account_id, provider_id, location, driver, size FROM cloud_servers WHERE node_id = ?`, nodeID).
+		Scan(&c.NodeID, &c.AccountID, &c.ProviderID, &c.Location, &c.Driver, &c.Size)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CloudServer{}, ErrNotFound
 	}

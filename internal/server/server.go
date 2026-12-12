@@ -16,6 +16,7 @@ import (
 	"minikloud/internal/platform"
 	"minikloud/internal/secrets"
 	"minikloud/internal/store"
+	"minikloud/internal/tfstate"
 )
 
 type Server struct {
@@ -27,12 +28,13 @@ type Server struct {
 	box      *secrets.Box
 	cloud    *cloud.Provisioner
 	logger   *slog.Logger
+	tfstate  *tfstate.Service
 }
 
 // New returns the HTTP handler: JSON API under /api/, and the SPA for
 // everything else.
 func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Engine, de *deploy.Engine, box *secrets.Box, cl *cloud.Provisioner, dist, site fs.FS, logger *slog.Logger) http.Handler {
-	s := &Server{cfg: cfg, store: st, nodes: nm, platform: pe, deploy: de, box: box, cloud: cl, logger: logger}
+	s := &Server{cfg: cfg, store: st, nodes: nm, platform: pe, deploy: de, box: box, cloud: cl, logger: logger, tfstate: tfstate.New(st, box)}
 
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/health", health)
@@ -63,6 +65,7 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("GET /api/cloud/accounts/{id}/options", s.requireAuth(s.cloudOptions))
 	api.HandleFunc("POST /api/clusters/{id}/provision", s.requireAuth(s.provisionServers))
 	api.HandleFunc("POST /api/nodes/{id}/destroy", s.requireAuth(s.destroyServer))
+	api.HandleFunc("GET /api/clusters/{id}/terraform", s.requireAuth(s.exportTerraform))
 	api.HandleFunc("GET /api/clusters/{id}/kubeconfig", s.requireAuth(s.clusterKubeconfig))
 	api.HandleFunc("GET /api/clusters/{id}/platform", s.requireAuth(s.getPlatform))
 	api.HandleFunc("PUT /api/clusters/{id}/platform/addons", s.requireAuth(s.setPlatformAddons))
@@ -101,6 +104,13 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("GET /api/apps/{id}/logs", s.requireAuth(s.appLogs))
 	api.HandleFunc("DELETE /api/apps/{id}", s.requireAuth(s.deleteApp))
 
+	api.HandleFunc("GET /api/tfstates", s.requireAuth(s.listStates))
+	api.HandleFunc("POST /api/tfstates", s.requireAuth(s.createState))
+	api.HandleFunc("DELETE /api/tfstates/{name}", s.requireAuth(s.deleteState))
+	api.HandleFunc("POST /api/tfstates/{name}/token", s.requireAuth(s.rotateStateToken))
+	api.HandleFunc("DELETE /api/tfstates/{name}/lock", s.requireAuth(s.forceUnlockState))
+	api.HandleFunc("GET /api/tfstates/{name}/versions", s.requireAuth(s.stateVersions))
+	api.HandleFunc("POST /api/tfstates/{name}/versions/{version}/restore", s.requireAuth(s.restoreState))
 	api.HandleFunc("GET /api/jobs/{id}", s.requireAuth(s.getJob))
 	api.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
@@ -110,6 +120,13 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	// A Git host calls this on a push. It is not behind the JSON rule, because
 	// hosts differ in the content type they send.
 	mux.HandleFunc("POST /api/hooks/{id}/{token}", s.hook)
+	// Terraform's "http" backend: guarded by the token of a state, not by a
+	// session, and Terraform's methods are not all POST.
+	mux.HandleFunc("GET /api/tfstate/{name}", s.stateAuth(s.stateGet))
+	mux.HandleFunc("POST /api/tfstate/{name}", s.stateAuth(s.statePut))
+	mux.HandleFunc("DELETE /api/tfstate/{name}", s.stateAuth(s.stateDelete))
+	mux.HandleFunc("LOCK /api/tfstate/{name}/lock", s.stateAuth(s.stateLock))
+	mux.HandleFunc("UNLOCK /api/tfstate/{name}/lock", s.stateAuth(s.stateUnlock))
 	mux.Handle("/api/", requireJSON(api))
 	spa := spaHandler(dist)
 	if site == nil {

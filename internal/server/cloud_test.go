@@ -1,7 +1,10 @@
 package server
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -56,5 +59,60 @@ func TestCloudNodesAreDestroyedNotForgotten(t *testing.T) {
 	own, _ := st.CreateNode(ctx, store.Node{Name: "mine", Host: "10.0.0.9", Port: 22, Username: "root"})
 	if rec := do(h, "POST", "/api/nodes/"+itoa(own.ID)+"/destroy", "{}", cookie); rec.Code != http.StatusConflict {
 		t.Fatalf("destroy a machine of the user's: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestTerraformExport(t *testing.T) {
+	h, st := newTestServer(t, nil)
+	cookie := login(t, h, st)
+	ctx := t.Context()
+	c, _ := st.CreateCluster(ctx, "prod", "tok")
+	path := "/api/clusters/" + itoa(c.ID) + "/terraform"
+
+	// A cluster without servers of minikloud's has nothing to export.
+	if rec := do(h, "GET", path, "", cookie); rec.Code != http.StatusConflict {
+		t.Fatalf("no servers: %d %s", rec.Code, rec.Body)
+	}
+
+	acct, _ := st.CreateCloudAccount(ctx, "hz", "hetzner", []byte("sealed"))
+	n, _ := st.CreateNode(ctx, store.Node{Name: "prod-1", Host: "203.0.113.1", Port: 22, Username: "root"})
+	st.SetNodeCluster(ctx, n.ID, &c.ID)
+	if err := st.AddCloudServer(ctx, store.CloudServer{NodeID: n.ID, AccountID: acct.ID, ProviderID: "101", Location: "fsn1", Size: "cx22"}); err != nil {
+		t.Fatal(err)
+	}
+	// Servers made through the provider's API have no Terraform state.
+	if rec := do(h, "GET", path, "", cookie); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "not managed with Terraform") {
+		t.Fatalf("native servers: %d %s", rec.Code, rec.Body)
+	}
+
+	h2, st3 := newTestServer(t, nil)
+	cookie2 := login(t, h2, st3)
+	c2, _ := st3.CreateCluster(ctx, "prod", "tok")
+	acct2, _ := st3.CreateCloudAccount(ctx, "hz", "hetzner", []byte("sealed"))
+	n2, _ := st3.CreateNode(ctx, store.Node{Name: "prod-1", Host: "203.0.113.1", Port: 22, Username: "root"})
+	st3.SetNodeCluster(ctx, n2.ID, &c2.ID)
+	if err := st3.AddCloudServer(ctx, store.CloudServer{NodeID: n2.ID, AccountID: acct2.ID, ProviderID: "101", Location: "fsn1", Size: "cx22", Driver: "terraform"}); err != nil {
+		t.Fatal(err)
+	}
+	rec := do(h2, "GET", "/api/clusters/"+itoa(c2.ID)+"/terraform", "", cookie2)
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/zip" {
+		t.Fatalf("export: %d %s", rec.Code, rec.Body)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(rec.Body.Bytes()), int64(rec.Body.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, f := range zr.File {
+		r, _ := f.Open()
+		b, _ := io.ReadAll(r)
+		got[f.Name] = string(b)
+	}
+	if !strings.Contains(got["main.tf"], `hcloud_server`) || !strings.Contains(got["main.tf"], `"prod-1" = {`) ||
+		!strings.Contains(got["backend.tf"], `/api/tfstate/cluster-prod`) || got["README.md"] == "" {
+		t.Fatalf("files: %v", got)
+	}
+	if strings.Contains(got["main.tf"], "sealed") || strings.Contains(got["backend.tf"], "mk_") {
+		t.Error("a secret is in the export")
 	}
 }

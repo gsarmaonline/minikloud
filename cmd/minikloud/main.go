@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"minikloud/internal/secrets"
 	"minikloud/internal/server"
 	"minikloud/internal/store"
+	"minikloud/internal/tfstate"
 	"minikloud/site"
 	"minikloud/web"
 )
@@ -84,9 +86,17 @@ func run(logger *slog.Logger) error {
 	go de.RunAlerts(ctx, 2*time.Minute)
 	go nm.Run(ctx, time.Minute)
 
+	// New clusters at a provider Terraform has code for are managed with it
+	// when terraform or tofu is installed; MINIKLOUD_TERRAFORM=off keeps it off.
+	tf := cloud.FindTerraform(os.Getenv("MINIKLOUD_TERRAFORM"), filepath.Join(cfg.DataDir, "terraform"), tfstate.New(st, box))
+	if tf != nil {
+		logger.Info("cloud servers are managed with terraform", "binary", tf.Bin)
+	}
+	provisioner := cloud.NewProvisioner(st, nm, box).WithTerraform(tf)
+
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           server.New(cfg, st, nm, platform.NewEngine(st, runner, logger), de, box, cloud.NewProvisioner(st, nm, box), web.Dist(), site.FS, logger),
+		Handler:           server.New(cfg, st, nm, platform.NewEngine(st, runner, logger), de, box, provisioner, web.Dist(), site.FS, logger),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ln, err := net.Listen("tcp", cfg.Addr)

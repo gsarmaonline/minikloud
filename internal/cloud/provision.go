@@ -54,7 +54,9 @@ type Provisioner struct {
 	box   *secrets.Box
 	// provider opens a provider client; tests replace it.
 	provider func(kind, token string) (Provider, error)
-	poll     time.Duration
+	// tf manages servers with Terraform; nil when there is none to run.
+	tf   *Terraform
+	poll time.Duration
 	// How long each wait lasts before the job gives up.
 	runningWait, sshWait, installWait time.Duration
 }
@@ -65,21 +67,34 @@ func NewProvisioner(st *store.Store, nodes Nodes, box *secrets.Box) *Provisioner
 		runningWait: runningWait, sshWait: sshWait, installWait: installWait}
 }
 
+// WithTerraform makes the Provisioner manage the servers of new clusters with
+// Terraform where it has the code for the provider. A cluster keeps the way its
+// servers were made.
+func (p *Provisioner) WithTerraform(t *Terraform) *Provisioner {
+	p.tf = t
+	return p
+}
+
 func invalid(format string, a ...any) error {
 	return &store.Precondition{Msg: fmt.Sprintf(format, a...)}
 }
 
 func (p *Provisioner) open(ctx context.Context, accountID int64) (Provider, store.CloudAccount, error) {
+	prov, a, _, err := p.openWithToken(ctx, accountID)
+	return prov, a, err
+}
+
+func (p *Provisioner) openWithToken(ctx context.Context, accountID int64) (Provider, store.CloudAccount, string, error) {
 	a, err := p.store.CloudAccount(ctx, accountID)
 	if err != nil {
-		return nil, a, err
+		return nil, a, "", err
 	}
 	token, err := p.box.Open(a.Token)
 	if err != nil {
-		return nil, a, fmt.Errorf("the token of account %s cannot be opened: %w", a.Name, err)
+		return nil, a, "", fmt.Errorf("the token of account %s cannot be opened: %w", a.Name, err)
 	}
 	prov, err := p.provider(a.Provider, string(token))
-	return prov, a, err
+	return prov, a, string(token), err
 }
 
 // AddAccount saves a provider token after proving it works.
@@ -136,25 +151,89 @@ func (p *Provisioner) Provision(ctx context.Context, clusterID, accountID int64,
 	if !optionNameRe.MatchString(req.Size) || !optionNameRe.MatchString(req.Location) {
 		return store.Job{}, invalid("choose a size and a location")
 	}
-	prov, account, err := p.open(ctx, accountID)
+	prov, account, token, err := p.openWithToken(ctx, accountID)
 	if err != nil {
 		return store.Job{}, err
 	}
+	servers, err := p.machinesOf(ctx, c.ID)
+	if err != nil {
+		return store.Job{}, err
+	}
+	name, err := p.driverName(account.Provider, servers)
+	if err != nil {
+		return store.Job{}, invalid("%v", err)
+	}
+	drv := p.driver(name, account.Provider, token, prov)
 	job, err := p.store.StartClusterJob(ctx, clusterID, store.JobCloudProvision)
 	if err != nil {
 		return store.Job{}, err
 	}
 	go p.nodes.RunJob(job, jobTimeout, func(ctx context.Context, log io.Writer) error {
-		return p.provision(ctx, log, prov, account, c, req)
+		return p.provision(ctx, log, drv, name, prov, account, c, req)
 	}, func(context.Context, error) {})
 	return job, nil
 }
 
-// nodeName picks the next free name of a server of a cluster.
-func (p *Provisioner) nodeName(ctx context.Context, cluster string) (string, error) {
+// driverName picks how the servers of a cluster are managed: the way the ones
+// it has were made, or for a cluster with none, Terraform when it can.
+func (p *Provisioner) driverName(kind string, have []Machine) (string, error) {
+	if len(have) > 0 {
+		if have[0].Driver == DriverTerraform && p.tf == nil {
+			return "", errors.New("the servers of this cluster are managed with Terraform, and minikloud has none to run: install terraform or tofu")
+		}
+		return driverOrNative(have[0].Driver), nil
+	}
+	if p.tf != nil && terraformProviders[kind] {
+		return DriverTerraform, nil
+	}
+	return DriverNative, nil
+}
+
+func driverOrNative(d string) string {
+	if d == "" {
+		return DriverNative
+	}
+	return d
+}
+
+// driver returns what applies a cluster's servers at a provider.
+func (p *Provisioner) driver(name, kind, token string, prov Provider) Driver {
+	if name == DriverTerraform && p.tf != nil {
+		return p.tf.Driver(kind, token)
+	}
+	return &native{prov: prov, poll: p.poll, runningWait: p.runningWait}
+}
+
+// rules are what the servers of a cluster allow in: SSH and web traffic from
+// anywhere, and k3s's own ports only between the servers.
+var rules = FirewallRules{
+	Public:  []int{22, 80, 443},
+	PeerTCP: []int{6443, 10250}, // the Kubernetes API, and the kubelet
+	PeerUDP: []int{8472},        // flannel's VXLAN between nodes
+}
+
+// machinesOf lists the servers minikloud made for a cluster.
+func (p *Provisioner) machinesOf(ctx context.Context, clusterID int64) ([]Machine, error) {
+	nodes, err := p.store.CloudNodesOf(ctx, clusterID)
+	if err != nil {
+		return nil, err
+	}
+	var ms []Machine
+	for _, n := range nodes {
+		cs, err := p.store.CloudServerOf(ctx, n.ID)
+		if err != nil {
+			return nil, err
+		}
+		ms = append(ms, Machine{Name: n.Name, ID: cs.ProviderID, IP: n.Host, Size: cs.Size, Driver: cs.Driver, Location: cs.Location})
+	}
+	return ms, nil
+}
+
+// nodeNames picks the next free names for servers of a cluster.
+func (p *Provisioner) nodeNames(ctx context.Context, cluster string, count int) ([]string, error) {
 	nodes, err := p.store.ListNodes(ctx)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	taken := map[string]bool{}
 	for _, n := range nodes {
@@ -164,73 +243,52 @@ func (p *Provisioner) nodeName(ctx context.Context, cluster string) (string, err
 	if len(base) > clusterNameLen {
 		base = base[:clusterNameLen]
 	}
-	for i := 1; ; i++ {
+	var names []string
+	for i := 1; len(names) < count; i++ {
 		if name := fmt.Sprintf("%s-%d", base, i); !taken[name] {
-			return name, nil
+			names = append(names, name)
 		}
 	}
+	return names, nil
 }
 
-func (p *Provisioner) provision(ctx context.Context, log io.Writer, prov Provider, account store.CloudAccount, c store.Cluster, req Request) (err error) {
+func (p *Provisioner) provision(ctx context.Context, log io.Writer, drv Driver, driverName string, prov Provider, account store.CloudAccount, c store.Cluster, req Request) error {
 	fmt.Fprintf(log, "==> Creating %d %s server(s) in %s at %s\n", req.Count, req.Size, req.Location, account.Provider)
 
-	// A server that exists at the provider and is not yet a node would be
-	// billed and forgotten if a later step failed, so it is deleted again.
-	// Once it is a node, it is visible and can be destroyed from the UI.
-	var unrecorded []string
-	defer func() {
-		if err == nil || len(unrecorded) == 0 {
-			return
-		}
-		bg, cancel := context.WithTimeout(context.Background(), time.Minute)
-		defer cancel()
-		for _, id := range unrecorded {
-			if derr := prov.DeleteServer(bg, id); derr != nil {
-				fmt.Fprintf(log, "Could not delete server %s again: %v. Delete it at the provider.\n", id, derr)
-			} else {
-				fmt.Fprintf(log, "Deleted server %s, which was not set up.\n", id)
-			}
-		}
-	}()
+	servers, err := p.machinesOf(ctx, c.ID)
+	if err != nil {
+		return err
+	}
+	names, err := p.nodeNames(ctx, c.Name, req.Count)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		servers = append(servers, Machine{Name: name, Location: req.Location, Size: req.Size, Image: image, UserData: userData(p.nodes.PublicKey())})
+	}
 
+	// Each server becomes a node as soon as it runs. One that was made and
+	// then could not be recorded is deleted again by the driver; one that is a
+	// node is visible, and can be destroyed from the UI.
 	var created []store.Node
-	for i := 0; i < req.Count; i++ {
-		name, err := p.nodeName(ctx, c.Name)
+	record := func(ctx context.Context, m Machine) error {
+		node, err := p.store.CreateNode(ctx, store.Node{Name: m.Name, Host: m.IP, Port: 22, Username: prov.SSHUser()})
 		if err != nil {
-			return err
-		}
-		fmt.Fprintf(log, "Creating %s\n", name)
-		srv, err := prov.CreateServer(ctx, ServerSpec{Name: name, Size: req.Size, Location: req.Location, Image: image,
-			UserData: userData(p.nodes.PublicKey()), Cluster: c.Name})
-		if err != nil {
-			return fmt.Errorf("create %s: %w", name, err)
-		}
-		unrecorded = append(unrecorded, srv.ID)
-		srv, err = p.waitRunning(ctx, prov, srv.ID)
-		if err != nil {
-			return fmt.Errorf("%s did not start: %w", name, err)
-		}
-		fmt.Fprintf(log, "%s is running at %s\n", name, srv.IP)
-
-		node, err := p.store.CreateNode(ctx, store.Node{Name: name, Host: srv.IP, Port: 22, Username: prov.SSHUser()})
-		if err != nil {
-			return fmt.Errorf("register %s: %w", name, err)
+			return fmt.Errorf("register %s: %w", m.Name, err)
 		}
 		if err := p.store.SetNodeCluster(ctx, node.ID, &c.ID); err != nil {
 			_ = p.store.ForgetNode(ctx, node.ID)
 			return err
 		}
-		if err := p.store.AddCloudServer(ctx, store.CloudServer{NodeID: node.ID, AccountID: account.ID, ProviderID: srv.ID, Location: req.Location}); err != nil {
+		if err := p.store.AddCloudServer(ctx, store.CloudServer{NodeID: node.ID, AccountID: account.ID, ProviderID: m.ID, Location: req.Location, Driver: driverName, Size: req.Size}); err != nil {
 			_ = p.store.ForgetNode(ctx, node.ID)
 			return err
 		}
-		unrecorded = unrecorded[:len(unrecorded)-1]
 		created = append(created, node)
+		return nil
 	}
-
-	fmt.Fprintf(log, "==> Opening the firewall between the servers\n")
-	if err := p.syncFirewall(ctx, prov, c, req.Location); err != nil {
-		return fmt.Errorf("firewall: %w", err)
+	if _, err := drv.Apply(ctx, Desired{Cluster: c.Name, Location: req.Location, Servers: servers, Rules: rules, Created: record}, log); err != nil {
+		return err
 	}
 
 	for _, n := range created {
@@ -247,23 +305,6 @@ func (p *Provisioner) provision(ctx context.Context, log io.Writer, prov Provide
 		fmt.Fprintf(log, "k3s is installed on %s\n", n.Name)
 	}
 	return nil
-}
-
-func (p *Provisioner) waitRunning(ctx context.Context, prov Provider, id string) (Server, error) {
-	ctx, cancel := context.WithTimeout(ctx, p.runningWait)
-	defer cancel()
-	for {
-		s, err := prov.GetServer(ctx, id)
-		if err != nil {
-			return Server{}, err
-		}
-		if s.Running && s.IP != "" {
-			return s, nil
-		}
-		if err := sleep(ctx, p.poll); err != nil {
-			return Server{}, errors.New("it was not running in time")
-		}
-	}
 }
 
 // waitSSH waits until minikloud can log in: cloud-init has installed its key.
@@ -318,24 +359,6 @@ func (p *Provisioner) install(ctx context.Context, nodeID int64) error {
 	}
 }
 
-// syncFirewall lets the cluster's cloud servers reach each other's k3s ports,
-// and nobody else.
-func (p *Provisioner) syncFirewall(ctx context.Context, prov Provider, c store.Cluster, location string) error {
-	nodes, err := p.store.CloudNodesOf(ctx, c.ID)
-	if err != nil {
-		return err
-	}
-	f := Firewall{Cluster: c.Name, Location: location,
-		Public:  []int{22, 80, 443},
-		PeerTCP: []int{6443, 10250}, // the Kubernetes API, and the kubelet
-		PeerUDP: []int{8472},        // flannel's VXLAN between nodes
-	}
-	for _, n := range nodes {
-		f.Peers = append(f.Peers, n.Host)
-	}
-	return prov.SetFirewall(ctx, f)
-}
-
 // Destroy deletes the cloud server of a node, and the node. The data on the
 // server goes with it, so it is refused while the cluster has apps.
 func (p *Provisioner) Destroy(ctx context.Context, nodeID int64) error {
@@ -359,43 +382,44 @@ func (p *Provisioner) Destroy(ctx context.Context, nodeID int64) error {
 			return invalid("the cluster has apps, and their data lives on its servers: delete the apps first")
 		}
 	}
-	prov, _, err := p.open(ctx, cs.AccountID)
+	prov, account, token, err := p.openWithToken(ctx, cs.AccountID)
 	if err != nil {
 		return err
 	}
-	if err := prov.DeleteServer(ctx, cs.ProviderID); err != nil {
-		return fmt.Errorf("delete the server at the provider: %w", err)
+	if cs.Driver == DriverTerraform && p.tf == nil {
+		return invalid("this server is managed with Terraform, and minikloud has none to run: install terraform or tofu")
+	}
+
+	// The cluster's other servers stay; with none left, the driver also
+	// removes the cluster's firewall.
+	d := Desired{Location: cs.Location, Rules: rules,
+		Remove: []Machine{{Name: node.Name, ID: cs.ProviderID, IP: node.Host}}}
+	if node.ClusterID != nil {
+		if c, err := p.store.Cluster(ctx, *node.ClusterID); err == nil {
+			d.Cluster = c.Name
+			others, err := p.machinesOf(ctx, c.ID)
+			if err != nil {
+				return err
+			}
+			for _, m := range others {
+				if m.ID != cs.ProviderID {
+					d.Servers = append(d.Servers, m)
+				}
+			}
+		}
+	}
+	res, applyErr := p.driver(cs.Driver, account.Provider, token, prov).Apply(ctx, d, io.Discard)
+	for _, m := range res.Servers {
+		if m.ID == cs.ProviderID {
+			return applyErr // it is still there: the node stays too
+		}
 	}
 	if err := p.store.ForgetNode(ctx, nodeID); err != nil {
 		return err
 	}
-	if node.ClusterID == nil {
-		return nil
+	if applyErr != nil {
+		return fmt.Errorf("the server is destroyed, but %w", applyErr)
 	}
-	c, err := p.store.Cluster(ctx, *node.ClusterID)
-	if err != nil {
-		return nil
-	}
-	left, err := p.store.CloudNodesOf(ctx, c.ID)
-	if err != nil {
-		return nil
-	}
-	if len(left) == 0 {
-		// The last server is gone: the firewall has nothing to protect. A
-		// provider refuses to delete a firewall while the server it was on is
-		// still being deleted, so this tries again for a little while.
-		var ferr error
-		for i := 0; i < 36; i++ {
-			if ferr = prov.DeleteFirewall(ctx, c.Name, cs.Location); ferr == nil {
-				return nil
-			}
-			if sleep(ctx, p.poll) != nil {
-				break
-			}
-		}
-		return fmt.Errorf("the server is destroyed, but its firewall minikloud-%s could not be deleted: %w", c.Name, ferr)
-	}
-	_ = p.syncFirewall(ctx, prov, c, cs.Location)
 	return nil
 }
 
@@ -406,4 +430,64 @@ func sleep(ctx context.Context, d time.Duration) error {
 	case <-time.After(d):
 		return nil
 	}
+}
+
+// Export returns the Terraform files that describe a cluster's servers, for
+// someone to run themselves: the configuration minikloud runs, and a backend
+// block for the state minikloud keeps. address is the URL of that state's
+// endpoint. A cluster whose servers minikloud manages without Terraform has
+// no state to hand over, and is refused.
+func (p *Provisioner) Export(ctx context.Context, clusterID int64, address string) (map[string]string, error) {
+	c, err := p.store.Cluster(ctx, clusterID)
+	if err != nil {
+		return nil, err
+	}
+	servers, err := p.machinesOf(ctx, c.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(servers) == 0 {
+		return nil, invalid("minikloud created no servers for this cluster, so there is nothing to export")
+	}
+	for _, m := range servers {
+		if m.Driver != DriverTerraform {
+			return nil, invalid("the servers of this cluster are not managed with Terraform, so there is no state to hand over")
+		}
+	}
+	nodes, err := p.store.CloudNodesOf(ctx, c.ID)
+	if err != nil {
+		return nil, err
+	}
+	cs, err := p.store.CloudServerOf(ctx, nodes[0].ID)
+	if err != nil {
+		return nil, err
+	}
+	account, err := p.store.CloudAccount(ctx, cs.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	hcl, err := hclFor(account.Provider, Desired{Cluster: c.Name, Location: cs.Location, Servers: servers, Rules: rules})
+	if err != nil {
+		return nil, err
+	}
+	name := StateName(c.Name)
+	backend := "terraform {\n  backend \"http\" {\n    address        = " + hclString(address) + "\n" +
+		"    lock_address   = " + hclString(address+"/lock") + "\n" +
+		"    unlock_address = " + hclString(address+"/lock") + "\n" +
+		"    username       = \"minikloud\"\n    # The password is the token of the state: export TF_HTTP_PASSWORD=...\n  }\n}\n"
+	return map[string]string{
+		"main.tf":    hcl,
+		"backend.tf": backend,
+		"README.md": "# Terraform for the cluster " + c.Name + "\n\n" +
+			"These files describe the servers minikloud made for this cluster, and the firewall between them.\n" +
+			"minikloud runs this very configuration, against the state `" + name + "`, which it keeps. So you can run it too, and\n" +
+			"minikloud and you share the state and its lock.\n\n" +
+			"1. Get a token for the state: `POST /api/tfstates/" + name + "/token` (this replaces the one in use).\n" +
+			"2. `export TF_HTTP_PASSWORD=<token>` and the provider's own credentials (`HCLOUD_TOKEN` for Hetzner).\n" +
+			"3. `terraform init && terraform plan`. It should show no changes.\n\n" +
+			"The servers ignore changes to user_data, image, ssh_keys and location, because Terraform would replace the\n" +
+			"server, and its data with it. Adding or removing servers by hand is possible, but minikloud also keeps a record of\n" +
+			"them and will not know: use minikloud to add or destroy servers.\n\n" +
+			"To leave minikloud, copy the state (`terraform state pull`) to a backend of your own and change backend.tf.\n",
+	}, nil
 }

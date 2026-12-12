@@ -45,6 +45,7 @@ make run     # build and run the single binary on :8080
 | `MINIKLOUD_ADMIN_USERNAME` | `admin` | Username of the bootstrap admin |
 | `MINIKLOUD_ADMIN_PASSWORD` | _(generated)_ | Password of the bootstrap admin |
 | `MINIKLOUD_SECURE_COOKIES` | `false` | Set to `true` when serving over HTTPS |
+| `MINIKLOUD_TERRAFORM` | _(auto)_ | The `terraform` or `tofu` that manages new clusters' servers (see Cloud servers). Empty looks on the `PATH`; `off` never uses one; a path or name uses that executable |
 | `MINIKLOUD_SITE_ORIGIN` | _(none)_ | Origin of the public website (below), allowed to ask whether you are logged in |
 
 ### Running as a service
@@ -286,6 +287,25 @@ join as agents. The login user is the image's own: `root` at Hetzner, `ubuntu` a
   deleted again; one that starts but fails to install stays in the list, to retry or destroy.
 - `internal/cloud` has the `Provider` interface for another provider.
 
+### Terraform
+
+How servers are made is a *driver*. The native driver calls the provider's API. The Terraform
+driver writes the configuration for the cluster's servers and firewall, runs `terraform apply`,
+and keeps the state in minikloud's own state store (see Terraform state), so a person running
+`terraform` against it shares the state and the lock with minikloud.
+
+- When `terraform` (or `tofu`) is on the `PATH`, a **new** cluster at Hetzner is managed with it.
+  A cluster keeps the way its servers were made; the other providers use the native driver.
+  `MINIKLOUD_TERRAFORM=off` turns it off.
+- The state is named `cluster-<name>`. The provider's token reaches Terraform in the
+  environment, and is not written to disk. The first run downloads the provider's plugin.
+- Servers ignore changes to `user_data`, `image`, `ssh_keys` and `location`, because Terraform
+  would replace a server for them, and its data with it.
+- `GET /api/clusters/{id}/terraform` is a zip with `main.tf` (what minikloud runs), `backend.tf`
+  (the `http` backend of the cluster's state) and a README. With a token for the state, `terraform
+  plan` shows no changes; copy the state elsewhere (`terraform state pull`) to leave minikloud.
+- Clusters made with the native driver have no state, and cannot be exported yet.
+
 ## Environments
 
 Environments are names you choose (`dev`, `staging`, `prod`, `pr-123`) for the places an app runs.
@@ -336,6 +356,44 @@ the cluster's own); use an image from a registry for that.
 the Apps page). Deploying, rolling back, restoring a backup, promoting to and deleting an app in it
 need the app's name typed, and the API needs `?confirm=<app name>`. A push to Git does not deploy a
 protected app. Editing a spec is not guarded, since it changes nothing until a deploy.
+
+## Terraform state
+
+minikloud keeps Terraform state and serves it as Terraform's
+[`http` backend](https://developer.hashicorp.com/terraform/language/backend/http),
+so the tools that change your infrastructure share one state and one lock,
+and you can run `terraform` yourself against what minikloud manages.
+
+Create a state (`POST /api/tfstates {"name": "prod"}`). The answer holds the
+`backend` block to paste into your configuration and a **token**, which is shown
+once. Give Terraform the token as the password:
+
+```hcl
+terraform {
+  backend "http" {
+    address        = "https://minikloud.example.com/api/tfstate/prod"
+    lock_address   = "https://minikloud.example.com/api/tfstate/prod/lock"
+    unlock_address = "https://minikloud.example.com/api/tfstate/prod/lock"
+    username       = "minikloud"
+  }
+}
+```
+
+```sh
+export TF_HTTP_PASSWORD=mk_...   # the token
+terraform init && terraform apply
+```
+
+- The token guards one state and nothing else; it is not a login. Only its hash
+  is stored. `POST /api/tfstates/{name}/token` replaces it and stops the old one.
+- The state is encrypted at rest with the same key as the other secrets.
+- Locking is the backend's own: a second `apply` is refused while one runs,
+  and shown who holds the lock. A lock left behind by a crashed run is cleared
+  with `terraform force-unlock`, or `DELETE /api/tfstates/{name}/lock`.
+- A write whose serial is lower than the stored one is refused, so a stale run
+  cannot undo a newer apply.
+- The last 50 writes are kept: `GET /api/tfstates/{name}/versions`, and
+  `POST /api/tfstates/{name}/versions/{n}/restore` writes one again.
 
 ## Existing clusters
 

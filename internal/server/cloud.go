@@ -1,8 +1,12 @@
 package server
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -111,4 +115,45 @@ func (s *Server) destroyServer(w http.ResponseWriter, r *http.Request) {
 	}
 	s.logger.Info("cloud server destroyed", "node", id)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// exportTerraform returns the Terraform files of a cluster's servers as a zip:
+// the configuration minikloud runs, and a backend block for its state.
+func (s *Server) exportTerraform(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	c, err := s.store.Cluster(r.Context(), id)
+	if s.nodeErr(w, "export terraform", err) {
+		return
+	}
+	files, err := s.cloud.Export(r.Context(), id, s.stateAddress(r, cloud.StateName(c.Name)))
+	if s.nodeErr(w, "export terraform", err) {
+		return
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	names := make([]string, 0, len(files))
+	for n := range files {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		f, err := zw.Create(n)
+		if err == nil {
+			_, err = io.WriteString(f, files[n])
+		}
+		if err != nil {
+			s.internalError(w, "export terraform", err)
+			return
+		}
+	}
+	if err := zw.Close(); err != nil {
+		s.internalError(w, "export terraform", err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+cloud.StateName(c.Name)+`-terraform.zip"`)
+	_, _ = w.Write(buf.Bytes())
 }
