@@ -65,7 +65,7 @@ function StatCard({ label, to, value, hint, warn, icon: Icon }: Stat) {
 
 function appPath(apps: { id: number; name: string }[], name: string) {
   const app = apps.find((a) => a.name === name)
-  return app ? `/apps/${app.id}` : '/databases'
+  return app ? `/apps/${app.id}` : '/storage'
 }
 
 type Attention = { key: string; to: string; title: string; detail: string }
@@ -142,8 +142,8 @@ export function OverviewPage() {
       icon: IconApps,
     },
     {
-      label: 'Databases',
-      to: '/databases',
+      label: 'Storage',
+      to: '/storage',
       value: resources.data ? resourceList.length : '—',
       hint: resources.data
         ? badResources.length > 0

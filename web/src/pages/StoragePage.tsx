@@ -56,7 +56,7 @@ function Offer({ cell }: { cell: CapabilityCell }) {
  * The data services and cloud resources an app can ask for, and which
  * provider offers which. The map comes from the modules minikloud carries.
  */
-export function DatabasesPage() {
+export function StoragePage() {
   const { data, isLoading, error } = useCapabilities()
   const resources = useResources()
   if (isLoading) return <Loader />
@@ -66,9 +66,9 @@ export function DatabasesPage() {
   return (
     <Stack gap="md">
       <div>
-        <Title order={2}>Databases and resources</Title>
+        <Title order={2}>Storage</Title>
         <Text c="dimmed" size="sm">
-          Managed databases, Redis, buckets and DNS records, made by Terraform in a cloud account and given to an app as
+          Databases, Redis, buckets and DNS records, made by Terraform in a cloud account and given to an app as
           variables. Where a provider offers nothing, Postgres and Redis run inside the cluster.
         </Text>
       </div>

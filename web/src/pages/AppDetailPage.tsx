@@ -78,7 +78,7 @@ export function AppDetailPage() {
             <Checkbox
               color="red"
               label={`Also destroy its ${owned.length} cloud resource${owned.length === 1 ? '' : 's'} (${owned.map((r) => r.name).join(', ')}) and their data`}
-              description="Left unchecked, they are kept, and can be destroyed later from Databases."
+              description="Left unchecked, they are kept, and can be destroyed later from Storage."
               onChange={(e) => (destroyToo.current = e.currentTarget.checked)}
             />
           )}

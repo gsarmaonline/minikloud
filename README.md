@@ -377,13 +377,13 @@ MK_E2E_TERRAFORM=1 go test ./internal/cloud -run 'Terraform'                    
 MK_E2E_TERRAFORM=1 MK_E2E_AWS_ENDPOINT=http://127.0.0.1:5599 go test ./internal/cloud -run TerraformAWS
 ```
 
-## Databases and cloud resources
+## Storage and cloud resources
 
 An app can ask a cloud account for things besides servers: a bucket, a managed Postgres or MySQL,
 a Redis, a DNS record. Each is a Terraform module carried in the binary
 (`internal/resource/modules/<provider>-<name>/`, a `module.yaml` and `.tf` files), and the
 **capability map** is built from those files, so it cannot disagree with what exists
-(`GET /api/cloud/capabilities`, and the Databases page).
+(`GET /api/cloud/capabilities`, and the Storage page).
 
 ```yaml
 resources:
@@ -421,12 +421,12 @@ envs:
 - **Deploy order.** A deploy applies the resources first (a job, with the plan in its log), then
   deploys the app with their outputs as variables. Outputs are not stored in the spec.
 - **State.** Each resource has a state `app-<app>-<resource>` in minikloud's state store: the same token,
-  lock, versions and `terraform` access as a cluster's. The Databases page and the app's page link
+  lock, versions and `terraform` access as a cluster's. The Storage page and the app's page link
   *Terraform files* (module, inputs without secrets, backend): `terraform plan` shows no changes.
 - **Data is not destroyed by accident.** A plan that would destroy or replace anything in a module
   that holds data (`data_bearing`) stops the deploy, with the plan in the log, until it is deployed
   again with *allow resource changes* (`{"allow_resource_changes": true}`). Taking a resource out of the
-  spec, or deleting the app, **keeps** it ("detached", listed on Databases). Destroying is asked for
+  spec, or deleting the app, **keeps** it ("detached", listed on Storage). Destroying is asked for
   by name: `DELETE /api/resources/{app}/{name}?confirm={app}/{name}`, or `?destroy_resources={app}`
   when deleting the app. Databases keep a final snapshot, and deletion protection is lifted only to destroy.
 - **Drift.** Every hour (and on *Check now*, `POST /api/apps/{id}/resources/check`) each resource is

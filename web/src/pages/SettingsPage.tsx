@@ -95,8 +95,8 @@ export function SettingsPage() {
         <Title order={2}>Settings</Title>
         <Text c="dimmed">
           Where minikloud gets its credentials, and where its configuration is kept. What a provider offers is on the{' '}
-          <Text component={Link} to="/databases" inherit c="blue">
-            Databases page
+          <Text component={Link} to="/storage" inherit c="blue">
+            Storage page
           </Text>
           .
         </Text>
