@@ -4,8 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -168,5 +170,60 @@ func TestReplaceAndAdoptAreGuarded(t *testing.T) {
 	}
 	if rec := do(h, "POST", "/api/nodes/"+itoa(own.ID)+"/replace", `{}`); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("without a login: %d", rec.Code)
+	}
+}
+
+func TestResourcesAreCheckedAgainstTheProvider(t *testing.T) {
+	h, st := newTestServer(t, nil)
+	cookie := login(t, h, st)
+	ctx := t.Context()
+	st.CreateCloudAccount(ctx, "hz", "hetzner", []byte("sealed"))
+	st.CreateCloudAccount(ctx, "aws-prod", "aws", []byte("sealed"))
+	rec := do(h, "POST", "/api/clusters", `{"name":"prod"}`, cookie)
+	var c struct{ ID int64 }
+	json.Unmarshal(rec.Body.Bytes(), &c)
+
+	create := func(resources string) *httptest.ResponseRecorder {
+		text := "name: shop\nservices:\n  web:\n    image: nginx\nresources:\n" + resources
+		return do(h, "POST", "/api/apps", fmt.Sprintf(`{"cluster_id":%d,"spec":%s}`, c.ID, jsonString(text)), cookie)
+	}
+	for _, bad := range []struct{ yaml, want string }{
+		{"  up:\n    kind: bucket\n    account: hz\n", "hetzner has no bucket; available at aws/s3-bucket"},
+		{"  up:\n    kind: bucket\n    account: nope\n", `no cloud account "nope"`},
+		{"  up:\n    kind: bucket\n    account: aws-prod\n", `needs variable "region"`},
+		{"  up:\n    kind: bucket\n    account: aws-prod\n    vars: {region: eu-west-1, colour: red}\n", `no variable "colour"`},
+		{"  up:\n    kind: bucket\n    account: aws-prod\n    vars: {region: eu-west-1}\n    expose: {X: nothing}\n", `gives no output "nothing"`},
+		{"  up:\n    kind: dns\n", "name a cloud account, or a module"},
+	} {
+		if rec := create(bad.yaml); rec.Code != http.StatusBadRequest || !strings.Contains(strings.ReplaceAll(rec.Body.String(), `\"`, `"`), bad.want) {
+			t.Errorf("%q: %d %s", bad.want, rec.Code, rec.Body)
+		}
+	}
+	// A database at Hetzner is met inside the cluster, and a bucket at AWS by its module.
+	ok := "  db:\n    kind: postgres\n    account: hz\n  up:\n    kind: bucket\n    account: aws-prod\n    vars: {region: eu-west-1}\n    expose: {BUCKET: bucket}\n"
+	if rec := create(ok); rec.Code != http.StatusCreated {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+
+	rec = do(h, "GET", "/api/cloud/capabilities", "", cookie)
+	var caps struct {
+		Map []struct {
+			Kind, Provider string
+			Modules        []string
+			InCluster      bool `json:"in_cluster"`
+		}
+	}
+	json.Unmarshal(rec.Body.Bytes(), &caps)
+	found := false
+	for _, c := range caps.Map {
+		if c.Kind == "postgres" && c.Provider == "hetzner" {
+			found = c.InCluster && len(c.Modules) == 0
+		}
+	}
+	if rec.Code != 200 || !found {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "GET", "/api/cloud/capabilities", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no login: %d", rec.Code)
 	}
 }

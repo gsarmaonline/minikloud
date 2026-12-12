@@ -201,3 +201,5 @@ export function useSetTLS(clusterId: number) {
 }
 export const useApplyPlatform = (clusterId: number) =>
   usePlatformMutation(clusterId, () => api.applyPlatform(clusterId))
+
+export const useCapabilities = () => useQuery({ queryKey: ['capabilities'], queryFn: api.capabilities, staleTime: 60_000 })

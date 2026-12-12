@@ -264,3 +264,35 @@ func TestBackupPolicy(t *testing.T) {
 		t.Fatalf("marshal: %v\n%s", err, out)
 	}
 }
+
+func TestResourcesAreChecked(t *testing.T) {
+	ok := Spec{Name: "shop", Resources: map[string]Resource{
+		"uploads": {Kind: "bucket", Vars: map[string]string{"region": "eu-west-1"}, Expose: map[string]string{"BUCKET": "bucket"}},
+		"db":      {Kind: "postgres", Expose: map[string]string{"DATABASE_URL": "url"}},
+	}}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	bad := Spec{Name: "shop",
+		Attachments: map[string]Attachment{"cache": {Engine: EngineRedis}},
+		Config:      map[string]string{"BUCKET": "x"},
+		Resources: map[string]Resource{
+			"cache": {Kind: "bucket"},
+			"q":     {Kind: "queue"},
+			"b":     {Kind: "bucket", Vars: map[string]string{"Bad-Name": "x"}, Expose: map[string]string{"BUCKET": "bucket", "1x": "y", "E": ""}},
+			"c":     {Kind: "bucket", Expose: map[string]string{"E": "bucket"}},
+		}}
+	err := bad.Validate()
+	if err == nil {
+		t.Fatal("valid")
+	}
+	for _, want := range []string{
+		"same name as an attachment", `unknown kind "queue"`, `variable "Bad-Name"`,
+		`"1x", which is not a variable name`, `exposes nothing to "E"`,
+		`exposes "BUCKET", which is also config`, `variable "E" is given by resources "b" and "c"`,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in %v", want, err)
+		}
+	}
+}

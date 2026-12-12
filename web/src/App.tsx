@@ -1,6 +1,7 @@
 import { createBrowserRouter, Navigate, RouterProvider } from 'react-router'
 
 import { AppDetailPage } from './pages/AppDetailPage'
+import { DatabasesPage } from './pages/DatabasesPage'
 import { AppsPage } from './pages/AppsPage'
 import { ClusterDetailPage } from './pages/ClusterDetailPage'
 import { ClustersPage } from './pages/ClustersPage'
@@ -33,9 +34,7 @@ const router = createBrowserRouter([
       { path: 'apps/:id', element: <AppDetailPage /> },
       {
         path: 'databases',
-        element: (
-          <PlaceholderPage title="Databases" description="Your managed databases will appear here." />
-        ),
+        element: <DatabasesPage />,
       },
       {
         path: 'settings',

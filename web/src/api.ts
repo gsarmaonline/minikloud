@@ -69,6 +69,36 @@ export type TerraformState = {
   backend?: string
 }
 
+export type ResourceKind = 'postgres' | 'mysql' | 'redis' | 'bucket' | 'dns'
+
+/** One place of the capability map: a kind at a provider. */
+export type CapabilityCell = {
+  kind: ResourceKind
+  provider: string
+  modules?: string[]
+  tested?: 'real' | 'double' | 'none'
+  in_cluster?: boolean
+}
+
+export type ResourceModule = {
+  id: string
+  provider: string
+  kind: ResourceKind
+  title: string
+  variables: Record<string, { type: string; required?: boolean; default?: string }>
+  outputs: Record<string, { secret?: boolean }>
+  data_bearing: boolean
+  tested: 'real' | 'double' | 'none'
+  constraints?: Record<string, string>
+}
+
+export type Capabilities = {
+  providers: string[]
+  kinds: ResourceKind[]
+  map: CapabilityCell[]
+  modules: ResourceModule[]
+}
+
 export type CloudAccount = { id: number; name: string; provider: string; created_at: string }
 export type CloudOptions = {
   locations: { name: string; description: string }[]
@@ -407,6 +437,7 @@ export const api = {
   replaceServer: (nodeId: number) => request<Job>('POST', `/api/nodes/${nodeId}/replace`, {}),
   newStateToken: (name: string) => request<TerraformState>('POST', `/api/tfstates/${name}/token`, {}),
   unlockState: (name: string) => request<void>('DELETE', `/api/tfstates/${name}/lock`),
+  capabilities: () => request<Capabilities>('GET', '/api/cloud/capabilities'),
   destroyServer: (nodeId: number) => request<void>('POST', `/api/nodes/${nodeId}/destroy`, {}),
   createCluster: (input: { name: string; kind?: Cluster['kind']; kubeconfig?: string }) =>
     request<Cluster>('POST', '/api/clusters', input),

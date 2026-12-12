@@ -1,0 +1,14 @@
+provider: aws
+kind: redis
+title: ElastiCache Redis
+variables:
+  region: {type: string, required: true}
+  size: {type: size-class, default: small}
+outputs:
+  host: {}
+  port: {}
+features: {adopt: false, drift: true, export: true}
+constraints: {single_region: true, needs: default-vpc, note: "reachable only from inside the VPC"}
+size_classes: {small: cache.t4g.micro, medium: cache.t4g.medium, large: cache.m6g.large}
+data_bearing: true
+tested: none

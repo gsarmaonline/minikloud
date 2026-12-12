@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"minikloud/internal/resource"
 )
 
 // Size is a resource preset. Importers map CPU and memory requests onto one
@@ -134,6 +136,9 @@ type Spec struct {
 	Config      map[string]string     `yaml:"config,omitempty"`
 	Secrets     map[string]string     `yaml:"secrets,omitempty"`
 	Attachments map[string]Attachment `yaml:"attachments,omitempty"`
+	// Resources are things a cloud account makes for the app, such as a bucket
+	// or a managed database, each a Terraform module.
+	Resources map[string]Resource `yaml:"resources,omitempty"`
 	// Release runs once per deploy, in the app image, before the new
 	// processes start.
 	Release []string `yaml:"release,omitempty"`
@@ -234,6 +239,20 @@ type Attachment struct {
 	Backup *Backup `yaml:"backup,omitempty"`
 }
 
+// Resource is something a cloud account makes for the app. Kind says what it
+// is, and which module makes it follows from the account's provider, unless
+// Module names one. Expose maps the module's outputs onto the app's
+// variables: the key is the variable, the value the output.
+type Resource struct {
+	Kind    string `yaml:"kind"`
+	Account string `yaml:"account,omitempty"`
+	Module  string `yaml:"module,omitempty"`
+	// Vars are the module's inputs. They are plain text, so a secret does not
+	// belong here.
+	Vars   map[string]string `yaml:"vars,omitempty"`
+	Expose map[string]string `yaml:"expose,omitempty"`
+}
+
 // Backup defaults, used where an attachment does not set them.
 const (
 	DefaultBackupSchedule = "0 2 * * *"
@@ -271,11 +290,12 @@ func (a Attachment) BackupPolicy() (schedule string, keep int, on bool) {
 }
 
 var (
-	hostName = regexp.MustCompile(`^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z]([-a-z0-9]{0,61}[a-z0-9])?$`)
-	dnsLabel = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
-	envName  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	majorNum = regexp.MustCompile(`^[0-9]+$`)
-	cronChar = regexp.MustCompile(`^[0-9*/,-]+$`)
+	resourceVar = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+	hostName    = regexp.MustCompile(`^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z]([-a-z0-9]{0,61}[a-z0-9])?$`)
+	dnsLabel    = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+	envName     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	majorNum    = regexp.MustCompile(`^[0-9]+$`)
+	cronChar    = regexp.MustCompile(`^[0-9*/,-]+$`)
 	// These reach a shell and a URL fragment, so they are kept narrow.
 	buildRepo = regexp.MustCompile(`^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~%+@-]+)+/?$`)
 	buildRef  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
@@ -361,6 +381,7 @@ func (s Spec) Validate() error {
 			problems = append(problems, fmt.Sprintf("attachment %q version %q is not a major version", name, a.Version))
 		}
 	}
+	problems = append(problems, s.validateResources()...)
 	problems = append(problems, validateEnv("config", s.Config)...)
 	problems = append(problems, validateEnv("secret", s.Secrets)...)
 	for key := range s.Secrets {
@@ -580,4 +601,62 @@ func (s Spec) Ready() error {
 		return problems
 	}
 	return nil
+}
+
+// validateResources checks the shape of the resources. Whether a provider
+// has a module for a kind is known only with the account, and is checked when
+// the app is saved.
+func (s Spec) validateResources() Problems {
+	var problems Problems
+	names := make([]string, 0, len(s.Resources))
+	for name := range s.Resources {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	exposed := map[string]string{}
+	for _, name := range names {
+		r := s.Resources[name]
+		prefix := "resource " + name
+		if !dnsLabel.MatchString(name) {
+			problems = append(problems, fmt.Sprintf("resource %q is not a DNS label", name))
+		}
+		if _, ok := s.Attachments[name]; ok {
+			problems = append(problems, prefix+" has the same name as an attachment")
+		}
+		if _, ok := s.Services[name]; ok {
+			problems = append(problems, prefix+" has the same name as a service")
+		}
+		if !resource.Kind(r.Kind).Known() {
+			problems = append(problems, prefix+fmt.Sprintf(" has unknown kind %q", r.Kind))
+		}
+		for k := range r.Vars {
+			if !resourceVar.MatchString(k) {
+				problems = append(problems, prefix+fmt.Sprintf(" has variable %q", k))
+			}
+		}
+		keys := make([]string, 0, len(r.Expose))
+		for k := range r.Expose {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			if !envName.MatchString(k) {
+				problems = append(problems, prefix+fmt.Sprintf(" exposes to %q, which is not a variable name", k))
+			}
+			if r.Expose[k] == "" {
+				problems = append(problems, prefix+fmt.Sprintf(" exposes nothing to %q", k))
+			}
+			if prev, ok := exposed[k]; ok {
+				problems = append(problems, fmt.Sprintf("variable %q is given by resources %q and %q", k, prev, name))
+			}
+			exposed[k] = name
+			if _, ok := s.Config[k]; ok {
+				problems = append(problems, prefix+fmt.Sprintf(" exposes %q, which is also config", k))
+			}
+			if _, ok := s.Secrets[k]; ok {
+				problems = append(problems, prefix+fmt.Sprintf(" exposes %q, which is also a secret", k))
+			}
+		}
+	}
+	return problems
 }

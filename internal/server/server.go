@@ -91,6 +91,7 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("POST /api/apps/{id}/environments", s.requireAuth(s.addToEnvironment))
 	api.HandleFunc("GET /api/apps/{id}/promote", s.requireAuth(s.promotionPlan))
 	api.HandleFunc("POST /api/apps/{id}/promote", s.requireAuth(s.promote))
+	api.HandleFunc("GET /api/cloud/capabilities", s.requireAuth(s.capabilities))
 	api.HandleFunc("GET /api/apps", s.requireAuth(s.listApps))
 	api.HandleFunc("POST /api/apps", s.requireAuth(s.createApp))
 	api.HandleFunc("GET /api/apps/{id}", s.requireAuth(s.getApp))

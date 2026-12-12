@@ -199,6 +199,10 @@ func (s *Server) createApp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "spec: "+err.Error())
 		return
 	}
+	if err := s.checkResources(r.Context(), sp); err != nil {
+		writeError(w, http.StatusBadRequest, "spec: "+err.Error())
+		return
+	}
 	var app store.App
 	if req.Environment != "" {
 		app, err = s.deploy.CreateInEnvironment(r.Context(), req.Environment, req.ClusterID, sp)
@@ -256,6 +260,10 @@ func (s *Server) updateAppSpec(w http.ResponseWriter, r *http.Request) {
 	}
 	sp, err := spec.Parse([]byte(req.Spec))
 	if err != nil {
+		writeError(w, http.StatusBadRequest, "spec: "+err.Error())
+		return
+	}
+	if err := s.checkResources(r.Context(), sp); err != nil {
 		writeError(w, http.StatusBadRequest, "spec: "+err.Error())
 		return
 	}

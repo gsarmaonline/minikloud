@@ -1,0 +1,13 @@
+provider: aws
+kind: dns
+title: Route 53 record
+variables:
+  region: {type: string, default: us-east-1}
+  zone: {type: string, required: true}
+  host: {type: string, required: true}
+  targets: {type: list, required: true}
+outputs:
+  fqdn: {}
+features: {adopt: false, drift: true, export: true}
+data_bearing: false
+tested: none
