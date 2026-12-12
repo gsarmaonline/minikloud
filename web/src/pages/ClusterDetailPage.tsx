@@ -13,6 +13,7 @@ import {
   MultiSelect,
   Stack,
   Table,
+  Tabs,
   Text,
   Title,
   Tooltip,
@@ -32,7 +33,7 @@ import {
   IconUnlink,
 } from '@tabler/icons-react'
 import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import type { ClusterDetail, K8sNode, Node } from '../api'
 import { api } from '../api'
@@ -338,6 +339,7 @@ export function ClusterDetailPage() {
   const { data: cluster, isPending, isError, error } = useCluster(id)
   const del = useDeleteCluster()
   const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
   const [addOpened, add] = useDisclosure()
   const [cloudOpened, cloudModal] = useDisclosure()
   const [log, setLog] = useState<{ jobId: number; nodeName: string } | null>(null)
@@ -361,6 +363,8 @@ export function ClusterDetailPage() {
     })
 
   const hasK3s = cluster.nodes.some((n) => n.k3s.status !== 'none')
+  const firstTab = cluster.capabilities.nodes ? 'nodes' : 'apps'
+  const tab = params.get('tab') ?? firstTab
 
   return (
     <Stack>
@@ -410,66 +414,83 @@ export function ClusterDetailPage() {
         </Alert>
       )}
 
-      {cluster.capabilities.nodes && (
-        <CloudStatusCard clusterId={cluster.id} onShowLog={(job) => setLog({ jobId: job.id, nodeName: cluster.name })} />
-      )}
+      <Tabs value={tab} onChange={(v) => setParams(v && v !== firstTab ? { tab: v } : {}, { replace: true })} keepMounted={false}>
+        <Tabs.List>
+          {cluster.capabilities.nodes && <Tabs.Tab value="nodes">Nodes</Tabs.Tab>}
+          <Tabs.Tab value="apps">Apps</Tabs.Tab>
+          <Tabs.Tab value="storage">Storage</Tabs.Tab>
+          <Tabs.Tab value="platform">Platform</Tabs.Tab>
+        </Tabs.List>
+        {cluster.capabilities.nodes && (
+          <Tabs.Panel value="nodes" pt="md">
+            <Stack>
+              {cluster.capabilities.nodes && (
+                <CloudStatusCard clusterId={cluster.id} onShowLog={(job) => setLog({ jobId: job.id, nodeName: cluster.name })} />
+              )}
 
-      {cluster.capabilities.nodes && (
-      <Card withBorder padding={0}>
-        <Group justify="space-between" p="md">
-          <Text fw={600}>Nodes</Text>
-          <Group gap="xs">
-            <Button size="xs" variant="default" leftSection={<IconCloud size={14} />} onClick={cloudModal.open}>
-              Create cloud servers
-            </Button>
-            <Button size="xs" leftSection={<IconPlus size={14} />} onClick={add.open}>
-              Add nodes
-            </Button>
-          </Group>
-        </Group>
-        {cluster.nodes.length === 0 ? (
-          <Text c="dimmed" size="sm" px="md" pb="md">
-            No nodes in this cluster yet.
-          </Text>
-        ) : (
-          <Table.ScrollContainer minWidth={820}>
-            <Table verticalSpacing="sm" horizontalSpacing="md" style={{ whiteSpace: 'nowrap' }}>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Name</Table.Th>
-                  <Table.Th>Host</Table.Th>
-                  <Table.Th>SSH</Table.Th>
-                  <Table.Th>k3s</Table.Th>
-                  <Table.Th>Version</Table.Th>
-                  <Table.Th>Kubernetes</Table.Th>
-                  <Table.Th />
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {cluster.nodes.map((n) => (
-                  <NodeRow
-                    key={n.id}
-                    node={n}
-                    cluster={cluster}
-                    onShowLog={(node, jobId) => setLog({ jobId, nodeName: node.name })}
-                  />
-                ))}
-              </Table.Tbody>
-            </Table>
-          </Table.ScrollContainer>
+              {cluster.capabilities.nodes && (
+              <Card withBorder padding={0}>
+                <Group justify="space-between" p="md">
+                  <Text fw={600}>Nodes</Text>
+                  <Group gap="xs">
+                    <Button size="xs" variant="default" leftSection={<IconCloud size={14} />} onClick={cloudModal.open}>
+                      Create cloud servers
+                    </Button>
+                    <Button size="xs" leftSection={<IconPlus size={14} />} onClick={add.open}>
+                      Add nodes
+                    </Button>
+                  </Group>
+                </Group>
+                {cluster.nodes.length === 0 ? (
+                  <Text c="dimmed" size="sm" px="md" pb="md">
+                    No nodes in this cluster yet.
+                  </Text>
+                ) : (
+                  <Table.ScrollContainer minWidth={820}>
+                    <Table verticalSpacing="sm" horizontalSpacing="md" style={{ whiteSpace: 'nowrap' }}>
+                      <Table.Thead>
+                        <Table.Tr>
+                          <Table.Th>Name</Table.Th>
+                          <Table.Th>Host</Table.Th>
+                          <Table.Th>SSH</Table.Th>
+                          <Table.Th>k3s</Table.Th>
+                          <Table.Th>Version</Table.Th>
+                          <Table.Th>Kubernetes</Table.Th>
+                          <Table.Th />
+                        </Table.Tr>
+                      </Table.Thead>
+                      <Table.Tbody>
+                        {cluster.nodes.map((n) => (
+                          <NodeRow
+                            key={n.id}
+                            node={n}
+                            cluster={cluster}
+                            onShowLog={(node, jobId) => setLog({ jobId, nodeName: node.name })}
+                          />
+                        ))}
+                      </Table.Tbody>
+                    </Table>
+                  </Table.ScrollContainer>
+                )}
+              </Card>
+              )}
+            </Stack>
+          </Tabs.Panel>
         )}
-      </Card>
-      )}
-
-      <AppsCard clusterId={cluster.id} />
-
-      <StorageCard clusterId={cluster.id} />
-
-      <PlatformCard
-        clusterId={cluster.id}
-        clusterName={cluster.name}
-        onShowLog={(jobId) => setLog({ jobId, nodeName: cluster.name })}
-      />
+        <Tabs.Panel value="apps" pt="md">
+              <AppsCard clusterId={cluster.id} />
+        </Tabs.Panel>
+        <Tabs.Panel value="storage" pt="md">
+              <StorageCard clusterId={cluster.id} />
+        </Tabs.Panel>
+        <Tabs.Panel value="platform" pt="md">
+              <PlatformCard
+                clusterId={cluster.id}
+                clusterName={cluster.name}
+                onShowLog={(jobId) => setLog({ jobId, nodeName: cluster.name })}
+              />
+        </Tabs.Panel>
+      </Tabs>
 
       <AddNodesModal cluster={cluster} opened={addOpened} onClose={add.close} />
       <CloudServersModal
