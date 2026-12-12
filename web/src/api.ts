@@ -114,11 +114,69 @@ export type Metrics = {
 export type MetricsHome = { cluster_id: number | null; cluster_name?: string; error?: string }
 export type MetricsRange = '1h' | '6h' | '24h' | '7d' | '14d'
 
+export type PgTable = {
+  schema: string
+  name: string
+  rows: number
+  bytes: number
+  indexes: number
+  seq_scan: number
+  idx_scan: number
+  dead: number
+}
+export type PgStats = {
+  version: string
+  size: number
+  connections: number
+  max_connections: number
+  commits: number
+  rollbacks: number
+  blks_hit: number
+  blks_read: number
+  deadlocks: number
+  temp_bytes: number
+  since?: string
+}
+export type PgMeta = {
+  columns: { name: string; type: string; nullable: boolean; default: string | null }[]
+  indexes: {
+    name: string
+    def: string
+    unique: boolean
+    primary: boolean
+    valid: boolean
+    bytes: number
+    scans: number
+    tup_read: number
+    tup_fetch: number
+    blks_hit: number
+    blks_read: number
+  }[]
+  constraints: { name: string; type: string; def: string }[]
+  stats: Record<'kind' | 'last_vacuum' | 'last_analyze', string | null> &
+    Record<
+      | 'table_bytes' | 'index_bytes' | 'total_bytes' | 'seq_scan' | 'seq_tup_read' | 'idx_scan' | 'idx_tup_fetch'
+      | 'inserts' | 'updates' | 'deletes' | 'live' | 'dead' | 'heap_blks_hit' | 'heap_blks_read' | 'idx_blks_hit' | 'idx_blks_read',
+      number | null
+    >
+}
+/** What a statement returned: rows, or the database's own words (such as "UPDATE 3"). */
+export type QueryResult = {
+  columns?: string[]
+  rows?: (string | null)[][]
+  truncated?: boolean
+  text?: string
+  ms: number
+  error?: string
+}
+
 /** What a data service holds, in the shape of its engine. */
 export type DataView = {
   engine: 'postgres' | 'redis' | 's3'
   error?: string
-  tables?: { schema: string; name: string; rows: number; bytes: number }[]
+  tables?: PgTable[]
+  pg_stats?: PgStats
+  meta?: PgMeta
   table?: string
   columns?: string[]
   rows?: (string | null)[][]
@@ -661,6 +719,8 @@ export const api = {
   resources: (appId?: number) =>
     request<AppResource[]>('GET', appId === undefined ? '/api/resources' : `/api/apps/${appId}/resources`),
   attachments: () => request<Attachment[]>('GET', '/api/attachments'),
+  query: (appId: number, name: string, sql: string, write: boolean) =>
+    request<QueryResult>('POST', `/api/apps/${appId}/data/${encodeURIComponent(name)}/query`, { sql, write }),
   browse: (appId: number, name: string, params: Record<string, string | number>) =>
     request<DataView>('GET', `/api/apps/${appId}/data/${encodeURIComponent(name)}?${new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]))}`),
   checkResources: (appId: number) => request<AppResource[]>('POST', `/api/apps/${appId}/resources/check`, {}),

@@ -1,5 +1,5 @@
 import {
-  Alert, Anchor, Badge, Breadcrumbs, Button, Card, Code, Group, Loader, ScrollArea, Stack, Table, Tabs, Text, TextInput, Title,
+  Alert, Anchor, Badge, Breadcrumbs, Button, Card, Code, Group, ScrollArea, Stack, Table, Tabs, Text, TextInput, Title,
 } from '@mantine/core'
 import { IconArrowLeft, IconFolder, IconFile } from '@tabler/icons-react'
 import { useState } from 'react'
@@ -7,10 +7,9 @@ import { Link, useParams, useSearchParams } from 'react-router'
 
 import type { DataView } from '../api'
 import { useApp, useAttachments, useBrowse } from '../apps'
+import { Postgres } from '../components/data/Postgres'
+import { Reading, size } from '../components/data/shared'
 import { DATA_CHARTS, UsagePanel } from '../components/metrics/UsagePanel'
-
-const size = (n: number) =>
-  n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`
 
 /** Reads what a database, cache or bucket holds. It never changes anything. */
 export function DataPage() {
@@ -45,7 +44,7 @@ export function DataPage() {
         )}
       </Group>
       <Text size="sm" c="dimmed">
-        Read only. Nothing here changes the data.
+        {engine === "postgres" ? "Browsing is read only. Statements run in the Query tab are read only unless you allow changes." : "Read only. Nothing here changes the data."}
       </Text>
       <Tabs value={tab} onChange={(v) => setP(v && v !== 'contents' ? { tab: v } : {}, { replace: true })} keepMounted={false}>
         <Tabs.List>
@@ -70,104 +69,6 @@ function useEngine(id: number, name: string) {
   const { data } = useAttachments()
   if (!data) return undefined
   return data.find((a) => a.app_id === id && a.name === name)?.engine ?? null
-}
-
-function Reading({ q }: { q: { isPending: boolean; data?: DataView } }) {
-  if (q.isPending) return <Loader />
-  if (q.data?.error) return <Alert color="orange">{q.data.error}</Alert>
-  return null
-}
-
-function Postgres({ id, name }: { id: number; name: string }) {
-  const [p, setP] = useSearchParams()
-  const table = p.get('table') ?? ''
-  const offset = Number(p.get('offset') ?? 0)
-  const q = useBrowse(id, name, table ? { table, offset, limit: 50 } : {})
-  const set = (t: string, o = 0) => setP(t ? { table: t, offset: String(o) } : {}, { replace: true })
-
-  if (!table) {
-    return (
-      <Card withBorder padding={0}>
-        <Reading q={q} />
-        {q.data?.tables && (
-          <Table highlightOnHover verticalSpacing="sm" horizontalSpacing="md">
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Table</Table.Th>
-                <Table.Th ta="right">Rows (estimate)</Table.Th>
-                <Table.Th ta="right">Size</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {q.data.tables.map((t) => (
-                <Table.Tr key={`${t.schema}.${t.name}`} style={{ cursor: 'pointer' }} onClick={() => set(`${t.schema}.${t.name}`)}>
-                  <Table.Td fw={500}>{t.schema === 'public' ? t.name : `${t.schema}.${t.name}`}</Table.Td>
-                  <Table.Td ta="right">{t.rows.toLocaleString()}</Table.Td>
-                  <Table.Td ta="right">{size(t.bytes)}</Table.Td>
-                </Table.Tr>
-              ))}
-              {q.data.tables.length === 0 && (
-                <Table.Tr>
-                  <Table.Td colSpan={3} c="dimmed">No tables.</Table.Td>
-                </Table.Tr>
-              )}
-            </Table.Tbody>
-          </Table>
-        )}
-      </Card>
-    )
-  }
-  return (
-    <Stack gap="xs">
-      <Group>
-        <Button variant="subtle" size="compact-sm" leftSection={<IconArrowLeft size={14} />} onClick={() => set('')}>
-          Tables
-        </Button>
-        <Text fw={600}>{table}</Text>
-      </Group>
-      <Card withBorder padding={0}>
-        <Reading q={q} />
-        {q.data?.columns && (
-          <ScrollArea>
-            <Table striped verticalSpacing={4} horizontalSpacing="md" fz="sm">
-              <Table.Thead>
-                <Table.Tr>
-                  {q.data.columns.map((c) => (
-                    <Table.Th key={c}>{c}</Table.Th>
-                  ))}
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {(q.data.rows ?? []).map((r, i) => (
-                  <Table.Tr key={i}>
-                    {r.map((c, j) => (
-                      <Table.Td key={j} style={{ maxWidth: 360, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={c ?? undefined}>
-                        {c === null ? <Text span c="dimmed" fs="italic">null</Text> : c}
-                      </Table.Td>
-                    ))}
-                  </Table.Tr>
-                ))}
-                {(q.data.rows ?? []).length === 0 && (
-                  <Table.Tr>
-                    <Table.Td colSpan={q.data.columns.length} c="dimmed">No rows.</Table.Td>
-                  </Table.Tr>
-                )}
-              </Table.Tbody>
-            </Table>
-          </ScrollArea>
-        )}
-      </Card>
-      <Group justify="flex-end">
-        <Button variant="default" size="xs" disabled={offset === 0} onClick={() => set(table, Math.max(0, offset - 50))}>
-          Previous
-        </Button>
-        <Text size="sm" c="dimmed">rows {offset + 1}–{offset + (q.data?.rows?.length ?? 0)}</Text>
-        <Button variant="default" size="xs" disabled={!q.data?.has_more} onClick={() => set(table, offset + 50)}>
-          Next
-        </Button>
-      </Group>
-    </Stack>
-  )
 }
 
 function Redis({ id, name }: { id: number; name: string }) {

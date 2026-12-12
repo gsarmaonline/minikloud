@@ -488,6 +488,13 @@ Manager, per-app access rules (every app can refer to every secret), and showing
   and no Redis or S3 command that writes is built. Values are cut (500 characters a cell, 64 KB an object)
   and a page is at most 100 rows. The reads run inside the service's own pod, over SSH to the cluster's
   server. Managed cloud databases are not browsable yet.
+- **Postgres details and queries.** A Postgres page shows the database's size, connections, cache hit and
+  deadlocks, and for each table its indexes, table and index scans and dead rows. Opening a table adds a
+  Structure and usage tab: columns, constraints, and every index with its size, scans, rows read and cache
+  hit, with indexes never used flagged. The Query tab runs a statement (15 seconds at most, 500 rows shown).
+  It is read only unless "Allow changes" is switched on, and a protected environment is never written. The
+  read only session prevents mistakes; it is not a barrier against a statement that switches it off, and the
+  user already has a shell on the nodes.
 - **Usage history.** Nodes are measured at every check (a minute): CPU, memory, disk, network and load.
   Apps and in-cluster data services are measured from the metrics server: CPU, memory, pods and restarts.
   The measurements are pushed to the VictoriaMetrics of one cluster, the one chosen under Settings, Metrics

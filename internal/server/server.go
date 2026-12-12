@@ -158,6 +158,7 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("GET /api/apps/{id}/pods", s.requireAuth(s.appPods))
 	api.HandleFunc("GET /api/apps/{id}/logs", s.requireAuth(s.appLogs))
 	api.HandleFunc("GET /api/apps/{id}/data/{name}", s.requireAuth(s.browseData))
+	api.HandleFunc("POST /api/apps/{id}/data/{name}/query", s.requireAuth(s.runQuery))
 	api.HandleFunc("DELETE /api/apps/{id}", s.requireAuth(s.deleteApp))
 
 	api.HandleFunc("GET /api/tfstates", s.requireAuth(s.listStates))

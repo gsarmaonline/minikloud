@@ -14,6 +14,7 @@ func TestBrowsePostgres(t *testing.T) {
 		t.Fatalf("tables: %+v %v", v, err)
 	}
 	out := "[\"id\",\"name\",\"bio\"]\n" +
+		`{"columns":[{"name":"id","type":"integer","nullable":false,"default":null}],"indexes":[{"name":"users_pkey","def":"CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)","unique":true,"primary":true,"valid":true,"bytes":8192,"scans":7,"tup_read":9,"tup_fetch":9,"blks_hit":20,"blks_read":1}],"constraints":[],"stats":{"kind":"r","table_bytes":8192,"index_bytes":8192,"total_bytes":16384,"seq_scan":2,"idx_scan":7}}` + "\n" +
 		`{"id":1,"name":"ann","bio":null}` + "\n" +
 		`{"id":2,"name":"bob","bio":"` + strings.Repeat("x", 900) + `"}` + "\n" +
 		`{"id":3,"name":"cy","bio":{"a":1}}` + "\n"
@@ -23,6 +24,9 @@ func TestBrowsePostgres(t *testing.T) {
 	}
 	if len(v.Rows) != 2 || !v.HasMore || *v.Rows[0][1] != "ann" || v.Rows[0][2] != nil || len(*v.Rows[1][2]) > maxCell+4 {
 		t.Fatalf("rows: %+v", v)
+	}
+	if v.Meta == nil || len(v.Meta.Indexes) != 1 || v.Meta.Indexes[0].Scans != 7 || *v.Meta.Stats.SeqScan != 2 || v.Meta.Stats.Live != nil {
+		t.Fatalf("meta: %+v", v.Meta)
 	}
 	if _, err := parsePostgres([]byte("ERROR:  relation does not exist\n"), BrowseQuery{Table: "public.nope"}); !IsBrowseError(err) {
 		t.Fatalf("error: %v", err)
@@ -130,5 +134,48 @@ func TestPodMeasures(t *testing.T) {
 	}
 	if len(got) != 2 {
 		t.Errorf("subjects: %v", got)
+	}
+}
+
+func TestQuery(t *testing.T) {
+	for sql, want := range map[string]bool{
+		"select 1": true, "  SELECT 1": true, "-- hi\nwith a as (select 1) select * from a": true, "/* x */ (select 1)": true,
+		"explain analyze select 1": true, "show all": true, "update t set a = 1": false, "insert into t values (1) returning id": false, "drop table t": false,
+	} {
+		if returnsRows(sql) != want {
+			t.Errorf("returnsRows(%q) = %v", sql, !want)
+		}
+	}
+	for _, bad := range []string{"", "  ", "select '\x00'", "select 1\nMK_SQL\n; drop table x", strings.Repeat("x", maxSQL+1)} {
+		if _, _, err := postgresQuery("shop", "db", bad, false); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+	s, _, err := postgresQuery("shop", "db", "select 1", false)
+	if err != nil || !strings.Contains(s, "default_transaction_read_only=on") || !strings.Contains(s, "--csv") {
+		t.Fatalf("read script: %v\n%s", err, s)
+	}
+	s, rows, _ := postgresQuery("shop", "db", "update t set a = 1", true)
+	if rows || strings.Contains(s, "read_only") || strings.Contains(s, "--csv") {
+		t.Fatalf("write script:\n%s", s)
+	}
+
+	res, err := parseQuery([]byte("id,name\n1,ann\n2,@@NULL@@\n3,\"a,\nb\"\n\n@@EXIT 0"), true, 0)
+	if err != nil || len(res.Rows) != 3 || *res.Rows[0][1] != "ann" || res.Rows[1][1] != nil || *res.Rows[2][1] != "a,\nb" {
+		t.Fatalf("rows: %+v %v", res, err)
+	}
+	res, err = parseQuery([]byte("UPDATE 3\n\n@@EXIT 0"), false, 0)
+	if err != nil || res.Text != "UPDATE 3" || res.Rows != nil {
+		t.Fatalf("text: %+v %v", res, err)
+	}
+	if _, err := parseQuery([]byte("ERROR:  relation \"x\" does not exist\nLINE 1: select * from x\n\n@@EXIT 1"), true, 0); !IsBrowseError(err) || !strings.Contains(err.Error(), "does not exist") {
+		t.Fatalf("error: %v", err)
+	}
+	big := "n\n" + strings.Repeat("1\n", MaxQueryRows+5) + "\n@@EXIT 0"
+	if res, _ := parseQuery([]byte(big), true, 0); len(res.Rows) != MaxQueryRows || !res.Truncated {
+		t.Fatalf("cap: %d %v", len(res.Rows), res.Truncated)
+	}
+	if res, _ := parseQuery([]byte("n\n1\n2\n"), true, 0); !res.Truncated {
+		t.Fatal("output cut by the size limit is not reported")
 	}
 }

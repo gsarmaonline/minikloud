@@ -54,6 +54,85 @@ type TableInfo struct {
 	Name   string `json:"name"`
 	Rows   int64  `json:"rows"`
 	Bytes  int64  `json:"bytes"`
+	// Indexes is how many it has, and the scans are how often it was read
+	// whole (Seq) and through an index (Idx) since the statistics began.
+	Indexes int64 `json:"indexes"`
+	SeqScan int64 `json:"seq_scan"`
+	IdxScan int64 `json:"idx_scan"`
+	Dead    int64 `json:"dead"`
+}
+
+// PgStats is how the database as a whole has been used.
+type PgStats struct {
+	Version     string `json:"version"`
+	Size        int64  `json:"size"`
+	Connections int64  `json:"connections"`
+	MaxConns    int64  `json:"max_connections"`
+	Commits     int64  `json:"commits"`
+	Rollbacks   int64  `json:"rollbacks"`
+	BlksHit     int64  `json:"blks_hit"`
+	BlksRead    int64  `json:"blks_read"`
+	Deadlocks   int64  `json:"deadlocks"`
+	TempBytes   int64  `json:"temp_bytes"`
+	Since       string `json:"since,omitempty"`
+}
+
+type PgColumn struct {
+	Name     string  `json:"name"`
+	Type     string  `json:"type"`
+	Nullable bool    `json:"nullable"`
+	Default  *string `json:"default"`
+}
+
+type PgIndex struct {
+	Name    string `json:"name"`
+	Def     string `json:"def"`
+	Unique  bool   `json:"unique"`
+	Primary bool   `json:"primary"`
+	Valid   bool   `json:"valid"`
+	Bytes   int64  `json:"bytes"`
+	Scans   int64  `json:"scans"`
+	Read    int64  `json:"tup_read"`
+	Fetched int64  `json:"tup_fetch"`
+	BlksHit int64  `json:"blks_hit"`
+	BlksRd  int64  `json:"blks_read"`
+}
+
+type PgConstraint struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+	Def  string `json:"def"`
+}
+
+// PgTableStats is how one table has been used. The counters are nil for a view.
+type PgTableStats struct {
+	Kind        string  `json:"kind"`
+	TableBytes  int64   `json:"table_bytes"`
+	IndexBytes  int64   `json:"index_bytes"`
+	TotalBytes  int64   `json:"total_bytes"`
+	SeqScan     *int64  `json:"seq_scan"`
+	SeqRead     *int64  `json:"seq_tup_read"`
+	IdxScan     *int64  `json:"idx_scan"`
+	IdxFetch    *int64  `json:"idx_tup_fetch"`
+	Inserts     *int64  `json:"inserts"`
+	Updates     *int64  `json:"updates"`
+	Deletes     *int64  `json:"deletes"`
+	Live        *int64  `json:"live"`
+	Dead        *int64  `json:"dead"`
+	HeapHit     *int64  `json:"heap_blks_hit"`
+	HeapRead    *int64  `json:"heap_blks_read"`
+	IdxHit      *int64  `json:"idx_blks_hit"`
+	IdxRead     *int64  `json:"idx_blks_read"`
+	LastVacuum  *string `json:"last_vacuum"`
+	LastAnalyze *string `json:"last_analyze"`
+}
+
+// PgMeta is what a table is made of and how it has been used.
+type PgMeta struct {
+	Columns     []PgColumn     `json:"columns"`
+	Indexes     []PgIndex      `json:"indexes"`
+	Constraints []PgConstraint `json:"constraints"`
+	Stats       PgTableStats   `json:"stats"`
 }
 
 type RedisKey struct {
@@ -88,6 +167,8 @@ type DataView struct {
 	Engine string `json:"engine"`
 
 	Tables  []TableInfo `json:"tables,omitempty"`
+	PgStats *PgStats    `json:"pg_stats,omitempty"`
+	Meta    *PgMeta     `json:"meta,omitempty"`
 	Table   string      `json:"table,omitempty"`
 	Columns []string    `json:"columns,omitempty"`
 	Rows    [][]*string `json:"rows,omitempty"`
@@ -176,13 +257,46 @@ func firstLines(s string, n int) string {
 
 // ---- Postgres
 
-const pgTables = `select coalesce(json_agg(t), '[]') from (
+const pgTables = `select coalesce(jsonb_agg(to_jsonb(t) order by t.schema, t.name), '[]') from (
   select n.nspname as schema, c.relname as name, greatest(c.reltuples, 0)::bigint as rows,
-         pg_total_relation_size(c.oid) as bytes
+         pg_total_relation_size(c.oid) as bytes,
+         (select count(*) from pg_index x where x.indrelid = c.oid) as indexes,
+         coalesce(st.seq_scan, 0) as seq_scan, coalesce(st.idx_scan, 0) as idx_scan, coalesce(st.n_dead_tup, 0) as dead
   from pg_class c join pg_namespace n on n.oid = c.relnamespace
+  left join pg_stat_all_tables st on st.relid = c.oid
   where c.relkind in ('r', 'p', 'm', 'v') and n.nspname not in ('pg_catalog', 'information_schema')
-    and n.nspname not like 'pg_toast%' and n.nspname not like 'pg_temp%'
-  order by 1, 2) t;`
+    and n.nspname not like 'pg_toast%' and n.nspname not like 'pg_temp%') t;
+select jsonb_build_object('version', version(), 'size', pg_database_size(current_database()),
+  'connections', (select count(*) from pg_stat_activity where datname = current_database()),
+  'max_connections', current_setting('max_connections')::int,
+  'commits', xact_commit, 'rollbacks', xact_rollback, 'blks_hit', blks_hit, 'blks_read', blks_read,
+  'deadlocks', deadlocks, 'temp_bytes', temp_bytes, 'since', stats_reset)
+  from pg_stat_database where datname = current_database();`
+
+// pgMeta is one line of JSON: the columns, indexes, constraints and statistics of the table %[1]s.%[2]s.
+const pgMeta = `select jsonb_build_object(
+ 'columns', (select coalesce(jsonb_agg(jsonb_build_object('name', a.attname, 'type', format_type(a.atttypid, a.atttypmod),
+     'nullable', not a.attnotnull, 'default', pg_get_expr(d.adbin, d.adrelid)) order by a.attnum), '[]')
+   from pg_attribute a left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
+   where a.attrelid = r.oid and a.attnum > 0 and not a.attisdropped),
+ 'indexes', (select coalesce(jsonb_agg(jsonb_build_object('name', i.relname, 'def', pg_get_indexdef(i.oid),
+     'unique', x.indisunique, 'primary', x.indisprimary, 'valid', x.indisvalid, 'bytes', pg_relation_size(i.oid),
+     'scans', coalesce(s.idx_scan, 0), 'tup_read', coalesce(s.idx_tup_read, 0), 'tup_fetch', coalesce(s.idx_tup_fetch, 0),
+     'blks_hit', coalesce(io.idx_blks_hit, 0), 'blks_read', coalesce(io.idx_blks_read, 0)) order by i.relname), '[]')
+   from pg_index x join pg_class i on i.oid = x.indexrelid
+   left join pg_stat_all_indexes s on s.indexrelid = i.oid left join pg_statio_all_indexes io on io.indexrelid = i.oid
+   where x.indrelid = r.oid),
+ 'constraints', (select coalesce(jsonb_agg(jsonb_build_object('name', conname, 'type', contype::text,
+     'def', pg_get_constraintdef(oid)) order by conname), '[]') from pg_constraint where conrelid = r.oid),
+ 'stats', (select jsonb_build_object('kind', r.relkind::text, 'table_bytes', pg_table_size(r.oid),
+     'index_bytes', pg_indexes_size(r.oid), 'total_bytes', pg_total_relation_size(r.oid),
+     'seq_scan', st.seq_scan, 'seq_tup_read', st.seq_tup_read, 'idx_scan', st.idx_scan, 'idx_tup_fetch', st.idx_tup_fetch,
+     'inserts', st.n_tup_ins, 'updates', st.n_tup_upd, 'deletes', st.n_tup_del, 'live', st.n_live_tup, 'dead', st.n_dead_tup,
+     'heap_blks_hit', io.heap_blks_hit, 'heap_blks_read', io.heap_blks_read,
+     'idx_blks_hit', io.idx_blks_hit, 'idx_blks_read', io.idx_blks_read,
+     'last_vacuum', coalesce(st.last_autovacuum, st.last_vacuum), 'last_analyze', coalesce(st.last_autoanalyze, st.last_analyze))
+   from (select 1) one left join pg_stat_all_tables st on st.relid = r.oid left join pg_statio_all_tables io on io.relid = r.oid))
+ from (select c.oid, c.relkind from pg_class c where c.oid = '"%[1]s"."%[2]s"'::regclass) r;`
 
 func splitTable(t string) (schema, name string, err error) {
 	schema, name, ok := strings.Cut(t, ".")
@@ -214,6 +328,7 @@ func postgresScript(app, attachment string, q BrowseQuery) (string, error) {
 		}
 		sql = fmt.Sprintf(`select json_agg(attname order by attnum) from pg_attribute
   where attrelid = '"%[1]s"."%[2]s"'::regclass and attnum > 0 and not attisdropped;
+`+pgMeta+`
 select row_to_json(t) from (select * from "%[1]s"."%[2]s" offset %[3]d limit %[4]d) t;`,
 			schema, name, q.Offset, clampLimit(q.Limit)+1)
 	}
@@ -228,8 +343,13 @@ func parsePostgres(out []byte, q BrowseQuery) (DataView, error) {
 	v := DataView{Engine: string(spec.EnginePostgres)}
 	text := strings.TrimSpace(string(out))
 	if q.Table == "" {
-		if err := json.Unmarshal([]byte(text), &v.Tables); err != nil {
+		first, rest, _ := strings.Cut(text, "\n")
+		if err := json.Unmarshal([]byte(first), &v.Tables); err != nil {
 			return DataView{}, fmt.Errorf("%w: %s", errBrowse, firstLines(text, 3))
+		}
+		var st PgStats
+		if json.Unmarshal([]byte(strings.TrimSpace(rest)), &st) == nil && st.Version != "" {
+			v.PgStats = &st
 		}
 		return v, nil
 	}
@@ -239,7 +359,15 @@ func parsePostgres(out []byte, q BrowseQuery) (DataView, error) {
 	}
 	limit := clampLimit(q.Limit)
 	v.Table, v.Offset, v.Limit = q.Table, max(q.Offset, 0), limit
-	for _, line := range lines[1:] {
+	if len(lines) < 2 {
+		return DataView{}, fmt.Errorf("%w: %s", errBrowse, firstLines(text, 3))
+	}
+	var meta PgMeta
+	if err := json.Unmarshal([]byte(lines[1]), &meta); err != nil {
+		return DataView{}, fmt.Errorf("%w: unreadable table details", errBrowse)
+	}
+	v.Meta = &meta
+	for _, line := range lines[2:] {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}

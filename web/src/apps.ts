@@ -277,6 +277,10 @@ export const useMetrics = (subject: string, range: MetricsRange) =>
 export const useBrowse = (appId: number, name: string, params: Record<string, string | number>) =>
   useQuery({ queryKey: ['browse', appId, name, params], queryFn: () => api.browse(appId, name, params), retry: false })
 
+/** Runs a statement in an app's Postgres. */
+export const useRunQuery = (appId: number, name: string) =>
+  useMutation({ mutationFn: (v: { sql: string; write: boolean }) => api.query(appId, name, v.sql, v.write) })
+
 /** The databases and caches that run inside the clusters. */
 export const useAttachments = () =>
   useQuery({ queryKey: ['attachments'], queryFn: api.attachments, refetchInterval: 15_000 })
