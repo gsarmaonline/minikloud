@@ -296,3 +296,26 @@ func TestResourcesAreChecked(t *testing.T) {
 		}
 	}
 }
+
+func TestAnEnvironmentChangesAResourcesInputs(t *testing.T) {
+	s := Spec{Name: "shop", Resources: map[string]Resource{
+		"db": {Kind: "postgres", Vars: map[string]string{"size": "small", "region": "eu-west-1"}},
+	}, Envs: map[string]Override{
+		"prod": {Resources: map[string]ResourceOverride{"db": {Vars: map[string]string{"size": "large"}}}},
+	}}
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	prod, dev := s.ForEnv("prod"), s.ForEnv("dev")
+	if v := prod.Resources["db"].Vars; v["size"] != "large" || v["region"] != "eu-west-1" {
+		t.Fatalf("prod: %v", v)
+	}
+	if dev.Resources["db"].Vars["size"] != "small" || s.Resources["db"].Vars["size"] != "small" {
+		t.Fatal("the app's own inputs changed")
+	}
+	s.Envs["prod"] = Override{Resources: map[string]ResourceOverride{"cache": {Vars: map[string]string{"Bad": "x"}}}}
+	err := s.Validate()
+	if err == nil || !strings.Contains(err.Error(), `resource "cache", which the app does not have`) || !strings.Contains(err.Error(), `variable "Bad"`) {
+		t.Fatalf("%v", err)
+	}
+}

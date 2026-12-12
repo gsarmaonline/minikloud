@@ -89,7 +89,7 @@ func TestMapCoversEveryKindAndProvider(t *testing.T) {
 		if c.Provider == "hetzner" && len(c.Modules) > 0 {
 			t.Errorf("hetzner has no modules yet, the map says %v", c)
 		}
-		if c.Kind == Postgres && c.Provider == "aws" && (len(c.Modules) != 1 || c.Tested != TestedNone) {
+		if c.Kind == Postgres && c.Provider == "aws" && (len(c.Modules) != 1 || c.Tested != TestedDouble) {
 			t.Errorf("aws postgres: %+v", c)
 		}
 	}

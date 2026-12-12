@@ -11,4 +11,4 @@ outputs:
   secret_key: {secret: true}
 features: {adopt: false, drift: true, export: true}
 data_bearing: true
-tested: none
+tested: double

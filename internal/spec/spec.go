@@ -658,5 +658,22 @@ func (s Spec) validateResources() Problems {
 			}
 		}
 	}
+	envs := make([]string, 0, len(s.Envs))
+	for env := range s.Envs {
+		envs = append(envs, env)
+	}
+	sort.Strings(envs)
+	for _, env := range envs {
+		for name, ro := range s.Envs[env].Resources {
+			if _, ok := s.Resources[name]; !ok {
+				problems = append(problems, fmt.Sprintf("environment %q changes resource %q, which the app does not have", env, name))
+			}
+			for k := range ro.Vars {
+				if !resourceVar.MatchString(k) {
+					problems = append(problems, fmt.Sprintf("environment %q has variable %q for resource %q", env, k, name))
+				}
+			}
+		}
+	}
 	return problems
 }

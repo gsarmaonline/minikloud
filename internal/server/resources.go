@@ -1,14 +1,18 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
 	"sync"
+	"time"
 
 	"minikloud/internal/resource"
 	"minikloud/internal/spec"
+	"minikloud/internal/store"
 )
 
 var (
@@ -27,17 +31,17 @@ func resources() (*resource.Registry, error) {
 // account must exist, and its provider must have a way to make the kind. It
 // runs when the spec is saved, so a kind that provider cannot make is refused
 // then and not when Terraform runs.
-func (s *Server) checkResources(ctx context.Context, sp spec.Spec) error {
+func (s *Server) checkResources(ctx context.Context, sp spec.Spec) (spec.Spec, error) {
 	if len(sp.Resources) == 0 {
-		return nil
+		return sp, nil
 	}
 	reg, err := resources()
 	if err != nil {
-		return err
+		return sp, err
 	}
 	accounts, err := s.store.ListCloudAccounts(ctx)
 	if err != nil {
-		return err
+		return sp, err
 	}
 	provider := map[string]string{}
 	for _, a := range accounts {
@@ -68,6 +72,17 @@ func (s *Server) checkResources(ctx context.Context, sp spec.Spec) error {
 			continue
 		}
 		if plan.Module == nil {
+			// Met in the cluster: the app gets an attachment, which is what
+			// the Databases of an app already are, and not a resource.
+			if sp.Attachments == nil {
+				sp.Attachments = map[string]spec.Attachment{}
+			}
+			sp.Attachments[n] = spec.Attachment{Engine: spec.Engine(r.Kind), Version: r.Vars["version"]}
+			delete(sp.Resources, n)
+			for env, o := range sp.Envs {
+				delete(o.Resources, n)
+				sp.Envs[env] = o
+			}
 			continue
 		}
 		for v := range r.Vars {
@@ -87,9 +102,12 @@ func (s *Server) checkResources(ctx context.Context, sp spec.Spec) error {
 		}
 	}
 	if len(problems) > 0 {
-		return problems
+		return sp, problems
 	}
-	return nil
+	if len(sp.Resources) == 0 {
+		sp.Resources = nil
+	}
+	return sp, nil
 }
 
 // capabilities answers what each provider can make besides servers, and how
@@ -107,4 +125,130 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request) {
 		"map":       reg.Map(providers),
 		"modules":   reg.Modules(),
 	})
+}
+
+type resourceView struct {
+	App         string     `json:"app"`
+	Name        string     `json:"name"`
+	Kind        string     `json:"kind"`
+	Module      string     `json:"module"`
+	Account     string     `json:"account"`
+	Status      string     `json:"status"`
+	Message     string     `json:"message,omitempty"`
+	State       string     `json:"state"`
+	StateLocked bool       `json:"state_locked,omitempty"`
+	DataBearing bool       `json:"data_bearing"`
+	Tested      string     `json:"tested"`
+	ObservedAt  *time.Time `json:"observed_at,omitempty"`
+}
+
+func (s *Server) resourceViews(ctx context.Context, recs []store.AppResource) []resourceView {
+	reg, _ := resources()
+	out := make([]resourceView, 0, len(recs))
+	for _, r := range recs {
+		v := resourceView{App: r.App, Name: r.Name, Kind: r.Kind, Module: r.Module, Account: r.Account,
+			Status: r.Status, Message: r.Message, State: r.State, Tested: "none"}
+		if reg != nil {
+			if m, ok := reg.Get(r.Module); ok {
+				v.DataBearing, v.Tested = m.DataBearing, string(m.Tested)
+			}
+		}
+		if !r.ObservedAt.IsZero() && r.ObservedAt.Unix() > 0 {
+			t := r.ObservedAt
+			v.ObservedAt = &t
+		}
+		if s.tfstate != nil {
+			if st, err := s.tfstate.Get(ctx, r.State); err == nil {
+				v.StateLocked = st.Locked()
+			}
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// listResources lists the cloud resources of every app, including the ones
+// kept after their app or spec entry went away.
+func (s *Server) listResources(w http.ResponseWriter, r *http.Request) {
+	recs, err := s.deploy.Resources(r.Context(), "")
+	if err != nil {
+		s.internalError(w, "list resources", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.resourceViews(r.Context(), recs))
+}
+
+func (s *Server) appResources(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	app, err := s.store.App(r.Context(), id)
+	if s.appErr(w, "app resources", err) {
+		return
+	}
+	recs, err := s.deploy.Resources(r.Context(), app.Name)
+	if err != nil {
+		s.internalError(w, "app resources", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.resourceViews(r.Context(), recs))
+}
+
+// checkAppResources compares the app's resources with the cloud now. It
+// reports drift and changes nothing.
+func (s *Server) checkAppResources(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	app, err := s.store.App(r.Context(), id)
+	if s.appErr(w, "check resources", err) {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Minute)
+	defer cancel()
+	if err := s.deploy.CheckResources(ctx, app); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	s.appResources(w, r)
+}
+
+// destroyResource destroys a resource and its data, when asked by its full
+// name, "app/resource".
+func (s *Server) destroyResource(w http.ResponseWriter, r *http.Request) {
+	app, name := r.PathValue("app"), r.PathValue("name")
+	if r.URL.Query().Get("confirm") != app+"/"+name {
+		writeError(w, http.StatusConflict, "destroying "+name+" deletes its data: confirm by sending confirm="+app+"/"+name)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Minute)
+	defer cancel()
+	var log bytes.Buffer
+	if err := s.deploy.DestroyResource(ctx, app, name, &log); err != nil {
+		var pre *store.Precondition
+		if errors.As(err, &pre) || errors.Is(err, store.ErrNotFound) {
+			s.appErr(w, "destroy resource", err)
+			return
+		}
+		s.logger.Warn("destroy resource", "app", app, "resource", name, "err", err)
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) exportResource(w http.ResponseWriter, r *http.Request) {
+	app, name := r.PathValue("app"), r.PathValue("name")
+	rec, err := s.store.AppResourceOf(r.Context(), app, name)
+	if s.appErr(w, "export resource", err) {
+		return
+	}
+	files, err := s.deploy.ExportResource(r.Context(), app, name, s.stateAddress(r, rec.State))
+	if err != nil {
+		s.internalError(w, "export resource", err)
+		return
+	}
+	s.writeZip(w, rec.State+"-terraform.zip", files)
 }

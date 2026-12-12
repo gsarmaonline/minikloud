@@ -95,6 +95,8 @@ func run(logger *slog.Logger) error {
 	provisioner := cloud.NewProvisioner(st, nm, box).WithTerraform(tf)
 	// Cloud servers are kept as they were asked for: retried when making them
 	// failed, and looked at now and then.
+	de.WithResources(provisioner.Resources())
+	go de.RunResourceChecks(ctx, time.Hour)
 	go provisioner.Run(ctx, time.Minute)
 
 	srv := &http.Server{

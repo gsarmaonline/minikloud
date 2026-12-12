@@ -1,9 +1,20 @@
+terraform {
+  required_providers {
+    aws    = { source = "hashicorp/aws", version = "~> 5.0" }
+    random = { source = "hashicorp/random", version = "~> 3.0" }
+  }
+}
+
 variable "name" { type = string }
 variable "region" { type = string }
 variable "size" { type = string }
 variable "storage_gb" {
   type    = number
   default = 20
+}
+variable "deletion_protection" {
+  type    = bool
+  default = true
 }
 variable "allowed_cidrs" {
   type    = list(string)
@@ -34,20 +45,20 @@ resource "random_password" "db" {
 }
 
 resource "aws_db_instance" "this" {
-  identifier              = var.name
-  engine                  = "postgres"
-  instance_class          = var.size
-  allocated_storage       = var.storage_gb
-  storage_type            = "gp3"
-  storage_encrypted       = true
-  db_name                 = "app"
-  username                = "app"
-  password                = random_password.db.result
-  vpc_security_group_ids  = [aws_security_group.db.id]
-  publicly_accessible     = true
-  backup_retention_period = 7
-  deletion_protection     = true
-  skip_final_snapshot     = false
+  identifier                = var.name
+  engine                    = "postgres"
+  instance_class            = var.size
+  allocated_storage         = var.storage_gb
+  storage_type              = "gp3"
+  storage_encrypted         = true
+  db_name                   = "app"
+  username                  = "app"
+  password                  = random_password.db.result
+  vpc_security_group_ids    = [aws_security_group.db.id]
+  publicly_accessible       = true
+  backup_retention_period   = 7
+  deletion_protection       = var.deletion_protection
+  skip_final_snapshot       = false
   final_snapshot_identifier = "${var.name}-final"
 }
 

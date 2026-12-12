@@ -199,7 +199,8 @@ func (s *Server) createApp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "spec: "+err.Error())
 		return
 	}
-	if err := s.checkResources(r.Context(), sp); err != nil {
+	sp, err = s.checkResources(r.Context(), sp)
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "spec: "+err.Error())
 		return
 	}
@@ -263,7 +264,8 @@ func (s *Server) updateAppSpec(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "spec: "+err.Error())
 		return
 	}
-	if err := s.checkResources(r.Context(), sp); err != nil {
+	sp, err = s.checkResources(r.Context(), sp)
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "spec: "+err.Error())
 		return
 	}
@@ -298,7 +300,16 @@ func (s *Server) deployApp(w http.ResponseWriter, r *http.Request) {
 	if !s.confirmed(w, r, app) {
 		return
 	}
-	job, err := s.deploy.Deploy(r.Context(), id)
+	// An empty body is an ordinary deploy.
+	var req struct {
+		AllowResourceChanges bool `json:"allow_resource_changes"`
+	}
+	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req)
+	ctx := r.Context()
+	if req.AllowResourceChanges {
+		ctx = deploy.AllowResourceChanges(ctx)
+	}
+	job, err := s.deploy.Deploy(ctx, id)
 	if s.appErr(w, "deploy app", err) {
 		return
 	}
@@ -350,7 +361,13 @@ func (s *Server) deleteApp(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Minute)
 	defer cancel()
-	if err := s.deploy.Remove(ctx, app); err != nil {
+	// Resources hold data, so destroying them is asked for by name.
+	destroy := r.URL.Query().Get("destroy_resources")
+	if destroy != "" && destroy != app.Name {
+		writeError(w, http.StatusBadRequest, "destroy_resources is the name of the app, "+app.Name)
+		return
+	}
+	if err := s.deploy.RemoveWith(ctx, app, destroy != ""); err != nil {
 		var pre *store.Precondition
 		if errors.As(err, &pre) || errors.Is(err, store.ErrNotFound) {
 			s.appErr(w, "delete app", err)

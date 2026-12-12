@@ -367,6 +367,66 @@ MK_E2E_TERRAFORM=1 go test ./internal/cloud -run 'Terraform'                    
 MK_E2E_TERRAFORM=1 MK_E2E_AWS_ENDPOINT=http://127.0.0.1:5599 go test ./internal/cloud -run TerraformAWS
 ```
 
+## Databases and cloud resources
+
+An app can ask a cloud account for things besides servers: a bucket, a managed Postgres or MySQL,
+a Redis, a DNS record. Each is a Terraform module carried in the binary
+(`internal/resource/modules/<provider>-<name>/`, a `module.yaml` and `.tf` files), and the
+**capability map** is built from those files, so it cannot disagree with what exists
+(`GET /api/cloud/capabilities`, and the Databases page).
+
+```yaml
+resources:
+  uploads:
+    kind: bucket              # postgres, mysql, redis, bucket or dns
+    account: aws-prod         # a cloud account minikloud has
+    vars: {region: eu-west-1, versioning: "true"}
+    expose:                   # app variable: module output
+      BUCKET: bucket
+      AWS_ACCESS_KEY_ID: access_key_id
+      AWS_SECRET_ACCESS_KEY: secret_key     # a secret output becomes a secret
+  db:
+    kind: postgres
+    account: aws-prod
+    vars: {region: eu-west-1, size: medium}   # small, medium or large, or the provider's own name
+    expose: {DATABASE_URL: url}
+envs:
+  dev:  {resources: {db: {vars: {size: small}}}}   # one environment's inputs
+```
+
+| | Hetzner | AWS |
+|---|---|---|
+| PostgreSQL | in the cluster | `aws/rds-postgres` (tested against moto) |
+| MySQL | not offered | `aws/rds-mysql` (not run yet) |
+| Redis | in the cluster | `aws/elasticache-redis` (not run yet) |
+| Object storage | not offered | `aws/s3-bucket` (tested against moto) |
+| DNS records | not offered | `aws/route53-record` (not run yet) |
+
+- **Checked when saved.** The account must exist, its provider must have a module for the kind, the
+  inputs must be the module's and the outputs ones it gives. `hetzner has no bucket; available at
+  aws/s3-bucket` is an error when the spec is saved, not when Terraform runs. `module:` names one
+  explicitly (`aws/rds-postgres` for an account at another provider).
+- **In the cluster.** Postgres and Redis at a provider with no offering are met by minikloud's own
+  in-cluster data services, so they are saved as an `attachment`, in the databases an app already has.
+- **Deploy order.** A deploy applies the resources first (a job, with the plan in its log), then
+  deploys the app with their outputs as variables. Outputs are not stored in the spec.
+- **State.** Each resource has a state `app-<app>-<resource>` in minikloud's state store: the same token,
+  lock, versions and `terraform` access as a cluster's. The Databases page and the app's page link
+  *Terraform files* (module, inputs without secrets, backend): `terraform plan` shows no changes.
+- **Data is not destroyed by accident.** A plan that would destroy or replace anything in a module
+  that holds data (`data_bearing`) stops the deploy, with the plan in the log, until it is deployed
+  again with *allow resource changes* (`{"allow_resource_changes": true}`). Taking a resource out of the
+  spec, or deleting the app, **keeps** it ("detached", listed on Databases). Destroying is asked for
+  by name: `DELETE /api/resources/{app}/{name}?confirm={app}/{name}`, or `?destroy_resources={app}`
+  when deleting the app. Databases keep a final snapshot, and deletion protection is lifted only to destroy.
+- **Drift.** Every hour (and on *Check now*, `POST /api/apps/{id}/resources/check`) each resource is
+  planned against the cloud. A difference is reported as `drifted`; nothing is changed.
+- **Network.** A managed database is opened to the public addresses of the cluster's nodes (`allowed_cidrs`).
+  It has a public endpoint, so it suits clusters that cannot reach the VPC.
+- **Not done:** the modules besides S3 and RDS Postgres have not been run, nothing has run against a
+  real provider, Hetzner has no module for any kind, and a cluster's nodes are only read when a deploy
+  applies the resource (the allowed addresses do not follow nodes added later until the next deploy).
+
 ## Environments
 
 Environments are names you choose (`dev`, `staging`, `prod`, `pr-123`) for the places an app runs.

@@ -201,8 +201,41 @@ func TestResourcesAreCheckedAgainstTheProvider(t *testing.T) {
 	}
 	// A database at Hetzner is met inside the cluster, and a bucket at AWS by its module.
 	ok := "  db:\n    kind: postgres\n    account: hz\n  up:\n    kind: bucket\n    account: aws-prod\n    vars: {region: eu-west-1}\n    expose: {BUCKET: bucket}\n"
-	if rec := create(ok); rec.Code != http.StatusCreated {
+	rec = create(ok)
+	if rec.Code != http.StatusCreated {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	// The one met in the cluster is an attachment now, which is where an app's
+	// databases already are; the other stays a resource.
+	var created struct {
+		ID   int64  `json:"id"`
+		Spec string `json:"spec"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &created)
+	if !strings.Contains(created.Spec, "attachments:") || !strings.Contains(created.Spec, "engine: postgres") || !strings.Contains(created.Spec, "resources:") || strings.Contains(created.Spec, "kind: postgres") {
+		t.Fatalf("spec:\n%s", created.Spec)
+	}
+	id := itoa(created.ID)
+
+	// Resources kept are listed, and destroying one or deleting the app with
+	// them is asked for by name.
+	st.SaveAppResource(ctx, store.AppResource{App: "shop", Name: "up", Kind: "bucket", Module: "aws/s3-bucket", Account: "aws-prod",
+		State: "app-shop-up", Status: store.ResourceDetached, Message: "kept"})
+	rec = do(h, "GET", "/api/resources", "", cookie)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"module":"aws/s3-bucket"`) || !strings.Contains(rec.Body.String(), `"data_bearing":true`) || !strings.Contains(rec.Body.String(), `"status":"detached"`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "GET", "/api/apps/"+id+"/resources", "", cookie); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"name":"up"`) {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "DELETE", "/api/resources/shop/up", "", cookie); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "confirm=shop/up") {
+		t.Fatalf("destroy without confirming: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "DELETE", "/api/apps/"+id+"?destroy_resources=nope", "", cookie); rec.Code != http.StatusBadRequest {
+		t.Fatalf("delete with the wrong name: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "GET", "/api/resources", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no login: %d", rec.Code)
 	}
 
 	rec = do(h, "GET", "/api/cloud/capabilities", "", cookie)

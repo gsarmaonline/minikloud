@@ -4,12 +4,13 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 
-import { useApp, useAppStatus, useDeleteApp, useDeployApp, useUpdateAppSpec } from '../apps'
+import { useApp, useAppStatus, useDeleteApp, useDeployApp, useResources, useUpdateAppSpec } from '../apps'
 import { AppStatusBadge } from '../components/apps/AppStatusBadge'
 import { confirmApp } from '../components/apps/confirm'
 import { AddToEnvironmentModal, PromoteModal } from '../components/apps/EnvironmentModals'
 import { BackupsCard } from '../components/apps/BackupsCard'
 import { PodsCard } from '../components/apps/PodsCard'
+import { ResourcesCard } from '../components/apps/ResourcesCard'
 import { PushDeployCard, ReleasesCard } from '../components/apps/ReleasesCard'
 import { WorkloadTable } from '../components/apps/WorkloadTable'
 import { JobLogModal } from '../components/clusters/JobLogModal'
@@ -25,6 +26,7 @@ export function AppDetailPage() {
   const update = useUpdateAppSpec(id)
   const deploy = useDeployApp(id)
   const remove = useDeleteApp()
+  const resources = useResources(id)
 
   // The user's edit, or null to show the server's copy.
   const [draft, setDraft] = useState<string | null>(null)
@@ -51,22 +53,39 @@ export function AppDetailPage() {
         </Text>
       ),
       label: 'Deploy',
-      onConfirm: (confirm) => deploy.mutate(confirm, { onSuccess: (job) => setJobId(job.id) }),
+      onConfirm: (confirm) => deploy.mutate({ confirm }, { onSuccess: (job) => setJobId(job.id) }),
     })
 
+  // Resources hold data, so deleting the app keeps them unless asked.
+  const owned = resources.data ?? []
+  const destroyToo = { current: false }
   const confirmDelete = () =>
     confirmApp(app, {
       title: `Delete ${app.name}?`,
       children: (
-        <Text size="sm">
-          {app.status === 'draft'
-            ? 'The app was never deployed, so only the spec is deleted.'
-            : `This deletes the namespace app-${app.name} on ${app.cluster_name}: the processes, and the data services with their volumes. The data cannot be recovered.`}
-        </Text>
+        <Stack gap="sm">
+          <Text size="sm">
+            {app.status === 'draft'
+              ? 'The app was never deployed, so only the spec is deleted.'
+              : `This deletes the namespace app-${app.name} on ${app.cluster_name}: the processes, and the data services with their volumes. The data cannot be recovered.`}
+          </Text>
+          {owned.length > 0 && (
+            <Checkbox
+              color="red"
+              label={`Also destroy its ${owned.length} cloud resource${owned.length === 1 ? '' : 's'} (${owned.map((r) => r.name).join(', ')}) and their data`}
+              description="Left unchecked, they are kept, and can be destroyed later from Databases."
+              onChange={(e) => (destroyToo.current = e.currentTarget.checked)}
+            />
+          )}
+        </Stack>
       ),
       label: 'Delete',
       color: 'red',
-      onConfirm: (confirm) => remove.mutate({ id: app.id, confirm }, { onSuccess: () => navigate('/apps') }),
+      onConfirm: (confirm) =>
+        remove.mutate(
+          { id: app.id, confirm, destroyResources: destroyToo.current ? app.name : undefined },
+          { onSuccess: () => navigate('/apps') },
+        ),
     })
 
   return (
@@ -176,6 +195,8 @@ export function AppDetailPage() {
           )}
         </Card>
       )}
+
+      <ResourcesCard app={app} onShowLog={setJobId} />
 
       {live && <PodsCard appId={id} />}
 

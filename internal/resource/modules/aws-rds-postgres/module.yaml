@@ -5,6 +5,7 @@ variables:
   region: {type: string, required: true}
   size: {type: size-class, default: small}
   storage_gb: {type: number, default: "20"}
+  deletion_protection: {type: bool, default: "true"}
   allowed_cidrs: {type: list, default: "[]"}
 outputs:
   host: {}
@@ -14,4 +15,4 @@ features: {adopt: false, drift: true, export: true}
 constraints: {single_region: true, needs: default-vpc}
 size_classes: {small: db.t4g.micro, medium: db.t4g.large, large: db.m6g.xlarge}
 data_bearing: true
-tested: none
+tested: double

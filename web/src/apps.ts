@@ -210,7 +210,8 @@ export function useUpdateAppSpec(id: number) {
 export function useDeployApp(id: number) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (confirm?: string) => api.deployApp(id, confirm),
+    mutationFn: ({ confirm, allowResourceChanges }: { confirm?: string; allowResourceChanges?: boolean } = {}) =>
+      api.deployApp(id, confirm, allowResourceChanges),
     onError: notifyError,
     onSettled: () => {
       qc.invalidateQueries({ queryKey: ['apps'] })
@@ -222,7 +223,8 @@ export function useDeployApp(id: number) {
 export function useDeleteApp() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ id, confirm }: { id: number; confirm?: string }) => api.deleteApp(id, confirm),
+    mutationFn: ({ id, confirm, destroyResources }: { id: number; confirm?: string; destroyResources?: string }) =>
+      api.deleteApp(id, confirm, destroyResources),
     onError: notifyError,
     onSuccess: (_, { id }) => {
       qc.removeQueries({ queryKey: ['apps', id] })
@@ -237,5 +239,27 @@ export function usePlatformHealth(clusterId: number, enabled: boolean) {
     queryFn: () => api.platformHealth(clusterId),
     enabled,
     refetchInterval: 15_000,
+  })
+}
+
+/** The cloud resources of an app, or of every app. */
+export const useResources = (appId?: number) =>
+  useQuery({ queryKey: ['resources', appId ?? 'all'], queryFn: () => api.resources(appId), refetchInterval: 15_000 })
+
+export function useCheckResources(appId: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.checkResources(appId),
+    onError: notifyError,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['resources'] }),
+  })
+}
+
+export function useDestroyResource() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ app, name }: { app: string; name: string }) => api.destroyResource(app, name),
+    onError: notifyError,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['resources'] }),
   })
 }

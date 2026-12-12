@@ -41,6 +41,8 @@ type Engine struct {
 	queued   map[int64]bool      // apps with a webhook deploy waiting for the running one
 	problems map[string]*problem // pod problems seen by the alert check
 	client   *http.Client
+	// resources makes the cloud resources of apps; nil when nothing can.
+	resources ResourceRunner
 }
 
 func NewEngine(st *store.Store, runner Runner, box *secrets.Box, logger *slog.Logger) *Engine {
@@ -252,7 +254,13 @@ func (e *Engine) deploy(ctx context.Context, appID int64, trigger string, overri
 	if err != nil {
 		return store.Job{}, err
 	}
+	allow := resourceChangesAllowed(ctx)
 	go e.runner.RunJob(job, deployTimeout, func(ctx context.Context, log io.Writer) error {
+		// Resources come first: the app's variables are their outputs.
+		var err error
+		if built, err = e.applyResources(ctx, app, built, allow, log); err != nil {
+			return err
+		}
 		if len(steps) > 0 {
 			pins := &imageScanner{out: log, images: map[string]string{}}
 			for _, step := range steps {
@@ -331,6 +339,13 @@ func (e *Engine) Status(ctx context.Context, app store.App) ([]kube.Workload, er
 // volume in it, and then from the store. If the cluster cannot be reached
 // the app stays.
 func (e *Engine) Remove(ctx context.Context, app store.App) error {
+	return e.RemoveWith(ctx, app, false)
+}
+
+// RemoveWith is Remove, and says what becomes of the app's cloud resources:
+// they are destroyed with their data when destroyResources is set, and
+// otherwise kept, as detached resources that can be destroyed later.
+func (e *Engine) RemoveWith(ctx context.Context, app store.App, destroyResources bool) error {
 	if app.Status == store.AppDeploying {
 		return &store.Precondition{Msg: "the app is being deployed; wait for that to finish"}
 	}
@@ -347,6 +362,29 @@ func (e *Engine) Remove(ctx context.Context, app store.App) error {
 		var log bytes.Buffer
 		if err := e.runner.RunOnServer(ctx, app.ClusterID, cleanupScript(app.Name, nil), &log); err != nil {
 			e.logger.Warn("clean registry of removed app", "app", app.Name, "err", err)
+		}
+	}
+	recs, err := e.store.AppResources(ctx, app.Name)
+	if err != nil {
+		return err
+	}
+	for _, rec := range recs {
+		if destroyResources {
+			if e.resources == nil {
+				return errors.New("minikloud has nothing to destroy resources with")
+			}
+			var log bytes.Buffer
+			if err := e.resources.Destroy(ctx, rec, e.clusterHosts(ctx, app.ClusterID), &log); err != nil {
+				return fmt.Errorf("destroy resource %s: %w", rec.Name, err)
+			}
+			if err := e.store.DeleteAppResource(ctx, app.Name, rec.Name); err != nil {
+				return err
+			}
+		} else if rec.Status != store.ResourceDetached {
+			rec.Status, rec.Message = store.ResourceDetached, "its app was deleted; kept, with its data"
+			if err := e.store.SaveAppResource(ctx, rec); err != nil {
+				return err
+			}
 		}
 	}
 	return e.store.DeleteApp(ctx, app.ID)

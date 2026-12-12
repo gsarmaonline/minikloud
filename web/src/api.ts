@@ -99,6 +99,22 @@ export type Capabilities = {
   modules: ResourceModule[]
 }
 
+/** A cloud resource an app asked for, or one that was kept when it stopped asking. */
+export type AppResource = {
+  app: string
+  name: string
+  kind: ResourceKind
+  module: string
+  account: string
+  status: 'applied' | 'drifted' | 'failed' | 'detached'
+  message?: string
+  state: string
+  state_locked?: boolean
+  data_bearing: boolean
+  tested: 'real' | 'double' | 'none'
+  observed_at?: string
+}
+
 export type CloudAccount = { id: number; name: string; provider: string; created_at: string }
 export type CloudOptions = {
   locations: { name: string; description: string }[]
@@ -485,7 +501,15 @@ export const api = {
   deleteEnvironment: (id: number) => request<void>('DELETE', `/api/environments/${id}`),
   addToEnvironment: (id: number, environment: string, clusterId?: number) =>
     request<App>('POST', `/api/apps/${id}/environments`, { environment, cluster_id: clusterId ?? 0 }),
-  deployApp: (id: number, confirm?: string) => request<Job>('POST', `/api/apps/${id}/deploy${ask(confirm)}`, {}),
+  deployApp: (id: number, confirm?: string, allowResourceChanges?: boolean) =>
+    request<Job>('POST', `/api/apps/${id}/deploy${ask(confirm)}`, allowResourceChanges ? { allow_resource_changes: true } : {}),
+  /** The resources of one app, or of every app when none is named. */
+  resources: (appId?: number) =>
+    request<AppResource[]>('GET', appId === undefined ? '/api/resources' : `/api/apps/${appId}/resources`),
+  checkResources: (appId: number) => request<AppResource[]>('POST', `/api/apps/${appId}/resources/check`, {}),
+  destroyResource: (app: string, name: string) =>
+    request<void>('DELETE', `/api/resources/${app}/${name}?confirm=${encodeURIComponent(`${app}/${name}`)}`),
+  resourceExportUrl: (app: string, name: string) => `/api/resources/${app}/${name}/terraform`,
   appStatus: (id: number) => request<AppWorkloads>('GET', `/api/apps/${id}/status`),
   releases: (id: number) => request<Release[]>('GET', `/api/apps/${id}/releases`),
   rollback: (id: number, release: number, confirm?: string) =>
@@ -503,5 +527,11 @@ export const api = {
     request<Job>('POST', `/api/apps/${id}/backups`, { attachment }),
   restoreBackup: (id: number, attachment: string, file: string, confirm?: string) =>
     request<Job>('POST', `/api/apps/${id}/backups/restore${ask(confirm)}`, { attachment, file }),
-  deleteApp: (id: number, confirm?: string) => request<void>('DELETE', `/api/apps/${id}${ask(confirm)}`),
+  /** destroyResources is the app's name, to destroy its cloud resources with it. */
+  deleteApp: (id: number, confirm?: string, destroyResources?: string) => {
+    const q = new URLSearchParams()
+    if (confirm) q.set('confirm', confirm)
+    if (destroyResources) q.set('destroy_resources', destroyResources)
+    return request<void>('DELETE', `/api/apps/${id}${q.size ? `?${q}` : ''}`)
+  },
 }

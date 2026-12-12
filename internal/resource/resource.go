@@ -335,3 +335,16 @@ func rank(t Tested) int {
 	}
 	return 0
 }
+
+// Value is an output of a module after it was applied.
+type Value struct {
+	Value  string
+	Secret bool
+}
+
+// Applied is what applying a resource came to.
+type Applied struct {
+	Module  string
+	Account string
+	Outputs map[string]Value
+}

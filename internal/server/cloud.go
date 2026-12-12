@@ -161,6 +161,11 @@ func (s *Server) exportTerraform(w http.ResponseWriter, r *http.Request) {
 	if s.nodeErr(w, "export terraform", err) {
 		return
 	}
+	s.writeZip(w, cloud.StateName(c.Name)+"-terraform.zip", files)
+}
+
+// writeZip sends files as a download.
+func (s *Server) writeZip(w http.ResponseWriter, name string, files map[string]string) {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	names := make([]string, 0, len(files))
@@ -183,7 +188,7 @@ func (s *Server) exportTerraform(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="`+cloud.StateName(c.Name)+`-terraform.zip"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
 	_, _ = w.Write(buf.Bytes())
 }
 

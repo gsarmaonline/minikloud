@@ -1,6 +1,8 @@
 import { Alert, Badge, Card, Group, Loader, Stack, Table, Text, Title, Tooltip } from '@mantine/core'
 
 import type { CapabilityCell, ResourceKind } from '../api'
+import { useResources } from '../apps'
+import { ResourcesList } from '../components/apps/ResourcesList'
 import { useCapabilities } from '../clusters'
 
 const KIND: Record<ResourceKind, string> = {
@@ -56,6 +58,7 @@ function Offer({ cell }: { cell: CapabilityCell }) {
  */
 export function DatabasesPage() {
   const { data, isLoading, error } = useCapabilities()
+  const resources = useResources()
   if (isLoading) return <Loader />
   if (error || !data) return <Alert color="red">Could not load what the providers offer.</Alert>
   const at = (k: ResourceKind, p: string) => data.map.find((c) => c.kind === k && c.provider === p)
@@ -93,6 +96,19 @@ export function DatabasesPage() {
             ))}
           </Table.Tbody>
         </Table>
+      </Card>
+      <Card withBorder padding={0}>
+        <Group p="md">
+          <Text fw={600}>Made for your apps</Text>
+        </Group>
+        {resources.data && resources.data.length > 0 ? (
+          <ResourcesList resources={resources.data} showApp />
+        ) : (
+          <Text size="sm" c="dimmed" px="md" pb="md">
+            Nothing yet. Resources appear here once an app that asks for one is deployed, and stay when the app goes
+            away, until you destroy them.
+          </Text>
+        )}
       </Card>
       <Text size="xs" c="dimmed">
         Add one to an app's spec under <code>resources:</code> with a <code>kind</code> and a cloud <code>account</code>.

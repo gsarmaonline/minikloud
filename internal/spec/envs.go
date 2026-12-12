@@ -12,6 +12,15 @@ type Override struct {
 	Config   map[string]string          `yaml:"config,omitempty"`
 	Secrets  map[string]string          `yaml:"secrets,omitempty"`
 	Services map[string]ServiceOverride `yaml:"services,omitempty"`
+	// Resources change the inputs of a resource in this environment, such as
+	// a smaller database in dev.
+	Resources map[string]ResourceOverride `yaml:"resources,omitempty"`
+}
+
+// ResourceOverride sets inputs of one resource in one environment. They
+// replace the resource's own inputs of the same name.
+type ResourceOverride struct {
+	Vars map[string]string `yaml:"vars,omitempty"`
 }
 
 // ServiceOverride changes one service in one environment.
@@ -39,6 +48,22 @@ func (s Spec) ForEnv(env string) Spec {
 		return out
 	}
 	out.Config, out.Secrets = mergeVars(s.Config, s.Secrets, o.Config, o.Secrets)
+	if len(s.Resources) > 0 {
+		out.Resources = make(map[string]Resource, len(s.Resources))
+		for name, r := range s.Resources {
+			if ro, ok := o.Resources[name]; ok && len(ro.Vars) > 0 {
+				vars := make(map[string]string, len(r.Vars)+len(ro.Vars))
+				for k, v := range r.Vars {
+					vars[k] = v
+				}
+				for k, v := range ro.Vars {
+					vars[k] = v
+				}
+				r.Vars = vars
+			}
+			out.Resources[name] = r
+		}
+	}
 	if len(s.Services) > 0 {
 		out.Services = make(map[string]Service, len(s.Services))
 		for name, svc := range s.Services {
