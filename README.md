@@ -477,6 +477,44 @@ Not done: auto-unseal with a cloud KMS (one unseal key and the root token are ke
 instead), a highly available OpenBao (it is one pod), backups of OpenBao's volume, AWS Secrets
 Manager, per-app access rules (every app can refer to every secret), and showing which apps use a secret.
 
+## Git sync
+
+Settings → Git sync keeps apps and cluster settings in a Git repository, in one of two modes. It is
+off until an admin turns it on, and it needs `git` on the minikloud host and an `http(s)` repository
+URL. A token (GitHub: a fine-grained token with *Contents: read and write*; read-only is enough for
+sync) is kept sealed. The repository holds one directory per cluster:
+
+```
+clusters/<cluster>/cluster.yaml        add-ons and TLS (acme email) of the cluster, or its issuer
+clusters/<cluster>/apps/<app>.yaml     an app: the public form of its spec
+```
+
+- **Export (backup).** minikloud commits its configuration to the branch, one commit per change,
+  every two minutes and on *Export now*. It replaces what is under `clusters/`; edits made in the
+  repository are overwritten. Use it to back up, to see history, and to start a repository for sync.
+- **Sync (the repository is the source).** What is committed is applied: on a push webhook
+  (`/api/git-sync/hook/<secret>`, shown in Settings; push events, JSON, signature checked when the host
+  sends one) and every two minutes otherwise. The whole tree is read and checked first, and if any file
+  is wrong (does not parse, names the wrong app, an unknown cluster or add-on, a bad spec) nothing is
+  applied and the report says which. Then each app is created or updated and deployed, and cluster
+  settings are saved. **Preview** shows the same plan with a diff and changes nothing.
+  Settings that the platform applies (add-ons, TLS) are saved, not applied: apply the platform on the
+  cluster page, as for a change made by hand.
+- **Secrets are never written.** The files hold the public form of a spec: secret names, no values. In
+  sync mode an empty value keeps the stored one, and a new app should use `secret://` references.
+- **One place to change an app.** While sync is on, an app the repository declares is changed there:
+  editing or deleting it in minikloud is refused, and its page says which file. An app the repository
+  does not have is left as it is and shown as *not in repo*; nothing is ever deleted by sync. Turning
+  sync off gives the apps back.
+- **When a deploy cannot start** (the cluster's platform is not applied, a platform change is
+  running), the app is saved and deployed on a later run.
+
+Not done: creating a cluster from the repository (it needs credentials, so clusters are made in
+minikloud and the repository only names them), apps that are deployments in an environment (they are
+listed as skipped), moving an app between clusters, deleting apps by removing their file, cloud
+resources and Terraform state, committing the changes made in minikloud back to the repository, and
+signing the commits minikloud makes.
+
 ## Environments
 
 Environments are names you choose (`dev`, `staging`, `prod`, `pr-123`) for the places an app runs.

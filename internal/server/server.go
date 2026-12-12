@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"minikloud/internal/cloud"
 	"minikloud/internal/config"
 	"minikloud/internal/deploy"
+	"minikloud/internal/gitsync"
 	"minikloud/internal/nodes"
 	"minikloud/internal/platform"
 	"minikloud/internal/secrets"
@@ -36,12 +38,21 @@ type Server struct {
 	tfstate     *tfstate.Service
 	portals     portals
 	secretstore *secretstore.Service
+	gitsync     *gitsync.Service
 }
 
 // New returns the HTTP handler: JSON API under /api/, and the SPA for
 // everything else.
-func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Engine, de *deploy.Engine, box *secrets.Box, cl *cloud.Provisioner, dist, site fs.FS, logger *slog.Logger) http.Handler {
+func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Engine, de *deploy.Engine, box *secrets.Box, cl *cloud.Provisioner, dist, site fs.FS, logger *slog.Logger, opts ...Option) http.Handler {
 	s := &Server{cfg: cfg, store: st, nodes: nm, platform: pe, deploy: de, box: box, cloud: cl, logger: logger, tfstate: tfstate.New(st, box), secretstore: secretstore.New(st, box).WithCluster(nm)}
+
+	for _, o := range opts {
+		o(s)
+	}
+	if s.gitsync == nil {
+		s.gitsync = gitsync.New(st, de, pe, box, filepath.Join(cfg.DataDir, "gitsync"), nil, logger)
+	}
+	s.gitsync.WithCheck(s.checkResources)
 
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/health", health)
@@ -61,6 +72,13 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("PUT /api/nodes/{id}/auth", s.requireAuth(s.setNodeAuth))
 	api.HandleFunc("POST /api/nodes/{id}/k3s/install", s.requireAuth(s.installK3s))
 	api.HandleFunc("POST /api/nodes/{id}/k3s/uninstall", s.requireAuth(s.uninstallK3s))
+
+	api.HandleFunc("GET /api/git-sync", s.requireAuth(s.getGitSync))
+	api.HandleFunc("PUT /api/git-sync", s.requireAuth(s.setGitSync))
+	api.HandleFunc("POST /api/git-sync/export", s.requireAuth(s.gitSyncExport))
+	api.HandleFunc("POST /api/git-sync/plan", s.requireAuth(s.gitSyncPlan))
+	api.HandleFunc("POST /api/git-sync/apply", s.requireAuth(s.gitSyncApply))
+	api.HandleFunc("POST /api/git-sync/rotate-hook", s.requireAuth(s.rotateGitSyncHook))
 
 	api.HandleFunc("GET /api/secret-store", s.requireAuth(s.getSecretStore))
 	api.HandleFunc("PUT /api/secret-store", s.requireAuth(s.setSecretStore))
@@ -147,6 +165,7 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	// A Git host calls this on a push. It is not behind the JSON rule, because
 	// hosts differ in the content type they send.
 	mux.HandleFunc("POST /api/hooks/{id}/{token}", s.hook)
+	mux.HandleFunc("POST /api/git-sync/hook/{token}", s.gitSyncHook)
 	// Terraform's "http" backend: guarded by the token of a state, not by a
 	// session, and Terraform's methods are not all POST.
 	mux.HandleFunc("GET /api/tfstate/{name}", s.stateAuth(s.stateGet))

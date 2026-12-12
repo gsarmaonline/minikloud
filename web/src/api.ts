@@ -115,6 +115,40 @@ export type AppResource = {
   observed_at?: string
 }
 
+export type GitSyncMode = 'off' | 'export' | 'sync'
+export type GitSyncItem = {
+  kind: 'app' | 'cluster'
+  cluster: string
+  name?: string
+  path?: string
+  action: 'create' | 'update' | 'unchanged' | 'deploy' | 'orphan' | 'invalid'
+  diff?: string
+  error?: string
+  note?: string
+  applied?: boolean
+  job_id?: number
+}
+export type GitSyncReport = {
+  mode: GitSyncMode
+  commit?: string
+  changed?: boolean
+  items: GitSyncItem[]
+  skipped?: string[]
+  error?: string
+}
+export type GitSync = {
+  repo: string
+  branch: string
+  mode: GitSyncMode
+  has_token: boolean
+  hook_path: string
+  hook_secret: string
+  last_commit?: string
+  last_run?: string
+  last_error?: string
+  report?: GitSyncReport
+}
+
 export type SecretStore = {
   kind: 'builtin' | 'openbao' | 'openbao-cluster'
   cluster_id?: number
@@ -303,6 +337,8 @@ export type App = {
   /** Why the app cannot be deployed yet. */
   problem?: string
   last_job_id?: number | null
+  /** The file in the Git sync repository that declares the app: it is changed there. */
+  managed_by?: string
 }
 
 /** One service a promotion would change. */
@@ -469,6 +505,13 @@ export const api = {
 
   clusters: () => request<Cluster[]>('GET', '/api/clusters'),
   cluster: (id: number) => request<ClusterDetail>('GET', `/api/clusters/${id}`),
+  gitSync: () => request<GitSync>('GET', '/api/git-sync'),
+  setGitSync: (input: { repo: string; branch: string; mode: GitSyncMode; token?: string }) =>
+    request<GitSync>('PUT', '/api/git-sync', input),
+  gitSyncExport: () => request<GitSyncReport>('POST', '/api/git-sync/export', {}),
+  gitSyncPlan: () => request<GitSyncReport>('POST', '/api/git-sync/plan', {}),
+  gitSyncApply: () => request<GitSyncReport>('POST', '/api/git-sync/apply', {}),
+  rotateGitSyncHook: () => request<GitSync>('POST', '/api/git-sync/rotate-hook', {}),
   secretStore: () => request<SecretStore>('GET', '/api/secret-store'),
   openbao: () => request<OpenBaoCluster[]>('GET', '/api/openbao'),
   setSecretStore: (input: { kind: string; address?: string; mount?: string; token?: string; cluster_id?: number }) =>

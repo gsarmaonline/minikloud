@@ -149,12 +149,19 @@ export function AppDetailPage() {
             leftSection={<IconTrash size={16} />}
             onClick={confirmDelete}
             loading={remove.isPending}
-            disabled={deploying}
+            disabled={deploying || !!app.managed_by}
           >
             Delete
           </Button>
         </Group>
       </Group>
+
+      {app.managed_by && (
+        <Alert color="blue" variant="light" title="Managed by Git sync">
+          This app is declared in <code>{app.managed_by}</code>. Change it in the repository and minikloud applies it;
+          editing or deleting it here is refused. Turn Git sync off in Settings to manage it here again.
+        </Alert>
+      )}
 
       {app.urls && app.urls.length > 0 && (
         <Group gap="md">
@@ -227,6 +234,7 @@ export function AppDetailPage() {
             value={spec}
             onChange={(e) => setDraft(e.currentTarget.value)}
             disabled={deploying}
+            readOnly={!!app.managed_by}
           />
           {app.environment && (
             <Text size="xs" c="dimmed">
@@ -245,7 +253,7 @@ export function AppDetailPage() {
             <Button variant="default" disabled={!dirty} onClick={() => setDraft(null)}>
               Discard
             </Button>
-            <Button disabled={!dirty || deploying} loading={update.isPending} onClick={() => update.mutate({ spec, all }, { onSuccess: () => setDraft(null) })}>
+            <Button disabled={!dirty || deploying || !!app.managed_by} loading={update.isPending} onClick={() => update.mutate({ spec, all }, { onSuccess: () => setDraft(null) })}>
               Save spec
             </Button>
           </Group>

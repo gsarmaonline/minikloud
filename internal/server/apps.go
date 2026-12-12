@@ -94,6 +94,9 @@ type appView struct {
 	// Spec is the spec without secret values or passwords. Sending it back
 	// keeps the stored values.
 	Spec string `json:"spec,omitempty"`
+	// ManagedBy is the file in the sync repository that declares the app, while
+	// Git sync applies it. Changes are made there.
+	ManagedBy string `json:"managed_by,omitempty"`
 	// URLs are the addresses the app's domains serve.
 	URLs []string `json:"urls"`
 	// Problem says why the app cannot be deployed yet.
@@ -125,6 +128,7 @@ func (s *Server) appView(ctx context.Context, a store.App, detail bool) (appView
 		return appView{}, err
 	}
 	v.Spec = string(text)
+	v.ManagedBy, _ = s.gitsync.Managed(ctx, a.Name)
 	opts := deploy.OptionsFor(c)
 	tls := opts.TLS
 	v.URLs = []string{}
@@ -256,6 +260,9 @@ func (s *Server) updateAppSpec(w http.ResponseWriter, r *http.Request) {
 	if s.appErr(w, "update app", err) {
 		return
 	}
+	if s.managedByGit(w, r, app) {
+		return
+	}
 	if app.Status == store.AppDeploying {
 		writeError(w, http.StatusConflict, "the app is being deployed; wait for that to finish")
 		return
@@ -357,7 +364,7 @@ func (s *Server) deleteApp(w http.ResponseWriter, r *http.Request) {
 	if s.appErr(w, "delete app", err) {
 		return
 	}
-	if !s.confirmed(w, r, app) {
+	if s.managedByGit(w, r, app) || !s.confirmed(w, r, app) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Minute)

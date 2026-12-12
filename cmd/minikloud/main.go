@@ -16,6 +16,7 @@ import (
 	"minikloud/internal/cloud"
 	"minikloud/internal/config"
 	"minikloud/internal/deploy"
+	"minikloud/internal/gitsync"
 	"minikloud/internal/nodes"
 	"minikloud/internal/platform"
 	"minikloud/internal/secrets"
@@ -103,9 +104,13 @@ func run(logger *slog.Logger) error {
 	go de.RunResourceChecks(ctx, time.Hour)
 	go provisioner.Run(ctx, time.Minute)
 
+	pe := platform.NewEngine(st, runner, logger)
+	gs := gitsync.New(st, de, pe, box, filepath.Join(cfg.DataDir, "gitsync"), nil, logger)
+	go gs.Run(ctx, 2*time.Minute)
+
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           server.New(cfg, st, nm, platform.NewEngine(st, runner, logger), de, box, provisioner, web.Dist(), site.FS, logger),
+		Handler:           server.New(cfg, st, nm, pe, de, box, provisioner, web.Dist(), site.FS, logger, server.WithGitSync(gs)),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ln, err := net.Listen("tcp", cfg.Addr)

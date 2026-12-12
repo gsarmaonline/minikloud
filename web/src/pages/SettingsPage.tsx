@@ -3,6 +3,7 @@ import { useDisclosure } from '@mantine/hooks'
 import { IconPlus, IconTrash } from '@tabler/icons-react'
 import { Link } from 'react-router'
 
+import { GitSyncCard } from '../components/GitSyncCard'
 import { AddAccount } from '../components/clusters/CloudServersModal'
 import { useCloudAccounts, useDeleteCloudAccount } from '../clusters'
 import { formatRelative } from '../format'
@@ -93,7 +94,7 @@ export function SettingsPage() {
       <div>
         <Title order={2}>Settings</Title>
         <Text c="dimmed">
-          Where minikloud gets its credentials. What a provider offers is on the{' '}
+          Where minikloud gets its credentials, and where its configuration is kept. What a provider offers is on the{' '}
           <Text component={Link} to="/databases" inherit c="blue">
             Databases page
           </Text>
@@ -101,6 +102,7 @@ export function SettingsPage() {
         </Text>
       </div>
       <CloudAccounts />
+      <GitSyncCard />
     </Stack>
   )
 }
