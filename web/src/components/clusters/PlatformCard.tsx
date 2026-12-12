@@ -540,7 +540,7 @@ export function PlatformCard({
                   <Table.Td>
                     <Group gap="xs" wrap="nowrap">
                       {c.installed ? (
-                        <Text size="sm" fw={500} component={Link} to={`/platform/${clusterId}/${c.name}`} c="inherit">
+                        <Text size="sm" fw={500} component={Link} to={`/clusters/${clusterId}/platform/${c.name}`} c="inherit">
                           {c.title}
                         </Text>
                       ) : (

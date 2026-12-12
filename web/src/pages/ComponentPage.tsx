@@ -18,8 +18,8 @@ export function ComponentPage() {
 
   return (
     <Stack>
-      <Button component={Link} to="/platform" variant="subtle" size="compact-sm" leftSection={<IconArrowLeft size={14} />} w="fit-content">
-        Platform
+      <Button component={Link} to={`/clusters/${clusterId}?tab=platform`} variant="subtle" size="compact-sm" leftSection={<IconArrowLeft size={14} />} w="fit-content">
+        Cluster platform
       </Button>
 
       {c.isPending && <Loader />}

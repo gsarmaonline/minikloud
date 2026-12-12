@@ -1,4 +1,4 @@
-import { createBrowserRouter, Navigate, RouterProvider } from 'react-router'
+import { createBrowserRouter, Navigate, RouterProvider, useParams } from 'react-router'
 
 import { DashboardLayout } from './components/DashboardLayout'
 import { RequireAuth } from './components/RequireAuth'
@@ -20,8 +20,10 @@ const router = createBrowserRouter([
       { path: 'nodes', lazy: async () => ({ Component: (await import('./pages/NodesPage')).NodesPage }) },
       { path: 'clusters', lazy: async () => ({ Component: (await import('./pages/ClustersPage')).ClustersPage }) },
       { path: 'clusters/:id', lazy: async () => ({ Component: (await import('./pages/ClusterDetailPage')).ClusterDetailPage }) },
-      { path: 'platform', lazy: async () => ({ Component: (await import('./pages/PlatformPage')).PlatformPage }) },
-      { path: 'platform/:clusterId/:name', lazy: async () => ({ Component: (await import('./pages/ComponentPage')).ComponentPage }) },
+      { path: 'clusters/:clusterId/platform/:name', lazy: async () => ({ Component: (await import('./pages/ComponentPage')).ComponentPage }) },
+      // The platform belongs to a cluster; these old addresses lead to it.
+      { path: 'platform', element: <Navigate to="/clusters" replace /> },
+      { path: 'platform/:clusterId/:name', element: <OldComponentLink /> },
       { path: 'apps', lazy: async () => ({ Component: (await import('./pages/AppsPage')).AppsPage }) },
       { path: 'apps/import', lazy: async () => ({ Component: (await import('./pages/ImportAppPage')).ImportAppPage }) },
       { path: 'apps/:id', lazy: async () => ({ Component: (await import('./pages/AppDetailPage')).AppDetailPage }) },
@@ -34,6 +36,12 @@ const router = createBrowserRouter([
   { path: 'databases', element: <Navigate to="/storage" replace /> },
   { path: '*', element: <Navigate to="/" replace /> },
 ])
+
+/** /platform/3/argo-cd is now /clusters/3/platform/argo-cd. */
+function OldComponentLink() {
+  const { clusterId, name } = useParams()
+  return <Navigate to={`/clusters/${clusterId}/platform/${name}`} replace />
+}
 
 export default function App() {
   return <RouterProvider router={router} />
