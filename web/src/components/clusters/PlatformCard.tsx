@@ -17,7 +17,8 @@ import {
 } from '@mantine/core'
 import { modals } from '@mantine/modals'
 import { notifications } from '@mantine/notifications'
-import { IconFileText, IconRefresh } from '@tabler/icons-react'
+import { IconExternalLink, IconFileText, IconRefresh } from '@tabler/icons-react'
+import { Link } from 'react-router'
 
 import type { Platform, PlatformComponent } from '../../api'
 import { useState } from 'react'
@@ -537,9 +538,30 @@ export function PlatformCard({
               return (
                 <Table.Tr key={c.name}>
                   <Table.Td>
-                    <Text size="sm" fw={500}>
-                      {c.title}
-                    </Text>
+                    <Group gap="xs" wrap="nowrap">
+                      {c.installed ? (
+                        <Text size="sm" fw={500} component={Link} to={`/platform/${clusterId}/${c.name}`} c="inherit">
+                          {c.title}
+                        </Text>
+                      ) : (
+                        <Text size="sm" fw={500}>
+                          {c.title}
+                        </Text>
+                      )}
+                      {c.installed && c.portal && (
+                        <Button
+                          component="a"
+                          href={`/portal/${clusterId}/${c.name}/`}
+                          target="_blank"
+                          rel="noopener"
+                          size="compact-xs"
+                          variant="light"
+                          rightSection={<IconExternalLink size={12} />}
+                        >
+                          Open
+                        </Button>
+                      )}
+                    </Group>
                     <Text size="xs" c="dimmed">
                       {c.description}
                     </Text>
