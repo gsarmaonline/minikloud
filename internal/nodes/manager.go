@@ -34,10 +34,14 @@ type Manager struct {
 	signer  ssh.Signer
 	box     *secrets.Box
 	logger  *slog.Logger
+
+	// last is the previous reading of each node, which a rate needs.
+	mu   sync.Mutex
+	last map[int64]usage
 }
 
 func NewManager(st *store.Store, signer ssh.Signer, box *secrets.Box, logger *slog.Logger) *Manager {
-	return &Manager{store: st, signer: signer, box: box, logger: logger}
+	return &Manager{store: st, signer: signer, box: box, logger: logger, last: map[int64]usage{}}
 }
 
 // PublicKey is the authorized_keys line to install on every node.
@@ -54,7 +58,7 @@ func (m *Manager) Check(ctx context.Context, id int64) (store.Node, error) {
 	}
 
 	result := store.NodeCheck{CheckedAt: time.Now()}
-	facts, hostKey, err := m.probe(ctx, node)
+	facts, use, hostKey, err := m.probe(ctx, node)
 	if err != nil {
 		result.Status = store.NodeOffline
 		result.LastError = err.Error()
@@ -62,6 +66,7 @@ func (m *Manager) Check(ctx context.Context, id int64) (store.Node, error) {
 		result.Status = store.NodeOnline
 		result.Facts = &facts
 		result.HostKey = hostKey
+		m.record(ctx, node.ID, facts, use)
 	}
 	if err := m.store.RecordNodeCheck(ctx, id, result); err != nil {
 		return store.Node{}, err
@@ -102,6 +107,9 @@ func (m *Manager) Run(ctx context.Context, interval time.Duration) {
 			return
 		case <-t.C:
 			m.CheckAll(ctx)
+			if err := m.store.PruneMetrics(ctx, time.Now().Add(-store.MetricsKeep)); err != nil {
+				m.logger.Error("prune metrics", "err", err)
+			}
 		}
 	}
 }
@@ -133,18 +141,18 @@ grep -qxF %[1]s "$HOME/.ssh/authorized_keys" || echo %[1]s >> "$HOME/.ssh/author
 	return err
 }
 
-func (m *Manager) probe(ctx context.Context, node store.Node) (store.NodeFacts, string, error) {
+func (m *Manager) probe(ctx context.Context, node store.Node) (store.NodeFacts, usage, string, error) {
 	client, hostKey, err := m.connect(ctx, node)
 	if err != nil {
-		return store.NodeFacts{}, "", err
+		return store.NodeFacts{}, usage{}, "", err
 	}
 	defer client.Close()
 
 	out, err := run(ctx, client, factsScript)
 	if err != nil {
-		return store.NodeFacts{}, "", err
+		return store.NodeFacts{}, usage{}, "", err
 	}
-	return parseFacts(out), hostKey, nil
+	return parseFacts(out), parseUsage(out), hostKey, nil
 }
 
 // dial opens an SSH connection, enforcing trust-on-first-use for the host
@@ -270,6 +278,10 @@ echo "arch=$(uname -m)"
 echo "cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null)"
 echo "memory_mb=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo 2>/dev/null)"
 echo "uptime_s=$(cut -d. -f1 /proc/uptime 2>/dev/null)"
+echo "cpu_jiffies=$(awk '/^cpu /{t=0; for(i=2;i<=NF;i++) t+=$i; print t-$5-$6, t}' /proc/stat 2>/dev/null)"
+echo "mem_avail_kb=$(awk '/^MemAvailable:/{print $2}' /proc/meminfo 2>/dev/null)"
+echo "net_bytes=$(awk -F'[: ]+' 'NR>2 && $2 !~ /^(lo|flannel|cni|veth|docker|cali|br-)/ {rx+=$3; tx+=$11} END{print rx+0, tx+0}' /proc/net/dev 2>/dev/null)"
+echo "load1=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)"
 disk=$( (df -Pm /var/lib 2>/dev/null || df -Pm / 2>/dev/null) | awk 'NR==2{print $2, $4}')
 echo "disk_total_mb=${disk%% *}"
 echo "disk_free_mb=${disk##* }"

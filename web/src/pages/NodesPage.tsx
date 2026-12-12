@@ -25,13 +25,12 @@ import {
   IconTrash,
 } from '@tabler/icons-react'
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 
 import type { Node } from '../api'
 import { K3sBadge } from '../components/clusters/K3sBadge'
 import { AddNodeModal } from '../components/nodes/AddNodeModal'
 import { EditAccessModal } from '../components/nodes/EditAccessModal'
-import { NodeDrawer } from '../components/nodes/NodeDrawer'
 import { NodeStatusBadge } from '../components/nodes/NodeStatusBadge'
 import { SSHKeyInstructions } from '../components/nodes/SSHKeyInstructions'
 import { useClusters } from '../clusters'
@@ -145,10 +144,9 @@ export function NodesPage() {
   const { data: nodes, isPending, isError, error } = useNodes()
   const { data: clusters } = useClusters()
   const clusterName = (id: number | null) => clusters?.find((c) => c.id === id)?.name
+  const navigate = useNavigate()
   const [addOpened, add] = useDisclosure()
-  const [selectedId, setSelectedId] = useState<number | null>(null)
   const [editing, setEditing] = useState<Node | null>(null)
-  const selected = nodes?.find((n) => n.id === selectedId) ?? null
 
   return (
     <Stack>
@@ -190,7 +188,7 @@ export function NodesPage() {
               </Table.Thead>
               <Table.Tbody>
                 {nodes.map((n) => (
-                  <Table.Tr key={n.id} onClick={() => setSelectedId(n.id)} style={{ cursor: 'pointer' }}>
+                  <Table.Tr key={n.id} onClick={() => navigate(`/nodes/${n.id}`)} style={{ cursor: 'pointer' }}>
                     <Table.Td fw={500}>
                       <Group gap={6} wrap="nowrap">
                         {n.name}
@@ -244,7 +242,6 @@ export function NodesPage() {
 
       <AddNodeModal opened={addOpened} onClose={add.close} />
       <EditAccessModal node={editing} onClose={() => setEditing(null)} />
-      <NodeDrawer node={selected} onClose={() => setSelectedId(null)} />
     </Stack>
   )
 }

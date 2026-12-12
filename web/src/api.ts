@@ -99,6 +99,15 @@ export type Capabilities = {
   modules: ResourceModule[]
 }
 
+/** What was measured: one series per measure, and per node for a cluster. */
+export type Metrics = {
+  from: number
+  to: number
+  step: number
+  series: { metric: string; label?: string; points: { t: number; v: number }[] }[]
+}
+export type MetricsRange = '1h' | '6h' | '24h' | '7d' | '14d'
+
 /** What a data service holds, in the shape of its engine. */
 export type DataView = {
   engine: 'postgres' | 'redis' | 's3'
@@ -533,6 +542,8 @@ export const api = {
 
   sshKey: () => request<SSHKey>('GET', '/api/ssh-key'),
   nodes: () => request<Node[]>('GET', '/api/nodes'),
+  metrics: (subject: string, range: MetricsRange) =>
+    request<Metrics>('GET', `/api/metrics?subject=${encodeURIComponent(subject)}&range=${range}`),
   createNode: (n: NewNode) => request<Node>('POST', '/api/nodes', n),
   deleteNode: (id: number) => request<void>('DELETE', `/api/nodes/${id}`),
   checkNode: (id: number) => request<Node>('POST', `/api/nodes/${id}/check`, {}),

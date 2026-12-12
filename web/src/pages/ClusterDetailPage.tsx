@@ -208,7 +208,11 @@ function NodeRow({
 
   return (
     <Table.Tr>
-      <Table.Td fw={500}>{node.name}</Table.Td>
+      <Table.Td>
+        <Text component={Link} to={`/nodes/${node.id}`} fw={500} size="sm" c="inherit">
+          {node.name}
+        </Text>
+      </Table.Td>
       <Table.Td>
         <Text size="sm" ff="monospace">
           {node.host}

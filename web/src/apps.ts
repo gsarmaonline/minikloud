@@ -1,7 +1,7 @@
 import { notifications } from '@mantine/notifications'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { api, type ImportRequest } from './api'
+import { api, type ImportRequest, type MetricsRange } from './api'
 
 function notifyError(err: Error) {
   notifications.show({ color: 'red', title: 'Request failed', message: err.message })
@@ -254,6 +254,10 @@ export function usePlatformHealth(clusterId: number, enabled: boolean) {
 /** The cloud resources of an app, or of every app. */
 export const useResources = (appId?: number) =>
   useQuery({ queryKey: ['resources', appId ?? 'all'], queryFn: () => api.resources(appId), refetchInterval: 15_000 })
+
+/** What was measured for a node, cluster, app or data service. */
+export const useMetrics = (subject: string, range: MetricsRange) =>
+  useQuery({ queryKey: ['metrics', subject, range], queryFn: () => api.metrics(subject, range), refetchInterval: 60_000 })
 
 /** What a database, cache or bucket of an app holds. */
 export const useBrowse = (appId: number, name: string, params: Record<string, string | number>) =>
