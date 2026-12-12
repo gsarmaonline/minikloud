@@ -8,6 +8,7 @@ import { useApp, useAppStatus, useDeleteApp, useDeployApp, useResources, useUpda
 import { AppStatusBadge } from '../components/apps/AppStatusBadge'
 import { confirmApp } from '../components/apps/confirm'
 import { AddToEnvironmentModal, PromoteModal } from '../components/apps/EnvironmentModals'
+import { ClusterCard } from '../components/apps/ClusterCard'
 import { BackupsCard } from '../components/apps/BackupsCard'
 import { PodsCard } from '../components/apps/PodsCard'
 import { ResourcesCard } from '../components/apps/ResourcesCard'
@@ -113,12 +114,7 @@ export function AppDetailPage() {
             )}
           </Group>
           <Text c="dimmed">
-            on{' '}
-            <Text component={Link} to={`/clusters/${app.cluster_id}`} span c="dimmed" td="underline">
-              {app.cluster_name}
-            </Text>
-            {' · '}
-            {app.deployed_at ? `deployed ${formatRelative(app.deployed_at)}` : 'not deployed yet'}
+            {app.deployed_at ? `Deployed ${formatRelative(app.deployed_at)}` : 'Not deployed yet'}
           </Text>
         </div>
         <Group gap="xs">
@@ -160,6 +156,8 @@ export function AppDetailPage() {
           </Button>
         </Group>
       </Group>
+
+      <ClusterCard app={app} />
 
       {app.managed_by && (
         <Alert color="blue" variant="light" title="Managed by Git sync">
