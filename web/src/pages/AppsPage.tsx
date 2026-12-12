@@ -1,22 +1,29 @@
-import { Alert, Badge, Button, Card, Group, Loader, SegmentedControl, Stack, Switch, Table, Text, Title } from '@mantine/core'
+import { Alert, Badge, Button, Card, Group, Loader, SegmentedControl, Select, Stack, Switch, Table, Text, Title } from '@mantine/core'
 import { IconFileImport, IconPlus } from '@tabler/icons-react'
 import { useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 
 import { useApps, useDeleteEnvironment, useEnvironments, useSetEnvironmentProtected } from '../apps'
 import { NewEnvironmentModal } from '../components/apps/EnvironmentModals'
 import { AppStatusBadge } from '../components/apps/AppStatusBadge'
+import { useClusters } from '../clusters'
 import { formatRelative } from '../format'
 
 export function AppsPage() {
   const { data: all, isPending, isError, error } = useApps()
   const { data: envs } = useEnvironments()
   const [filter, setFilter] = useState('all')
+  const { data: clusters } = useClusters()
+  const [params, setParams] = useSearchParams()
+  const cluster = params.get('cluster') ?? ''
+  const setCluster = (v: string | null) => setParams(v ? { cluster: v } : {}, { replace: true })
   const [newEnv, setNewEnv] = useState(false)
   const setProtected = useSetEnvironmentProtected()
   const removeEnv = useDeleteEnvironment()
   const selected = envs?.find((e) => e.name === filter)
-  const apps = filter === 'all' ? all : all?.filter((a) => (a.environment ?? '') === filter)
+  const apps = all
+    ?.filter((a) => filter === 'all' || (a.environment ?? '') === filter)
+    .filter((a) => !cluster || String(a.cluster_id) === cluster)
 
   const importButton = (
     <Button component={Link} to="/apps/import" leftSection={<IconFileImport size={16} />}>
@@ -39,6 +46,18 @@ export function AppsPage() {
         </Group>
       </Group>
       <NewEnvironmentModal opened={newEnv} onClose={() => setNewEnv(false)} />
+
+      {clusters && clusters.length > 1 && (
+        <Select
+          w={240}
+          placeholder="All clusters"
+          clearable
+          aria-label="Cluster"
+          value={cluster || null}
+          onChange={setCluster}
+          data={clusters.map((c) => ({ value: String(c.id), label: c.name }))}
+        />
+      )}
 
       {envs && envs.length > 0 && (
         <SegmentedControl
@@ -77,6 +96,12 @@ export function AppsPage() {
             {importButton}
           </Stack>
         </Card>
+      )}
+
+      {all && all.length > 0 && apps?.length === 0 && (
+        <Text c="dimmed" size="sm">
+          No apps match.
+        </Text>
       )}
 
       {apps && apps.length > 0 && (
