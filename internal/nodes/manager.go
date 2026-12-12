@@ -239,7 +239,7 @@ func exec(ctx context.Context, client *ssh.Client, cmd, script string, timeout t
 		}
 		return nil
 	case <-ctx.Done():
-		client.Close()
+		// Closing the session ends the command. The connection may be shared.
 		return fmt.Errorf("command timed out: %w", ctx.Err())
 	}
 }

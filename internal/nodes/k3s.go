@@ -84,11 +84,12 @@ func (m *Manager) RunOnServer(ctx context.Context, clusterID int64, script strin
 	if err != nil {
 		return fmt.Errorf("cluster %s has no k3s server", c.Name)
 	}
-	client, _, err := m.connect(ctx, server)
+	// One connection per cluster is kept and shared: logging in takes longer
+	// than most of the commands the pages run.
+	client, err := m.tunnel(ctx, clusterID)
 	if err != nil {
 		return err
 	}
-	defer client.Close()
 	return m.runScript(ctx, client, server, kubectlOnServer+script, log)
 }
 

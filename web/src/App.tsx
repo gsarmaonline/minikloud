@@ -1,20 +1,9 @@
 import { createBrowserRouter, Navigate, RouterProvider } from 'react-router'
 
-import { AppDetailPage } from './pages/AppDetailPage'
-import { DatabasesPage } from './pages/DatabasesPage'
-import { AppsPage } from './pages/AppsPage'
-import { ClusterDetailPage } from './pages/ClusterDetailPage'
-import { ClustersPage } from './pages/ClustersPage'
 import { DashboardLayout } from './components/DashboardLayout'
 import { RequireAuth } from './components/RequireAuth'
-import { ImportAppPage } from './pages/ImportAppPage'
 import { LoginPage } from './pages/LoginPage'
-import { NodesPage } from './pages/NodesPage'
 import { OverviewPage } from './pages/OverviewPage'
-import { SecretsPage } from './pages/SecretsPage'
-import { SettingsPage } from './pages/SettingsPage'
-import { ComponentPage } from './pages/ComponentPage'
-import { PlatformPage } from './pages/PlatformPage'
 
 const router = createBrowserRouter([
   { path: '/login', element: <LoginPage /> },
@@ -27,23 +16,17 @@ const router = createBrowserRouter([
     ),
     children: [
       { index: true, element: <OverviewPage /> },
-      { path: 'nodes', element: <NodesPage /> },
-      { path: 'clusters', element: <ClustersPage /> },
-      { path: 'clusters/:id', element: <ClusterDetailPage /> },
-      { path: 'platform', element: <PlatformPage /> },
-      { path: 'platform/:clusterId/:name', element: <ComponentPage /> },
-      { path: 'apps', element: <AppsPage /> },
-      { path: 'apps/import', element: <ImportAppPage /> },
-      { path: 'apps/:id', element: <AppDetailPage /> },
-      {
-        path: 'databases',
-        element: <DatabasesPage />,
-      },
-      { path: 'secrets', element: <SecretsPage /> },
-      {
-        path: 'settings',
-        element: <SettingsPage />,
-      },
+      { path: 'nodes', lazy: async () => ({ Component: (await import('./pages/NodesPage')).NodesPage }) },
+      { path: 'clusters', lazy: async () => ({ Component: (await import('./pages/ClustersPage')).ClustersPage }) },
+      { path: 'clusters/:id', lazy: async () => ({ Component: (await import('./pages/ClusterDetailPage')).ClusterDetailPage }) },
+      { path: 'platform', lazy: async () => ({ Component: (await import('./pages/PlatformPage')).PlatformPage }) },
+      { path: 'platform/:clusterId/:name', lazy: async () => ({ Component: (await import('./pages/ComponentPage')).ComponentPage }) },
+      { path: 'apps', lazy: async () => ({ Component: (await import('./pages/AppsPage')).AppsPage }) },
+      { path: 'apps/import', lazy: async () => ({ Component: (await import('./pages/ImportAppPage')).ImportAppPage }) },
+      { path: 'apps/:id', lazy: async () => ({ Component: (await import('./pages/AppDetailPage')).AppDetailPage }) },
+      { path: 'databases', lazy: async () => ({ Component: (await import('./pages/DatabasesPage')).DatabasesPage }) },
+      { path: 'secrets', lazy: async () => ({ Component: (await import('./pages/SecretsPage')).SecretsPage }) },
+      { path: 'settings', lazy: async () => ({ Component: (await import('./pages/SettingsPage')).SettingsPage }) },
     ],
   },
   { path: '*', element: <Navigate to="/" replace /> },

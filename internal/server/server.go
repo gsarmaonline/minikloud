@@ -2,11 +2,15 @@
 package server
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"minikloud/internal/cloud"
@@ -188,9 +192,9 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 // spaHandler serves static files from dist and falls back to index.html so
 // client-side routes resolve.
 func spaHandler(dist fs.FS) http.Handler {
-	fileServer := http.FileServerFS(dist)
 	_, err := fs.Stat(dist, "index.html")
 	built := err == nil
+	files := &staticFiles{fsys: dist, gz: map[string][]byte{}}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !built {
@@ -204,13 +208,61 @@ func spaHandler(dist fs.FS) http.Handler {
 		}
 		path := strings.TrimPrefix(r.URL.Path, "/")
 		if path != "" {
-			if _, err := fs.Stat(dist, path); err == nil {
-				fileServer.ServeHTTP(w, r)
+			if info, err := fs.Stat(dist, path); err == nil && !info.IsDir() {
+				files.serve(w, r, path)
 				return
 			}
 		}
-		http.ServeFileFS(w, r, dist, "index.html")
+		files.serve(w, r, "index.html")
 	})
+}
+
+// staticFiles serves the built frontend. Files under assets/ have a hash in
+// their name, so the browser may keep them for good; the page that names them
+// must be asked about every time. Text files are sent compressed (once, then
+// from memory) to browsers that accept it: the bundle is a quarter of its size.
+type staticFiles struct {
+	fsys fs.FS
+	mu   sync.Mutex
+	gz   map[string][]byte
+}
+
+var compressible = map[string]bool{".js": true, ".css": true, ".html": true, ".svg": true, ".json": true, ".map": true}
+
+func (f *staticFiles) serve(w http.ResponseWriter, r *http.Request, name string) {
+	if strings.HasPrefix(name, "assets/") {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+	ext := strings.ToLower(path.Ext(name))
+	if compressible[ext] && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		if data, err := f.compressed(name); err == nil {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Add("Vary", "Accept-Encoding")
+			http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
+			return
+		}
+	}
+	http.ServeFileFS(w, r, f.fsys, name)
+}
+
+func (f *staticFiles) compressed(name string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if b, ok := f.gz[name]; ok {
+		return b, nil
+	}
+	raw, err := fs.ReadFile(f.fsys, name)
+	if err != nil {
+		return nil, err
+	}
+	var buf bytes.Buffer
+	zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	zw.Write(raw)
+	zw.Close()
+	f.gz[name] = buf.Bytes()
+	return f.gz[name], nil
 }
 
 type statusRecorder struct {

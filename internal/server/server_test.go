@@ -1,6 +1,7 @@
 package server
 
 import (
+	"compress/gzip"
 	"context"
 	"io"
 	"io/fs"
@@ -400,5 +401,42 @@ func TestWebsiteInTheBinary(t *testing.T) {
 	}
 	if rec := do(h, "GET", "/api/health", ""); rec.Code != http.StatusOK {
 		t.Fatalf("api: %d", rec.Code)
+	}
+}
+
+func TestStaticFilesAreCompressedAndCached(t *testing.T) {
+	js := strings.Repeat("console.log('hello');\n", 500)
+	h, _ := newTestServer(t, fstest.MapFS{
+		"index.html":      {Data: []byte("<html></html>")},
+		"assets/app-1.js": {Data: []byte(js)},
+	})
+	req := httptest.NewRequest(http.MethodGet, "/assets/app-1.js", nil)
+	req.Header.Set("Accept-Encoding", "gzip, br")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Header().Get("Content-Encoding") != "gzip" || rec.Body.Len() >= len(js)/4 {
+		t.Fatalf("not compressed: %q, %d of %d bytes", rec.Header().Get("Content-Encoding"), rec.Body.Len(), len(js))
+	}
+	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "immutable") {
+		t.Fatalf("a hashed asset is not cached for good: %q", cc)
+	}
+	zr, err := gzip.NewReader(rec.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := io.ReadAll(zr); string(got) != js {
+		t.Fatal("the compressed file does not decompress to the original")
+	}
+
+	// Without gzip the file comes as it is; the page itself is never cached.
+	plain := httptest.NewRecorder()
+	h.ServeHTTP(plain, httptest.NewRequest(http.MethodGet, "/assets/app-1.js", nil))
+	if plain.Header().Get("Content-Encoding") != "" || plain.Body.String() != js {
+		t.Fatal("a browser without gzip got compressed data")
+	}
+	page := httptest.NewRecorder()
+	h.ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/apps/3", nil))
+	if page.Header().Get("Cache-Control") != "no-cache" || !strings.Contains(page.Body.String(), "<html>") {
+		t.Fatalf("a client-side route: %q %q", page.Header().Get("Cache-Control"), page.Body)
 	}
 }

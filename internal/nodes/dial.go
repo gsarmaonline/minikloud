@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"sync"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -43,7 +44,12 @@ func (m *Manager) tunnel(ctx context.Context, clusterID int64) (*ssh.Client, err
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if c := t.clients[clusterID]; c != nil {
-		return c, nil
+		// A connection that went quiet may be dead: ask before trusting it.
+		if alive(c) {
+			return c, nil
+		}
+		c.Close()
+		delete(t.clients, clusterID)
 	}
 	cl, err := m.store.Cluster(ctx, clusterID)
 	if err != nil {
@@ -71,4 +77,19 @@ func (t *tunnels) drop(clusterID int64, client *ssh.Client) {
 		delete(t.clients, clusterID)
 	}
 	client.Close()
+}
+
+// alive asks the server a question and waits a few seconds for the answer.
+func alive(c *ssh.Client) bool {
+	ok := make(chan bool, 1)
+	go func() {
+		_, _, err := c.SendRequest("keepalive@openssh.com", true, nil)
+		ok <- err == nil
+	}()
+	select {
+	case v := <-ok:
+		return v
+	case <-time.After(5 * time.Second):
+		return false
+	}
 }
