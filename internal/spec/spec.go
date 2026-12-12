@@ -96,13 +96,17 @@ const (
 	EngineMariaDB  Engine = "mariadb"
 	EngineRedis    Engine = "redis"
 	EngineValkey   Engine = "valkey"
+	// EngineS3 is S3-compatible object storage that runs in the cluster, on
+	// RustFS. Username is its access key, Password its secret key, and
+	// Database the name of the bucket it creates.
+	EngineS3 Engine = "s3"
 )
 
 // Provisionable reports whether minikloud can create this engine.
 // MySQL, MariaDB and Valkey are recognized so an import can name them, and
 // they are not created until that engine exists.
 func (e Engine) Provisionable() bool {
-	return e == EnginePostgres || e == EngineRedis
+	return e == EnginePostgres || e == EngineRedis || e == EngineS3
 }
 
 // Port is the port other services use to reach the engine.
@@ -114,6 +118,8 @@ func (e Engine) Port() int {
 		return 3306
 	case EngineRedis, EngineValkey:
 		return 6379
+	case EngineS3:
+		return 9000
 	default:
 		return 0
 	}
@@ -121,7 +127,7 @@ func (e Engine) Port() int {
 
 func (e Engine) known() bool {
 	switch e {
-	case EnginePostgres, EngineMySQL, EngineMariaDB, EngineRedis, EngineValkey:
+	case EnginePostgres, EngineMySQL, EngineMariaDB, EngineRedis, EngineValkey, EngineS3:
 		return true
 	default:
 		return false
@@ -275,7 +281,8 @@ type Backup struct {
 // BackupPolicy is the schedule and retention an attachment runs with, and
 // whether it is backed up at all. Only engines minikloud can create are.
 func (a Attachment) BackupPolicy() (schedule string, keep int, on bool) {
-	if !a.Engine.Provisionable() || (a.Backup != nil && a.Backup.Off) {
+	// Objects are not dumped: s3 has no backup yet.
+	if !a.Engine.Provisionable() || a.Engine == EngineS3 || (a.Backup != nil && a.Backup.Off) {
 		return "", 0, false
 	}
 	schedule, keep = DefaultBackupSchedule, DefaultBackupKeep
@@ -293,6 +300,7 @@ func (a Attachment) BackupPolicy() (schedule string, keep int, on bool) {
 var (
 	resourceVar = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 	hostName    = regexp.MustCompile(`^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+[a-z]([-a-z0-9]{0,61}[a-z0-9])?$`)
+	s3Version   = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 	dnsLabel    = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 	envName     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 	majorNum    = regexp.MustCompile(`^[0-9]+$`)
@@ -378,7 +386,11 @@ func (s Spec) Validate() error {
 				problems = append(problems, fmt.Sprintf("attachment %q keeps %d backups; use 1 to %d", name, b.Keep, maxBackupKeep))
 			}
 		}
-		if a.Version != "" && !majorNum.MatchString(a.Version) {
+		if a.Engine == EngineS3 {
+			if a.Version != "" && !s3Version.MatchString(a.Version) {
+				problems = append(problems, fmt.Sprintf("attachment %q version %q is not a RustFS version, like 1.0.7", name, a.Version))
+			}
+		} else if a.Version != "" && !majorNum.MatchString(a.Version) {
 			problems = append(problems, fmt.Sprintf("attachment %q version %q is not a major version", name, a.Version))
 		}
 	}

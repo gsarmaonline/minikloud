@@ -46,6 +46,7 @@ import {
   useUninstallK3s,
 } from '../clusters'
 import { AppsCard } from '../components/clusters/AppsCard'
+import { StorageCard } from '../components/clusters/StorageCard'
 import { CloudServersModal } from '../components/clusters/CloudServersModal'
 import { CloudStatusCard } from '../components/clusters/CloudStatusCard'
 import { JobLogModal } from '../components/clusters/JobLogModal'
@@ -461,6 +462,8 @@ export function ClusterDetailPage() {
       )}
 
       <AppsCard clusterId={cluster.id} />
+
+      <StorageCard clusterId={cluster.id} />
 
       <PlatformCard
         clusterId={cluster.id}

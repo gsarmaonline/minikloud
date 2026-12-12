@@ -121,7 +121,7 @@ func RenderWith(s spec.Spec, opts Options) (Plan, error) {
 	}
 	for _, name := range sortedKeys(s.Attachments) {
 		a := s.Attachments[name]
-		if a.Engine == spec.EnginePostgres && a.Password == "" {
+		if (a.Engine == spec.EnginePostgres || a.Engine == spec.EngineS3) && a.Password == "" {
 			return Plan{}, invalid("attachment %s has no password: prepare the spec first", name)
 		}
 	}
@@ -282,6 +282,8 @@ func (r *renderer) attachment(name string, a spec.Attachment) ([]obj, map[string
 		"ports": []obj{{"containerPort": port}},
 	}
 	var mount string
+	var sidecars []obj
+	var podSecurity obj
 	switch a.Engine {
 	case spec.EnginePostgres:
 		creds["POSTGRES_USER"] = a.Username
@@ -301,6 +303,40 @@ func (r *renderer) attachment(name string, a spec.Attachment) ([]obj, map[string
 			"failureThreshold": 12,
 		}
 		mount = "/var/lib/postgresql/data"
+	case spec.EngineS3:
+		creds["RUSTFS_ACCESS_KEY"] = a.Username
+		creds["RUSTFS_SECRET_KEY"] = a.Password
+		creds["RUSTFS_VOLUMES"] = "/data"
+		container["image"] = "rustfs/rustfs:" + a.Version
+		vars[prefix+"_ENDPOINT"] = "http://" + name + ":" + strconv.Itoa(port)
+		vars[prefix+"_ACCESS_KEY"] = a.Username
+		vars[prefix+"_SECRET_KEY"] = a.Password
+		vars[prefix+"_BUCKET"] = a.Database
+		container["envFrom"] = []obj{{"secretRef": obj{"name": name + "-credentials"}}}
+		container["readinessProbe"] = obj{
+			"httpGet":          obj{"path": "/health/ready", "port": port},
+			"periodSeconds":    5,
+			"failureThreshold": 12,
+		}
+		mount = "/data"
+		// RustFS runs as user 10001, which must own the volume.
+		podSecurity = obj{"fsGroup": 10001}
+		// The server makes no bucket by itself. This container makes the
+		// one the app was promised, once the server answers, and stays up
+		// so the pod does.
+		sidecars = append(sidecars, obj{
+			"name":  "bucket",
+			"image": rcloneImage,
+			"env": []obj{
+				{"name": "RCLONE_CONFIG_S3_TYPE", "value": "s3"},
+				{"name": "RCLONE_CONFIG_S3_PROVIDER", "value": "Other"},
+				{"name": "RCLONE_CONFIG_S3_ENDPOINT", "value": "http://localhost:" + strconv.Itoa(port)},
+				{"name": "RCLONE_CONFIG_S3_ACCESS_KEY_ID", "valueFrom": obj{"secretKeyRef": obj{"name": name + "-credentials", "key": "RUSTFS_ACCESS_KEY"}}},
+				{"name": "RCLONE_CONFIG_S3_SECRET_ACCESS_KEY", "valueFrom": obj{"secretKeyRef": obj{"name": name + "-credentials", "key": "RUSTFS_SECRET_KEY"}}},
+				{"name": "BUCKET", "value": a.Database},
+			},
+			"command": []string{"sh", "-c", `until rclone mkdir "s3:$BUCKET" 2>/dev/null; do sleep 2; done; exec sleep 2147483647`},
+		})
 	default: // redis
 		creds["REDIS_PASSWORD"] = a.Password
 		host := name + ":" + strconv.Itoa(port)
@@ -328,6 +364,10 @@ func (r *renderer) attachment(name string, a spec.Attachment) ([]obj, map[string
 			"selector": obj{labelProcess: name},
 			"ports":    []obj{{"name": "data", "port": port, "targetPort": port}},
 		}}
+	podSpec := obj{"containers": append([]obj{container}, sidecars...), "enableServiceLinks": false}
+	if podSecurity != nil {
+		podSpec["securityContext"] = podSecurity
+	}
 	set := obj{"apiVersion": "apps/v1", "kind": "StatefulSet", "metadata": r.meta(name, roleData, labels),
 		"spec": obj{
 			"serviceName": name,
@@ -335,7 +375,7 @@ func (r *renderer) attachment(name string, a spec.Attachment) ([]obj, map[string
 			"selector":    obj{"matchLabels": obj{labelProcess: name}},
 			"template": obj{
 				"metadata": obj{"labels": obj{labelProcess: name, labelApp: r.s.Name}},
-				"spec":     obj{"containers": []obj{container}, "enableServiceLinks": false},
+				"spec":     podSpec,
 			},
 			"volumeClaimTemplates": []obj{{
 				"metadata": obj{"name": "data"},

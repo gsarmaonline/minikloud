@@ -73,6 +73,26 @@ func Prepare(s spec.Spec) (spec.Spec, error) {
 				a.Password = pw
 			}
 		}
+		if a.Engine == spec.EngineS3 {
+			if a.Username == "" {
+				a.Username = "app"
+			}
+			if a.Database == "" {
+				// A bucket name is 3 to 63 characters of lowercase letters,
+				// digits and hyphens.
+				a.Database = s.Name
+				if len(a.Database) < 3 {
+					a.Database += "-data"
+				}
+			}
+			if a.Password == "" {
+				pw, err := randomHex(24)
+				if err != nil {
+					return spec.Spec{}, err
+				}
+				a.Password = pw
+			}
+		}
 		out.Attachments[name] = a
 	}
 	return out, nil

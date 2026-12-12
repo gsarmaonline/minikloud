@@ -188,7 +188,7 @@ func TestResourcesAreCheckedAgainstTheProvider(t *testing.T) {
 		return do(h, "POST", "/api/apps", fmt.Sprintf(`{"cluster_id":%d,"spec":%s}`, c.ID, jsonString(text)), cookie)
 	}
 	for _, bad := range []struct{ yaml, want string }{
-		{"  up:\n    kind: bucket\n    account: hz\n", "hetzner has no bucket; available at aws/s3-bucket"},
+		{"  up:\n    kind: mysql\n    account: hz\n", "hetzner has no mysql; available at aws/rds-mysql"},
 		{"  up:\n    kind: bucket\n    account: nope\n", `no cloud account "nope"`},
 		{"  up:\n    kind: bucket\n    account: aws-prod\n", `needs variable "region"`},
 		{"  up:\n    kind: bucket\n    account: aws-prod\n    vars: {region: eu-west-1, colour: red}\n", `no variable "colour"`},

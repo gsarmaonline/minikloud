@@ -409,15 +409,18 @@ envs:
 | PostgreSQL | in the cluster | `aws/rds-postgres` (tested against moto) |
 | MySQL | not offered | `aws/rds-mysql` (not run yet) |
 | Redis | in the cluster | `aws/elasticache-redis` (not run yet) |
-| Object storage | not offered | `aws/s3-bucket` (tested against moto) |
+| Object storage | in the cluster (RustFS) | `aws/s3-bucket` (tested against moto) |
 | DNS records | not offered | `aws/route53-record` (not run yet) |
 
 - **Checked when saved.** The account must exist, its provider must have a module for the kind, the
   inputs must be the module's and the outputs ones it gives. `hetzner has no bucket; available at
   aws/s3-bucket` is an error when the spec is saved, not when Terraform runs. `module:` names one
   explicitly (`aws/rds-postgres` for an account at another provider).
-- **In the cluster.** Postgres and Redis at a provider with no offering are met by minikloud's own
-  in-cluster data services, so they are saved as an `attachment`, in the databases an app already has.
+- **In the cluster.** Postgres, Redis and object storage at a provider with no offering are met by
+  minikloud's own in-cluster data services, so they are saved as an `attachment`, in the databases an app
+  already has. Object storage is RustFS (`engine: s3`, `version: 1.0.7`, an S3-compatible server): one bucket, named
+  after the app unless `database:` says otherwise, with the endpoint, bucket and keys given to the app as
+  `<NAME>_ENDPOINT`, `_BUCKET`, `_ACCESS_KEY` and `_SECRET_KEY`. It is not backed up yet.
 - **Deploy order.** A deploy applies the resources first (a job, with the plan in its log), then
   deploys the app with their outputs as variables. Outputs are not stored in the spec.
 - **State.** Each resource has a state `app-<app>-<resource>` in minikloud's state store: the same token,

@@ -249,7 +249,7 @@ type Plan struct {
 }
 
 // inCluster lists the kinds minikloud can run inside a cluster.
-var inCluster = map[Kind]bool{Postgres: true, Redis: true}
+var inCluster = map[Kind]bool{Postgres: true, Redis: true, Bucket: true}
 
 // Resolve says how to meet a kind at a provider. An explicit module ID wins
 // and must match the kind. Otherwise the provider's only module for the kind

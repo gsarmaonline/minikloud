@@ -252,7 +252,9 @@ export function OverviewPage() {
                           {a.name}
                         </Text>
                         <Text size="xs" c="dimmed">
-                          {a.cluster_name}
+                          <Text component={Link} to={`/clusters/${a.cluster_id}`} span inherit c="dimmed">
+                            {a.cluster_name}
+                          </Text>
                           {a.environment ? ` · ${a.environment}` : ''}
                         </Text>
                       </Table.Td>

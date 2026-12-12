@@ -77,7 +77,11 @@ func (s *Server) checkResources(ctx context.Context, sp spec.Spec) (spec.Spec, e
 			if sp.Attachments == nil {
 				sp.Attachments = map[string]spec.Attachment{}
 			}
-			sp.Attachments[n] = spec.Attachment{Engine: spec.Engine(r.Kind), Version: r.Vars["version"]}
+			engine := spec.Engine(r.Kind)
+			if resource.Kind(r.Kind) == resource.Bucket {
+				engine = spec.EngineS3
+			}
+			sp.Attachments[n] = spec.Attachment{Engine: engine, Version: r.Vars["version"]}
 			delete(sp.Resources, n)
 			for env, o := range sp.Envs {
 				delete(o.Resources, n)

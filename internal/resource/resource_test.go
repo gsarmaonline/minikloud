@@ -49,8 +49,9 @@ func TestResolve(t *testing.T) {
 		// Hetzner has no managed Postgres, and minikloud can run one in the cluster.
 		{"hetzner", Postgres, "", "", true, ""},
 		{"hetzner", Redis, "", "", true, ""},
-		// Nothing runs a bucket in the cluster, so the error names where one is.
-		{"hetzner", Bucket, "", "", false, "hetzner has no bucket; available at aws/s3-bucket"},
+		// Nothing runs MySQL in the cluster, so the error names where one is.
+		{"hetzner", MySQL, "", "", false, "hetzner has no mysql; available at aws/rds-mysql"},
+		{"hetzner", Bucket, "", "", true, ""}, // RustFS
 		{"hetzner", DNS, "", "", false, "hetzner has no dns"},
 		// An explicit module is the escape hatch, and must match the kind.
 		{"hetzner", Postgres, "aws/rds-postgres", "aws/rds-postgres", false, ""},
