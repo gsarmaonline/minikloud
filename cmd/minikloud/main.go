@@ -19,6 +19,7 @@ import (
 	"minikloud/internal/nodes"
 	"minikloud/internal/platform"
 	"minikloud/internal/secrets"
+	"minikloud/internal/secretstore"
 	"minikloud/internal/server"
 	"minikloud/internal/store"
 	"minikloud/internal/tfstate"
@@ -96,6 +97,7 @@ func run(logger *slog.Logger) error {
 	// Cloud servers are kept as they were asked for: retried when making them
 	// failed, and looked at now and then.
 	de.WithResources(provisioner.Resources())
+	de.WithSecrets(secretstore.New(st, box))
 	go de.RunResourceChecks(ctx, time.Hour)
 	go provisioner.Run(ctx, time.Minute)
 

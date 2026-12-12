@@ -42,7 +42,8 @@ type Engine struct {
 	problems map[string]*problem // pod problems seen by the alert check
 	client   *http.Client
 	// resources makes the cloud resources of apps; nil when nothing can.
-	resources ResourceRunner
+	secretRefs SecretResolver
+	resources  ResourceRunner
 }
 
 func NewEngine(st *store.Store, runner Runner, box *secrets.Box, logger *slog.Logger) *Engine {
@@ -259,6 +260,9 @@ func (e *Engine) deploy(ctx context.Context, appID int64, trigger string, overri
 		// Resources come first: the app's variables are their outputs.
 		var err error
 		if built, err = e.applyResources(ctx, app, built, allow, log); err != nil {
+			return err
+		}
+		if built, err = e.resolveSecrets(ctx, built, log); err != nil {
 			return err
 		}
 		if len(steps) > 0 {

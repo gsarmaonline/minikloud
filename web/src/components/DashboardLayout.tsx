@@ -19,6 +19,7 @@ import {
   IconChevronUp,
   IconCloud,
   IconDatabase,
+  IconKey,
   IconLayoutDashboard,
   IconLogout,
   IconMoon,
@@ -39,6 +40,7 @@ const navItems = [
   { to: '/platform', label: 'Platform', icon: IconStack2 },
   { to: '/apps', label: 'Apps', icon: IconApps },
   { to: '/databases', label: 'Databases', icon: IconDatabase },
+  { to: '/secrets', label: 'Secrets', icon: IconKey },
   { to: '/settings', label: 'Settings', icon: IconSettings },
 ]
 

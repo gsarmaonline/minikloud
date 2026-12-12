@@ -11,6 +11,7 @@ import { ImportAppPage } from './pages/ImportAppPage'
 import { LoginPage } from './pages/LoginPage'
 import { NodesPage } from './pages/NodesPage'
 import { OverviewPage } from './pages/OverviewPage'
+import { SecretsPage } from './pages/SecretsPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { ComponentPage } from './pages/ComponentPage'
 import { PlatformPage } from './pages/PlatformPage'
@@ -38,6 +39,7 @@ const router = createBrowserRouter([
         path: 'databases',
         element: <DatabasesPage />,
       },
+      { path: 'secrets', element: <SecretsPage /> },
       {
         path: 'settings',
         element: <SettingsPage />,

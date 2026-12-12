@@ -115,6 +115,16 @@ export type AppResource = {
   observed_at?: string
 }
 
+export type SecretStore = {
+  kind: 'builtin' | 'openbao'
+  address?: string
+  mount?: string
+  has_token: boolean
+  /** Why the chosen store cannot be used right now. */
+  error?: string
+}
+export type Secrets = { kind: string; secrets: string[]; error?: string }
+
 export type CloudAccount = { id: number; name: string; provider: string; created_at: string }
 export type CloudOptions = {
   locations: { name: string; description: string }[]
@@ -447,6 +457,12 @@ export const api = {
 
   clusters: () => request<Cluster[]>('GET', '/api/clusters'),
   cluster: (id: number) => request<ClusterDetail>('GET', `/api/clusters/${id}`),
+  secretStore: () => request<SecretStore>('GET', '/api/secret-store'),
+  setSecretStore: (input: { kind: string; address?: string; mount?: string; token?: string }) =>
+    request<SecretStore>('PUT', '/api/secret-store', input),
+  secrets: () => request<Secrets>('GET', '/api/secrets'),
+  putSecret: (name: string, value: string) => request<void>('PUT', `/api/secrets/${name}`, { value }),
+  deleteSecret: (name: string) => request<void>('DELETE', `/api/secrets/${name}`),
   cloudAccounts: () => request<CloudAccount[]>('GET', '/api/cloud/accounts'),
   createCloudAccount: (input: { name: string; provider: string; token: string }) =>
     request<CloudAccount>('POST', '/api/cloud/accounts', input),

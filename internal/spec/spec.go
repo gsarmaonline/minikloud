@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"minikloud/internal/resource"
+	"minikloud/internal/secretstore"
 )
 
 // Size is a resource preset. Importers map CPU and memory requests onto one
@@ -504,6 +505,11 @@ func validateEnv(kind string, values map[string]string) Problems {
 	for _, key := range keys {
 		if !envName.MatchString(key) {
 			problems = append(problems, fmt.Sprintf("%s %q is not an environment variable name", kind, key))
+		}
+		if strings.HasSuffix(kind, "secret") && secretstore.IsRef(values[key]) {
+			if _, err := secretstore.ParseRef(values[key]); err != nil {
+				problems = append(problems, fmt.Sprintf("%s %q: %v", kind, key, err))
+			}
 		}
 	}
 	return problems

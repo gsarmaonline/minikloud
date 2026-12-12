@@ -15,27 +15,29 @@ import (
 	"minikloud/internal/nodes"
 	"minikloud/internal/platform"
 	"minikloud/internal/secrets"
+	"minikloud/internal/secretstore"
 	"minikloud/internal/store"
 	"minikloud/internal/tfstate"
 )
 
 type Server struct {
-	cfg      config.Config
-	store    *store.Store
-	nodes    *nodes.Manager
-	platform *platform.Engine
-	deploy   *deploy.Engine
-	box      *secrets.Box
-	cloud    *cloud.Provisioner
-	logger   *slog.Logger
-	tfstate  *tfstate.Service
-	portals  portals
+	cfg         config.Config
+	store       *store.Store
+	nodes       *nodes.Manager
+	platform    *platform.Engine
+	deploy      *deploy.Engine
+	box         *secrets.Box
+	cloud       *cloud.Provisioner
+	logger      *slog.Logger
+	tfstate     *tfstate.Service
+	portals     portals
+	secretstore *secretstore.Service
 }
 
 // New returns the HTTP handler: JSON API under /api/, and the SPA for
 // everything else.
 func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Engine, de *deploy.Engine, box *secrets.Box, cl *cloud.Provisioner, dist, site fs.FS, logger *slog.Logger) http.Handler {
-	s := &Server{cfg: cfg, store: st, nodes: nm, platform: pe, deploy: de, box: box, cloud: cl, logger: logger, tfstate: tfstate.New(st, box)}
+	s := &Server{cfg: cfg, store: st, nodes: nm, platform: pe, deploy: de, box: box, cloud: cl, logger: logger, tfstate: tfstate.New(st, box), secretstore: secretstore.New(st, box)}
 
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/health", health)
@@ -56,6 +58,11 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("POST /api/nodes/{id}/k3s/install", s.requireAuth(s.installK3s))
 	api.HandleFunc("POST /api/nodes/{id}/k3s/uninstall", s.requireAuth(s.uninstallK3s))
 
+	api.HandleFunc("GET /api/secret-store", s.requireAuth(s.getSecretStore))
+	api.HandleFunc("PUT /api/secret-store", s.requireAuth(s.setSecretStore))
+	api.HandleFunc("GET /api/secrets", s.requireAuth(s.listSecrets))
+	api.HandleFunc("PUT /api/secrets/{path...}", s.requireAuth(s.putSecret))
+	api.HandleFunc("DELETE /api/secrets/{path...}", s.requireAuth(s.deleteSecret))
 	api.HandleFunc("GET /api/clusters", s.requireAuth(s.listClusters))
 	api.HandleFunc("POST /api/clusters", s.requireAuth(s.createCluster))
 	api.HandleFunc("GET /api/clusters/{id}", s.requireAuth(s.getCluster))

@@ -427,6 +427,39 @@ envs:
   real provider, Hetzner has no module for any kind, and a cluster's nodes are only read when a deploy
   applies the resource (the allowed addresses do not follow nodes added later until the next deploy).
 
+## Secrets
+
+Passwords and keys can live in a secret manager instead of an app's spec. An app
+refers to one, and minikloud reads it when the app deploys:
+
+```yaml
+secrets:
+  DB_PASSWORD: secret://prod/db-password
+services:
+  web:
+    secrets:
+      STRIPE_KEY: secret://prod/stripe#key   # a field other than "value"
+```
+
+A secret is a set of fields. `secret://name` is its `value` field. The stored spec
+keeps the reference, so a secret changed in the manager reaches the app on its next
+deploy. A reference to a secret that is not there fails the deploy and names it.
+
+The admin chooses where secrets are kept, on the **Secrets** page. Apps do not change
+when the choice does:
+
+- **Built in** (default): sealed in minikloud's database with its key. Nothing else to run.
+- **OpenBao** (or Vault): minikloud uses its HTTP API with a KV version 2 engine. Give it
+  the address, the engine's mount path and a token whose policy can read and write secrets
+  there. The token is tried when saved, then stored sealed.
+
+Values are write-only: the API lists names and never returns a value. Changing the choice
+does not copy secrets from the old manager to the new one.
+
+Not done: a manager that is installed on a cluster by minikloud (OpenBao has to be unsealed
+after each restart, so that needs a decision on where its keys live), AWS Secrets Manager,
+per-app access rules (every app can refer to every secret), and showing which apps use a secret.
+
 ## Environments
 
 Environments are names you choose (`dev`, `staging`, `prod`, `pr-123`) for the places an app runs.
