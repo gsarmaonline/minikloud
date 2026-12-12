@@ -58,6 +58,24 @@ type Component struct {
 	// WaitFor is a kubectl resource, such as clusterissuer/letsencrypt, that
 	// must be Ready before the component counts as healthy.
 	WaitFor string
+
+	// Portal is the web UI of the component, if it has one. minikloud
+	// proxies it, signed in, at /portal/<cluster>/<component>/.
+	Portal *Portal
+}
+
+// Portal says how to reach a component's web UI inside the cluster.
+type Portal struct {
+	// Service and Port are the Kubernetes Service that serves the UI, in
+	// the component's namespace.
+	Service string
+	Port    int
+	// Login is how minikloud signs the admin in: "argocd" logs in with the
+	// initial admin password; "grafana" sends the user in a header that
+	// Grafana trusts. Empty means the UI needs no login.
+	Login string
+	// Landing is the page the link opens, under the portal path.
+	Landing string
 }
 
 // Helm is a chart from a Helm repository.
@@ -72,10 +90,20 @@ type Helm struct {
 // Settings is what a values template can see.
 type Settings struct {
 	enabled map[string]bool
+	// ClusterID is the cluster the values are for. Portals are served at a
+	// path that includes it, and the UI is told that path.
+	ClusterID int64
 	// ACMEEmail is the Let's Encrypt contact of the cluster; ACMEStaging
 	// selects the staging service.
 	ACMEEmail   string
 	ACMEStaging bool
+}
+
+// PortalPath is where minikloud serves the UI of a component of this
+// cluster. The component is configured to expect it, so the proxy can pass
+// paths through unchanged.
+func (s Settings) PortalPath(component string) string {
+	return fmt.Sprintf("/portal/%d/%s", s.ClusterID, component)
 }
 
 // On reports whether a component is part of the cluster's desired state.
@@ -115,6 +143,7 @@ var Current = Bundle{
 			Description: "Deploys apps from Git and keeps them in sync.",
 			Namespace:   "argocd",
 			Version:     "10.20.4",
+			Portal:      &Portal{Service: "argocd-server", Port: 80, Login: "argocd"},
 			Helm: &Helm{
 				Repo:  "https://argoproj.github.io/argo-helm",
 				Chart: "argo-cd",
@@ -124,6 +153,8 @@ var Current = Bundle{
 configs:
   params:
     server.insecure: true
+    server.rootpath: {{.PortalPath "argo-cd"}}
+    server.basehref: {{.PortalPath "argo-cd"}}
 dex:
   enabled: false
 `,
@@ -236,14 +267,29 @@ vector:
 			Optional:    true,
 			Namespace:   "grafana",
 			Version:     "14.7.1",
+			Portal:      &Portal{Service: "grafana", Port: 80, Login: "grafana", Landing: ""},
 			Helm: &Helm{
 				Repo:  "https://grafana-community.github.io/helm-charts",
 				Chart: "grafana",
 				// Data sources follow the add-ons that are on, so turning
 				// VictoriaMetrics or VictoriaLogs on or off updates Grafana.
+				// Only minikloud reaches Grafana, through its portal, which
+				// sends the user name in a header: Grafana trusts it and signs
+				// that user in as an admin, so there is no login page.
 				Values: `persistence:
   enabled: true
   size: 2Gi
+grafana.ini:
+  server:
+    root_url: "%(protocol)s://%(domain)s{{.PortalPath "grafana"}}/"
+    serve_from_sub_path: true
+  auth.proxy:
+    enabled: true
+    header_name: X-WEBAUTH-USER
+    header_property: username
+    auto_sign_up: true
+  users:
+    auto_assign_org_role: Admin
 {{- if .On "victoria-logs"}}
 plugins:
   - victoriametrics-logs-datasource

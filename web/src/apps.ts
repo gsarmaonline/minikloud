@@ -263,3 +263,27 @@ export function useDestroyResource() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['resources'] }),
   })
 }
+
+/** One platform component of a cluster: its workloads and pods, read from the cluster. */
+export const useComponent = (clusterId: number, name: string) =>
+  useQuery({
+    queryKey: ['clusters', clusterId, 'platform', 'components', name],
+    queryFn: () => api.component(clusterId, name),
+    refetchInterval: 10_000,
+    retry: false,
+  })
+
+export function useComponentLogs(
+  clusterId: number,
+  name: string,
+  req: { pod: string; container: string; tail: number; previous: boolean } | null,
+  follow: boolean,
+) {
+  return useQuery({
+    queryKey: ['clusters', clusterId, 'platform', 'components', name, 'logs', req],
+    queryFn: () => api.componentLogs(clusterId, name, req!.pod, req!.container, req!.tail, req!.previous),
+    enabled: req !== null,
+    refetchInterval: follow ? 3_000 : false,
+    placeholderData: (prev) => prev,
+  })
+}

@@ -29,6 +29,7 @@ type Server struct {
 	cloud    *cloud.Provisioner
 	logger   *slog.Logger
 	tfstate  *tfstate.Service
+	portals  portals
 }
 
 // New returns the HTTP handler: JSON API under /api/, and the SPA for
@@ -82,6 +83,8 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("POST /api/clusters/{id}/alerts/test", s.requireAuth(s.testAlerts))
 	api.HandleFunc("POST /api/clusters/{id}/platform/apply", s.requireAuth(s.applyPlatform))
 	api.HandleFunc("GET /api/clusters/{id}/platform/health", s.requireAuth(s.platformHealth))
+	api.HandleFunc("GET /api/clusters/{id}/platform/components/{name}", s.requireAuth(s.componentDetail))
+	api.HandleFunc("GET /api/clusters/{id}/platform/components/{name}/logs", s.requireAuth(s.componentLogs))
 
 	api.HandleFunc("POST /api/compose/import", s.requireAuth(s.importCompose))
 	api.HandleFunc("GET /api/environments", s.requireAuth(s.listEnvironments))
@@ -137,6 +140,10 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	mux.HandleFunc("DELETE /api/tfstate/{name}", s.stateAuth(s.stateDelete))
 	mux.HandleFunc("LOCK /api/tfstate/{name}/lock", s.stateAuth(s.stateLock))
 	mux.HandleFunc("UNLOCK /api/tfstate/{name}/lock", s.stateAuth(s.stateUnlock))
+	// The web UIs of platform components, proxied and signed in. Cluster
+	// and component are in the path because the UIs are configured to serve
+	// from it, so the proxy passes paths through unchanged.
+	mux.HandleFunc("/portal/{cluster}/{component}/", s.portal)
 	mux.Handle("/api/", requireJSON(api))
 	spa := spaHandler(dist)
 	if site == nil {
@@ -208,6 +215,10 @@ func (s *statusRecorder) WriteHeader(code int) {
 	s.status = code
 	s.ResponseWriter.WriteHeader(code)
 }
+
+// Unwrap lets http.ResponseController reach the real writer, so flushing and
+// protocol upgrades (the portals' WebSockets) work through the logger.
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
 func logRequests(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

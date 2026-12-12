@@ -62,7 +62,7 @@ func (e *Engine) Plan(ctx context.Context, clusterID int64) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	return e.bundle.MakePlanFor(c.PlatformBundle, addons, TLS{Email: c.ACMEEmail, Staging: c.ACMEStaging}, installed)
+	return e.bundle.MakePlanFor(c.PlatformBundle, addons, TLS{Email: c.ACMEEmail, Staging: c.ACMEStaging, Cluster: c.ID}, installed)
 }
 
 // SetAddons chooses the optional components of a cluster. It changes the

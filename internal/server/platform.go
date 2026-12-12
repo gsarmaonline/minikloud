@@ -26,6 +26,9 @@ type componentView struct {
 	// Conditional components are installed only while a cluster setting,
 	// such as the certificate email, is set.
 	Conditional bool `json:"conditional"`
+	// Portal is true when the component has a web UI that minikloud opens,
+	// signed in, at /portal/<cluster>/<name>/.
+	Portal bool `json:"portal"`
 }
 
 type platformView struct {
@@ -70,7 +73,7 @@ func (s *Server) platformView(r *http.Request, clusterID int64) (platformView, e
 		v.Components = append(v.Components, componentView{
 			Name: st.Name, Title: st.Title, Description: st.Description, Optional: st.Optional,
 			Enabled: st.Enabled, Namespace: st.Namespace, Version: st.Version,
-			Installed: st.Installed, Action: st.Action, Conditional: st.When != "",
+			Installed: st.Installed, Action: st.Action, Conditional: st.When != "", Portal: st.Portal != nil,
 		})
 	}
 	c, err := s.store.Cluster(ctx, clusterID)

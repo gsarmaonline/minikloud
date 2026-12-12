@@ -181,6 +181,8 @@ export type PlatformComponent = {
   action: PlatformAction
   /** Installed only while a cluster setting, such as the certificate email, is set. */
   conditional: boolean
+  /** Has a web UI that minikloud opens, signed in. */
+  portal: boolean
 }
 
 export type Platform = {
@@ -215,6 +217,20 @@ export type ComponentHealth = {
   namespace: string
   workloads: Workload[]
   ready: boolean
+}
+
+export type ComponentDetail = {
+  name: string
+  title: string
+  description: string
+  namespace: string
+  version: string
+  installed: string
+  /** Where the component's own web UI is, signed in. Absent when it has none. */
+  portal_url?: string
+  workloads: Workload[]
+  pods: Pod[]
+  error?: string
 }
 
 export type PlatformHealth = { components: ComponentHealth[]; error?: string }
@@ -480,6 +496,13 @@ export const api = {
     request<Platform>('PUT', `/api/clusters/${clusterId}/tls`, { email, staging }),
   setIssuer: (clusterId: number, issuer: string) =>
     request<Platform>('PUT', `/api/clusters/${clusterId}/tls`, { issuer }),
+  component: (clusterId: number, name: string) =>
+    request<ComponentDetail>('GET', `/api/clusters/${clusterId}/platform/components/${name}`),
+  componentLogs: (clusterId: number, name: string, pod: string, container: string, tail: number, previous: boolean) =>
+    request<{ log: string }>(
+      'GET',
+      `/api/clusters/${clusterId}/platform/components/${name}/logs?${new URLSearchParams({ pod, container, tail: String(tail), previous: String(previous) })}`,
+    ),
   platformHealth: (clusterId: number) =>
     request<PlatformHealth>('GET', `/api/clusters/${clusterId}/platform/health`),
 

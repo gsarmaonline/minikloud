@@ -1,5 +1,6 @@
 import { Alert, Badge, Button, Card, Code, Group, Loader, Modal, ScrollArea, Select, Stack, Switch, Table, Text } from '@mantine/core'
 import { IconFileText } from '@tabler/icons-react'
+import type { UseQueryResult } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 
 import type { Pod } from '../../api'
@@ -28,10 +29,35 @@ function podBadge(p: Pod) {
   )
 }
 
+export type LogRequest = { pod: string; container: string; tail: number; previous: boolean }
+
+/** Where a list of pods comes from: an app's namespace, or a platform component's. */
+export type PodSource = {
+  pods: Pod[] | undefined
+  error?: string
+  fetching: boolean
+  /** A hook that reads the logs of one container. */
+  useLogs: (req: LogRequest | null, follow: boolean) => UseQueryResult<{ log: string }>
+}
+
 export function PodsCard({ appId }: { appId: number }) {
   const pods = useAppPods(appId, true)
+  return (
+    <PodsView
+      empty="No pods in this app's namespace."
+      source={{
+        pods: pods.data?.pods,
+        error: pods.data?.error,
+        fetching: pods.isFetching,
+        useLogs: (req, follow) => useAppLogs(appId, req, follow),
+      }}
+    />
+  )
+}
+
+export function PodsView({ source, empty }: { source: PodSource; empty: string }) {
   const [open, setOpen] = useState<Pod | null>(null)
-  const list = pods.data?.pods ?? []
+  const list = source.pods ?? []
 
   return (
     <Card withBorder padding={0}>
@@ -42,11 +68,11 @@ export function PodsCard({ appId }: { appId: number }) {
             CPU and memory come from the cluster's metrics server and lag by about a minute.
           </Text>
         </div>
-        {pods.isFetching && <Loader size="xs" />}
+        {source.fetching && <Loader size="xs" />}
       </Group>
-      {pods.data?.error && (
+      {source.error && (
         <Alert color="orange" mx="md" mb="md">
-          Could not read the pods: {pods.data.error}
+          Could not read the pods: {source.error}
         </Alert>
       )}
       {list.length > 0 && (
@@ -103,17 +129,17 @@ export function PodsCard({ appId }: { appId: number }) {
           </Table>
         </Table.ScrollContainer>
       )}
-      {pods.data && !pods.data.error && list.length === 0 && (
+      {source.pods && !source.error && list.length === 0 && (
         <Text size="sm" c="dimmed" px="md" pb="md">
-          No pods in this app's namespace.
+          {empty}
         </Text>
       )}
-      <LogModal appId={appId} pod={open} onClose={() => setOpen(null)} />
+      <LogModal useLogs={source.useLogs} pod={open} onClose={() => setOpen(null)} />
     </Card>
   )
 }
 
-function LogModal({ appId, pod, onClose }: { appId: number; pod: Pod | null; onClose: () => void }) {
+function LogModal({ useLogs, pod, onClose }: { useLogs: PodSource['useLogs']; pod: Pod | null; onClose: () => void }) {
   const [container, setContainer] = useState<string | null>(null)
   const [tail, setTail] = useState('200')
   const [previous, setPrevious] = useState(false)
@@ -129,7 +155,7 @@ function LogModal({ appId, pod, onClose }: { appId: number; pod: Pod | null; onC
 
   const chosen = container ?? pod?.containers[0] ?? ''
   const req = pod ? { pod: pod.name, container: chosen, tail: Number(tail), previous } : null
-  const logs = useAppLogs(appId, req, follow && !previous)
+  const logs = useLogs(req, follow && !previous)
 
   useEffect(() => {
     viewport.current?.scrollTo({ top: viewport.current.scrollHeight })

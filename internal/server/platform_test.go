@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"minikloud/internal/deploy"
 )
@@ -147,5 +149,14 @@ func TestOffsiteAPI(t *testing.T) {
 	}
 	if rec := do(h, "GET", "/api/clusters/999/offsite", "", cookie); rec.Code != http.StatusNotFound {
 		t.Fatalf("unknown cluster: %d", rec.Code)
+	}
+}
+
+func TestPortalNeedsALogin(t *testing.T) {
+	srv, _ := newTestServer(t, fstest.MapFS{"index.html": {Data: []byte("x")}})
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest("GET", "/portal/1/grafana/", nil))
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/login" {
+		t.Fatalf("a visitor without a session got %d %q, want a redirect to /login", rec.Code, rec.Header().Get("Location"))
 	}
 }

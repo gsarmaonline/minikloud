@@ -67,6 +67,9 @@ func (b Bundle) Desired(addons []string) map[string]bool {
 type TLS struct {
 	Email   string
 	Staging bool
+	// Cluster is the cluster the plan is for; the portals of its components
+	// are served at paths that include it.
+	Cluster int64
 }
 
 // DesiredFor is Desired for a cluster with certificate settings: a component
@@ -94,7 +97,7 @@ func (b Bundle) MakePlan(applied string, addons []string, installed []store.Inst
 // MakePlanFor is MakePlan for a cluster with certificate settings.
 func (b Bundle) MakePlanFor(applied string, addons []string, tls TLS, installed []store.InstalledComponent) (Plan, error) {
 	enabled := b.DesiredFor(addons, tls)
-	settings := Settings{enabled: enabled, ACMEEmail: tls.Email, ACMEStaging: tls.Staging}
+	settings := Settings{enabled: enabled, ClusterID: tls.Cluster, ACMEEmail: tls.Email, ACMEStaging: tls.Staging}
 	have := map[string]store.InstalledComponent{}
 	for _, ic := range installed {
 		have[ic.Component] = ic

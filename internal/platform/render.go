@@ -46,11 +46,10 @@ func Render(c Component, enabled map[string]bool) (Rendered, error) {
 
 // RenderWith is Render for a cluster with its own settings.
 func RenderWith(c Component, st Settings) (Rendered, error) {
-	enabled := st.enabled
 	var out string
 	switch {
 	case c.Helm != nil:
-		values, err := renderValues(c, enabled)
+		values, err := renderValues(c, st)
 		if err != nil {
 			return Rendered{}, err
 		}
@@ -89,13 +88,13 @@ func RenderWith(c Component, st Settings) (Rendered, error) {
 	return Rendered{Component: c, YAML: out, Hash: hex.EncodeToString(sum[:])}, nil
 }
 
-func renderValues(c Component, enabled map[string]bool) (string, error) {
+func renderValues(c Component, st Settings) (string, error) {
 	t, err := template.New(c.Name).Option("missingkey=error").Parse(c.Helm.Values)
 	if err != nil {
 		return "", fmt.Errorf("component %s values: %w", c.Name, err)
 	}
 	var b bytes.Buffer
-	if err := t.Execute(&b, Settings{enabled: enabled}); err != nil {
+	if err := t.Execute(&b, st); err != nil {
 		return "", fmt.Errorf("component %s values: %w", c.Name, err)
 	}
 	return b.String(), nil

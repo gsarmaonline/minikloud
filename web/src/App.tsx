@@ -12,6 +12,7 @@ import { LoginPage } from './pages/LoginPage'
 import { NodesPage } from './pages/NodesPage'
 import { OverviewPage } from './pages/OverviewPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { ComponentPage } from './pages/ComponentPage'
 import { PlatformPage } from './pages/PlatformPage'
 
 const router = createBrowserRouter([
@@ -29,6 +30,7 @@ const router = createBrowserRouter([
       { path: 'clusters', element: <ClustersPage /> },
       { path: 'clusters/:id', element: <ClusterDetailPage /> },
       { path: 'platform', element: <PlatformPage /> },
+      { path: 'platform/:clusterId/:name', element: <ComponentPage /> },
       { path: 'apps', element: <AppsPage /> },
       { path: 'apps/import', element: <ImportAppPage /> },
       { path: 'apps/:id', element: <AppDetailPage /> },

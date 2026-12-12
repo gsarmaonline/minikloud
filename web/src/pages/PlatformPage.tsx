@@ -1,4 +1,5 @@
 import { Alert, Badge, Button, Card, Group, Loader, Stack, Table, Text, Title } from '@mantine/core'
+import { IconExternalLink } from '@tabler/icons-react'
 import { Link } from 'react-router'
 
 import type { Cluster, ComponentHealth } from '../api'
@@ -96,6 +97,7 @@ function ManagedPlatform({ cluster }: { cluster: Cluster }) {
                 <Table.Th>Component</Table.Th>
                 <Table.Th>Version</Table.Th>
                 <Table.Th>Running</Table.Th>
+                <Table.Th />
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
@@ -106,8 +108,11 @@ function ManagedPlatform({ cluster }: { cluster: Cluster }) {
                   return (
                     <Table.Tr key={c.name}>
                       <Table.Td>
-                        <Text size="sm" fw={500}>
+                        <Text size="sm" fw={500} component={Link} to={`/platform/${cluster.id}/${c.name}`} c="inherit">
                           {c.title}
+                        </Text>
+                        <Text size="xs" c="dimmed">
+                          {c.description}
                         </Text>
                       </Table.Td>
                       <Table.Td>
@@ -124,6 +129,21 @@ function ManagedPlatform({ cluster }: { cluster: Cluster }) {
                               .map((w) => `${w.name} ${w.ready}/${w.desired}`)
                               .join(', ')}
                           </Text>
+                        )}
+                      </Table.Td>
+                      <Table.Td ta="right">
+                        {c.portal && (
+                          <Button
+                            component="a"
+                            href={`/portal/${cluster.id}/${c.name}/`}
+                            target="_blank"
+                            rel="noopener"
+                            size="xs"
+                            variant="light"
+                            rightSection={<IconExternalLink size={14} />}
+                          >
+                            Open
+                          </Button>
                         )}
                       </Table.Td>
                     </Table.Tr>

@@ -29,10 +29,11 @@ var ErrHostKeyMismatch = errors.New("host key changed since first contact; if th
 
 // Manager connects to nodes over SSH using minikloud's own key.
 type Manager struct {
-	store  *store.Store
-	signer ssh.Signer
-	box    *secrets.Box
-	logger *slog.Logger
+	tunnels tunnels
+	store   *store.Store
+	signer  ssh.Signer
+	box     *secrets.Box
+	logger  *slog.Logger
 }
 
 func NewManager(st *store.Store, signer ssh.Signer, box *secrets.Box, logger *slog.Logger) *Manager {
