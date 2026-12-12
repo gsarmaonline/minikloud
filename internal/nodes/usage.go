@@ -101,8 +101,14 @@ func (m *Manager) record(ctx context.Context, id int64, facts store.NodeFacts, c
 	prev := m.last[id]
 	m.last[id] = cur
 	m.mu.Unlock()
-	values := measure(prev, cur, facts)
-	if err := m.store.AddMetrics(ctx, "node:"+strconv.FormatInt(id, 10), cur.at, values); err != nil {
-		m.logger.Error("record node metrics", "node", id, "err", err)
+	if m.metrics == nil {
+		return
 	}
+	// Keeping them can be slow, and a check does not wait for it.
+	values := measure(prev, cur, facts)
+	go func() {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+		defer cancel()
+		_ = m.metrics.Add(cctx, "node", strconv.FormatInt(id, 10), "", cur.at, values)
+	}()
 }

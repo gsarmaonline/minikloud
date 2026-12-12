@@ -490,8 +490,13 @@ Manager, per-app access rules (every app can refer to every secret), and showing
   server. Managed cloud databases are not browsable yet.
 - **Usage history.** Nodes are measured at every check (a minute): CPU, memory, disk, network and load.
   Apps and in-cluster data services are measured from the metrics server: CPU, memory, pods and restarts.
-  Charts on the node, cluster, app and data pages show 1 hour to 14 days, which is how long
-  measurements are kept. A gap is a time the machine could not be reached.
+  The measurements are pushed to the VictoriaMetrics of one cluster, the one chosen under Settings, Metrics
+  (turn VictoriaMetrics on in that cluster's Platform tab first), and are not kept in minikloud's own
+  database. The charts on the node, cluster, app and data pages read them back with PromQL, from 1 hour to
+  14 days; retention is the VictoriaMetrics add-on's (30 days). minikloud reaches it through the cluster's
+  server node, so nothing is exposed. A gap is a time the machine could not be reached, and while no cluster
+  is chosen, or it does not answer, nothing is kept and the charts say so. The same cluster's Grafana can
+  chart the `minikloud_*` series.
 - **Terminal.** A node's page has a terminal: a shell as the node's SSH user, carried over a WebSocket and
   checked against the host key like every other connection. Only a page of minikloud's own origin can
   open one. At most 8 are open at once, and one closes after half an hour without typing or 8 hours.

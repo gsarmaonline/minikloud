@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"minikloud/internal/kube"
+	"minikloud/internal/tsdb"
 )
 
 // RunUsage measures what each app and each data service uses, every interval,
@@ -25,6 +26,9 @@ func (e *Engine) RunUsage(ctx context.Context, every time.Duration) {
 		}
 	}
 }
+
+// SetMetrics says where to keep what apps and data services use.
+func (e *Engine) SetMetrics(s tsdb.Sink) { e.metrics = s }
 
 func (e *Engine) sampleUsage(ctx context.Context) {
 	clusters, err := e.store.ListClusters(ctx)
@@ -55,9 +59,12 @@ func (e *Engine) sampleUsage(ctx context.Context) {
 			continue
 		}
 		now := time.Now()
+		if e.metrics == nil {
+			continue
+		}
 		for subject, values := range podMeasures(pods, byName) {
-			if err := e.store.AddMetrics(ctx, subject, now, values); err != nil {
-				e.logger.Warn("record usage", "subject", subject, "err", err)
+			if kind, id, name, ok := tsdb.ParseSubject(subject); ok {
+				_ = e.metrics.Add(ctx, kind, id, name, now, values)
 			}
 		}
 	}

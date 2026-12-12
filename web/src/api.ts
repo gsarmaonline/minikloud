@@ -105,7 +105,13 @@ export type Metrics = {
   to: number
   step: number
   series: { metric: string; label?: string; points: { t: number; v: number }[] }[]
+  /** Why nothing could be read, and whether that is because no cluster keeps measurements. */
+  error?: string
+  no_home?: boolean
 }
+
+/** The cluster whose VictoriaMetrics keeps the measurements. */
+export type MetricsHome = { cluster_id: number | null; cluster_name?: string; error?: string }
 export type MetricsRange = '1h' | '6h' | '24h' | '7d' | '14d'
 
 /** What a data service holds, in the shape of its engine. */
@@ -542,6 +548,8 @@ export const api = {
 
   sshKey: () => request<SSHKey>('GET', '/api/ssh-key'),
   nodes: () => request<Node[]>('GET', '/api/nodes'),
+  metricsHome: () => request<MetricsHome>('GET', '/api/metrics/home'),
+  setMetricsHome: (clusterId: number | null) => request<MetricsHome>('PUT', '/api/metrics/home', { cluster_id: clusterId }),
   metrics: (subject: string, range: MetricsRange) =>
     request<Metrics>('GET', `/api/metrics?subject=${encodeURIComponent(subject)}&range=${range}`),
   createNode: (n: NewNode) => request<Node>('POST', '/api/nodes', n),

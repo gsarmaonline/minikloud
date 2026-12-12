@@ -24,6 +24,7 @@ import (
 	"minikloud/internal/secretstore"
 	"minikloud/internal/store"
 	"minikloud/internal/tfstate"
+	"minikloud/internal/tsdb"
 )
 
 type Server struct {
@@ -39,6 +40,7 @@ type Server struct {
 	portals     portals
 	secretstore *secretstore.Service
 	gitsync     *gitsync.Service
+	tsdb        *tsdb.VM
 }
 
 // New returns the HTTP handler: JSON API under /api/, and the SPA for
@@ -48,6 +50,9 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 
 	for _, o := range opts {
 		o(s)
+	}
+	if s.tsdb == nil {
+		s.tsdb = tsdb.New(nm, st.MetricsHome, logger)
 	}
 	if s.gitsync == nil {
 		s.gitsync = gitsync.New(st, de, pe, box, filepath.Join(cfg.DataDir, "gitsync"), nil, logger)
@@ -128,6 +133,8 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("GET /api/resources", s.requireAuth(s.listResources))
 	api.HandleFunc("GET /api/attachments", s.requireAuth(s.listAttachments))
 	api.HandleFunc("GET /api/metrics", s.requireAuth(s.metrics))
+	api.HandleFunc("GET /api/metrics/home", s.requireAuth(s.getMetricsHome))
+	api.HandleFunc("PUT /api/metrics/home", s.requireAuth(s.setMetricsHome))
 	api.HandleFunc("GET /api/nodes/{id}/terminal", s.requireAuth(s.nodeTerminal))
 	api.HandleFunc("GET /api/apps/{id}/resources", s.requireAuth(s.appResources))
 	api.HandleFunc("POST /api/apps/{id}/resources/check", s.requireAuth(s.checkAppResources))

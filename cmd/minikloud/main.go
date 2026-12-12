@@ -24,6 +24,7 @@ import (
 	"minikloud/internal/server"
 	"minikloud/internal/store"
 	"minikloud/internal/tfstate"
+	"minikloud/internal/tsdb"
 	"minikloud/site"
 	"minikloud/web"
 )
@@ -86,6 +87,9 @@ func run(logger *slog.Logger) error {
 	de := deploy.NewEngine(st, runner, box, logger)
 	go purgeExpiredSessions(ctx, st, logger)
 	go de.RunAlerts(ctx, 2*time.Minute)
+	vm := tsdb.New(nm, st.MetricsHome, logger)
+	nm.SetMetrics(vm)
+	de.SetMetrics(vm)
 	go de.RunUsage(ctx, time.Minute)
 	go nm.Run(ctx, time.Minute)
 
@@ -111,7 +115,7 @@ func run(logger *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           server.New(cfg, st, nm, pe, de, box, provisioner, web.Dist(), site.FS, logger, server.WithGitSync(gs)),
+		Handler:           server.New(cfg, st, nm, pe, de, box, provisioner, web.Dist(), site.FS, logger, server.WithGitSync(gs), server.WithMetrics(vm)),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	ln, err := net.Listen("tcp", cfg.Addr)

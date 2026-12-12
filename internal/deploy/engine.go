@@ -19,6 +19,7 @@ import (
 	"minikloud/internal/secrets"
 	"minikloud/internal/spec"
 	"minikloud/internal/store"
+	"minikloud/internal/tsdb"
 )
 
 // deployTimeout bounds a whole deploy: data services, the release command
@@ -37,6 +38,8 @@ type Engine struct {
 	runner Runner
 	box    *secrets.Box
 	logger *slog.Logger
+	// metrics keeps what apps and data services use; nil keeps nothing.
+	metrics tsdb.Sink
 
 	mu       sync.Mutex
 	queued   map[int64]*Push     // apps with a webhook deploy waiting for the running one, and the push to deploy
@@ -431,7 +434,8 @@ func (e *Engine) RemoveWith(ctx context.Context, app store.App, destroyResources
 		}
 	}
 	id := strconv.FormatInt(app.ID, 10)
-	_ = e.store.DeleteMetrics(ctx, "app:"+id)
-	_ = e.store.DeleteMetrics(ctx, "attachment:"+id+"/")
+	if e.metrics != nil {
+		e.metrics.Forget(ctx, "app", id)
+	}
 	return e.store.DeleteApp(ctx, app.ID)
 }

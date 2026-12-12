@@ -18,6 +18,7 @@ import (
 
 	"minikloud/internal/secrets"
 	"minikloud/internal/store"
+	"minikloud/internal/tsdb"
 )
 
 const (
@@ -36,9 +37,13 @@ type Manager struct {
 	logger  *slog.Logger
 
 	// last is the previous reading of each node, which a rate needs.
-	mu   sync.Mutex
-	last map[int64]usage
+	mu      sync.Mutex
+	last    map[int64]usage
+	metrics tsdb.Sink
 }
+
+// SetMetrics says where to keep what each check measures.
+func (m *Manager) SetMetrics(s tsdb.Sink) { m.metrics = s }
 
 func NewManager(st *store.Store, signer ssh.Signer, box *secrets.Box, logger *slog.Logger) *Manager {
 	return &Manager{store: st, signer: signer, box: box, logger: logger, last: map[int64]usage{}}
@@ -107,9 +112,6 @@ func (m *Manager) Run(ctx context.Context, interval time.Duration) {
 			return
 		case <-t.C:
 			m.CheckAll(ctx)
-			if err := m.store.PruneMetrics(ctx, time.Now().Add(-store.MetricsKeep)); err != nil {
-				m.logger.Error("prune metrics", "err", err)
-			}
 		}
 	}
 }

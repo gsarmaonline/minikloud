@@ -1,5 +1,6 @@
-import { Alert, Card, Group, Loader, SegmentedControl, SimpleGrid, Stack, Text } from '@mantine/core'
+import { Alert, Anchor, Card, Group, Loader, SegmentedControl, SimpleGrid, Stack, Text } from '@mantine/core'
 import { useState } from 'react'
+import { Link } from 'react-router'
 
 import type { MetricsRange } from '../../api'
 import { useMetrics } from '../../apps'
@@ -42,13 +43,21 @@ export function UsagePanel({ subject, charts }: { subject: string; charts: Chart
     <Stack gap="md">
       <Group justify="space-between">
         <Text c="dimmed" size="sm">
-          Measured every minute and kept for 14 days. A gap is a time the machine could not be reached.
+          Measured every minute and kept in VictoriaMetrics. A gap is a time the machine could not be reached.
         </Text>
         <SegmentedControl size="xs" value={range} onChange={(v) => setRange(v as MetricsRange)} data={RANGES} />
       </Group>
       {isPending && <Loader />}
       {error && <Alert color="red">{error.message}</Alert>}
-      {data && (
+      {data?.error && (
+        <Alert color={data.no_home ? 'blue' : 'orange'} title={data.no_home ? 'Measurements are not kept yet' : 'Could not read the measurements'}>
+          {data.error}{' '}
+          <Anchor component={Link} to="/settings">
+            Open Settings
+          </Anchor>
+        </Alert>
+      )}
+      {data && !data.error && (
         <SimpleGrid cols={{ base: 1, lg: 2 }}>
           {charts.map((c) => {
             const lines: Line[] = []

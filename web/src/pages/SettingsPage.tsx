@@ -4,6 +4,7 @@ import { IconPlus, IconTrash } from '@tabler/icons-react'
 import { Link } from 'react-router'
 
 import { GitSyncCard } from '../components/GitSyncCard'
+import { MetricsCard } from '../components/MetricsCard'
 import { AddAccount } from '../components/clusters/CloudServersModal'
 import { useCloudAccounts, useDeleteCloudAccount } from '../clusters'
 import { formatRelative } from '../format'
@@ -102,6 +103,7 @@ export function SettingsPage() {
         </Text>
       </div>
       <CloudAccounts />
+      <MetricsCard />
       <GitSyncCard />
     </Stack>
   )

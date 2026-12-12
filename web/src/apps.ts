@@ -255,6 +255,20 @@ export function usePlatformHealth(clusterId: number, enabled: boolean) {
 export const useResources = (appId?: number) =>
   useQuery({ queryKey: ['resources', appId ?? 'all'], queryFn: () => api.resources(appId), refetchInterval: 15_000 })
 
+export const useMetricsHome = () => useQuery({ queryKey: ['metrics-home'], queryFn: api.metricsHome })
+
+export function useSetMetricsHome() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.setMetricsHome,
+    onError: notifyError,
+    onSuccess: (data) => {
+      qc.setQueryData(['metrics-home'], data)
+      qc.invalidateQueries({ queryKey: ['metrics'] })
+    },
+  })
+}
+
 /** What was measured for a node, cluster, app or data service. */
 export const useMetrics = (subject: string, range: MetricsRange) =>
   useQuery({ queryKey: ['metrics', subject, range], queryFn: () => api.metrics(subject, range), refetchInterval: 60_000 })
