@@ -98,6 +98,9 @@ export function Chart({
               <path d={`${path(l.points)}L${x(l.points[l.points.length - 1].t)},${y(0)}L${x(l.points[0].t)},${y(0)}Z`} fill={l.color} opacity={0.12} stroke="none" />
             )}
             <path d={path(l.points)} fill="none" stroke={l.color} strokeWidth={1.6} strokeLinejoin="round" />
+            {/* A line needs two points: show the points while there are few, so a new measure is visible. */}
+            {l.points.length <= 90 &&
+              l.points.map((p) => <circle key={p.t} cx={x(p.t)} cy={y(p.v)} r={l.points.length < 12 ? 3 : 2} fill={l.color} />)}
           </g>
         ))}
         {near !== null && <line x1={x(near)} x2={x(near)} y1={PAD.t} y2={PAD.t + ih} stroke="var(--mantine-color-dimmed)" strokeDasharray="2 2" />}

@@ -2,7 +2,7 @@ import { Alert, Anchor, Card, Group, Loader, SegmentedControl, SimpleGrid, Stack
 import { useState } from 'react'
 import { Link } from 'react-router'
 
-import type { MetricsRange } from '../../api'
+import type { Metrics, MetricsRange } from '../../api'
 import { useMetrics } from '../../apps'
 import { formatBytes } from '../../format'
 import { Chart, type Line } from './Chart'
@@ -57,6 +57,7 @@ export function UsagePanel({ subject, charts }: { subject: string; charts: Chart
           </Anchor>
         </Alert>
       )}
+      {data && !data.error && <Since data={data} />}
       {data && !data.error && (
         <SimpleGrid cols={{ base: 1, lg: 2 }}>
           {charts.map((c) => {
@@ -93,6 +94,20 @@ export function UsagePanel({ subject, charts }: { subject: string; charts: Chart
         </SimpleGrid>
       )}
     </Stack>
+  )
+}
+
+/** Says so when the measurements start part way into the span, so a short line is not taken for a broken chart. */
+function Since({ data }: { data: Metrics }) {
+  const first = Math.min(...data.series.flatMap((s) => s.points.map((p) => p.t)))
+  if (!Number.isFinite(first)) {
+    return <Text size="sm" c="dimmed">Nothing has been measured yet. The first values arrive within a minute or two.</Text>
+  }
+  if (first - data.from < (data.to - data.from) * 0.1) return null
+  return (
+    <Text size="sm" c="dimmed">
+      Measured since {new Date(first * 1000).toLocaleString()}. Earlier times have no values.
+    </Text>
   )
 }
 
