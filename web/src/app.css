@@ -1,0 +1,13 @@
+/* Cards that link somewhere lift a little on hover so they read as clickable. */
+.mk-hover-card {
+  display: block;
+  border-radius: var(--mantine-radius-default);
+  transition: border-color 120ms, background-color 120ms;
+}
+.mk-hover-card:hover {
+  background-color: var(--mantine-color-default-hover);
+}
+a.mk-hover-card:hover > .mantine-Card-root,
+.mk-hover-card:hover > .mantine-Card-root {
+  border-color: var(--mantine-primary-color-filled);
+}

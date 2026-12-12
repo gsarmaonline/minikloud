@@ -7,8 +7,8 @@ import {
   Loader,
   Modal,
   SegmentedControl,
-  SimpleGrid,
   Stack,
+  Table,
   Text,
   Textarea,
   TextInput,
@@ -19,6 +19,7 @@ import { useDisclosure } from '@mantine/hooks'
 import { IconPlus, IconTopologyStar3 } from '@tabler/icons-react'
 import { Link, useNavigate } from 'react-router'
 
+import { useApps } from '../apps'
 import { useClusters, useCreateCluster } from '../clusters'
 
 function CreateClusterModal({ opened, onClose }: { opened: boolean; onClose: () => void }) {
@@ -109,6 +110,7 @@ function CreateClusterModal({ opened, onClose }: { opened: boolean; onClose: () 
 
 export function ClustersPage() {
   const { data: clusters, isPending, isError, error } = useClusters()
+  const { data: apps } = useApps()
   const [opened, modal] = useDisclosure()
 
   return (
@@ -141,43 +143,71 @@ export function ClustersPage() {
         </Card>
       )}
 
-      <SimpleGrid cols={{ base: 1, sm: 2, lg: 3 }}>
-        {clusters?.map((c) => (
-          <Card
-            key={c.id}
-            withBorder
-            padding="lg"
-            component={Link}
-            to={`/clusters/${c.id}`}
-            style={{ textDecoration: 'none', color: 'inherit' }}
-          >
-            <Group justify="space-between" mb="xs">
-              <Group gap="xs">
-                <IconTopologyStar3 size={20} stroke={1.5} />
-                <Text fw={600}>{c.name}</Text>
-              </Group>
-              {c.kind === 'kubeconfig' ? (
-                <Badge color="blue" variant="light">
-                  existing
-                </Badge>
-              ) : c.servers > 0 ? (
-                <Badge color="green" variant="light">
-                  running
-                </Badge>
-              ) : (
-                <Badge color="gray" variant="light">
-                  not installed
-                </Badge>
-              )}
-            </Group>
-            <Text size="sm" c="dimmed">
-              {c.kind === 'kubeconfig'
-                ? 'Connected with a kubeconfig'
-                : `${c.node_count} ${c.node_count === 1 ? 'node' : 'nodes'} · ${c.servers} server · ${c.agents} ${c.agents === 1 ? 'agent' : 'agents'}`}
-            </Text>
-          </Card>
-        ))}
-      </SimpleGrid>
+      {clusters && clusters.length > 0 && (
+        <Card withBorder padding={0}>
+          <Table.ScrollContainer minWidth={560}>
+            <Table verticalSpacing="sm" horizontalSpacing="md" highlightOnHover>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Name</Table.Th>
+                  <Table.Th>Type</Table.Th>
+                  <Table.Th>Nodes</Table.Th>
+                  <Table.Th>Apps</Table.Th>
+                  <Table.Th>Status</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {clusters.map((c) => {
+                  const existing = c.kind === 'kubeconfig'
+                  const here = apps?.filter((a) => a.cluster_id === c.id).length
+                  return (
+                    <Table.Tr key={c.id}>
+                      <Table.Td>
+                        <Group gap="xs" wrap="nowrap">
+                          <IconTopologyStar3 size={18} stroke={1.5} />
+                          <Text component={Link} to={`/clusters/${c.id}`} fw={600} size="sm" c="inherit">
+                            {c.name}
+                          </Text>
+                        </Group>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm" c="dimmed">
+                          {existing ? 'Existing (kubeconfig)' : 'k3s'}
+                        </Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm" c={existing ? 'dimmed' : undefined}>
+                          {existing
+                            ? '–'
+                            : `${c.node_count} (${c.servers} server, ${c.agents} ${c.agents === 1 ? 'agent' : 'agents'})`}
+                        </Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm">{here ?? '–'}</Text>
+                      </Table.Td>
+                      <Table.Td>
+                        {existing ? (
+                          <Badge color="blue" variant="light">
+                            existing
+                          </Badge>
+                        ) : c.servers > 0 ? (
+                          <Badge color="green" variant="light">
+                            running
+                          </Badge>
+                        ) : (
+                          <Badge color="gray" variant="light">
+                            not installed
+                          </Badge>
+                        )}
+                      </Table.Td>
+                    </Table.Tr>
+                  )
+                })}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
+        </Card>
+      )}
 
       <CreateClusterModal opened={opened} onClose={modal.close} />
     </Stack>

@@ -4,7 +4,7 @@ import { useState } from 'react'
 import type { Job } from '../../api'
 import { useCloudAccounts, useCloudOptions, useCreateCloudAccount, useProvision } from '../../clusters'
 
-function AddAccount({ onDone }: { onDone: (id: number) => void }) {
+export function AddAccount({ onDone }: { onDone: (id: number) => void }) {
   const create = useCreateCloudAccount()
   const [provider, setProvider] = useState<string>('hetzner')
   const [name, setName] = useState('hetzner')

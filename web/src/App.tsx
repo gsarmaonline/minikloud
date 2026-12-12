@@ -11,7 +11,7 @@ import { ImportAppPage } from './pages/ImportAppPage'
 import { LoginPage } from './pages/LoginPage'
 import { NodesPage } from './pages/NodesPage'
 import { OverviewPage } from './pages/OverviewPage'
-import { PlaceholderPage } from './pages/PlaceholderPage'
+import { SettingsPage } from './pages/SettingsPage'
 import { PlatformPage } from './pages/PlatformPage'
 
 const router = createBrowserRouter([
@@ -38,7 +38,7 @@ const router = createBrowserRouter([
       },
       {
         path: 'settings',
-        element: <PlaceholderPage title="Settings" description="Account and platform settings." />,
+        element: <SettingsPage />,
       },
     ],
   },

@@ -63,6 +63,14 @@ export function useCreateCloudAccount() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['cloud', 'accounts'] }),
   })
 }
+export function useDeleteCloudAccount() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.deleteCloudAccount,
+    onError: notifyError,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['cloud', 'accounts'] }),
+  })
+}
 export const useProvision = (clusterId: number) =>
   useInvalidating((input: Parameters<typeof api.provision>[1]) => api.provision(clusterId, input))
 export const useCloudStatus = (clusterId: number) =>
