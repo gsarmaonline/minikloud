@@ -1,8 +1,8 @@
-import { Alert, Badge, Button, Card, Checkbox, Group, Loader, Stack, Text, Textarea, Title } from '@mantine/core'
+import { Alert, Badge, Button, Card, Checkbox, Group, Loader, Stack, Tabs, Text, Textarea, Title } from '@mantine/core'
 import { IconArrowLeft, IconArrowUpRight, IconFileText, IconRocket, IconStack2, IconTrash } from '@tabler/icons-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 
 import { useApp, useAppStatus, useDeleteApp, useDeployApp, useResources, useUpdateAppSpec } from '../apps'
 import { AppStatusBadge } from '../components/apps/AppStatusBadge'
@@ -20,6 +20,8 @@ import { formatRelative } from '../format'
 export function AppDetailPage() {
   const id = Number(useParams().id)
   const navigate = useNavigate()
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') ?? 'overview'
   const qc = useQueryClient()
   const { data: app, isPending, isError, error } = useApp(id)
   const live = app !== undefined && app.status !== 'draft'
@@ -187,81 +189,106 @@ export function AppDetailPage() {
         </Alert>
       )}
 
-      {live && (
-        <Card withBorder padding={0}>
-          <Group p="md" justify="space-between">
-            <Text fw={600}>Processes</Text>
-            {status.isFetching && <Loader size="xs" />}
-          </Group>
-          {status.data?.error && (
-            <Alert color="orange" mx="md" mb="md">
-              Could not read the cluster: {status.data.error}
-            </Alert>
-          )}
-          {status.data && status.data.workloads.length > 0 && <WorkloadTable workloads={status.data.workloads} />}
-          {status.data && !status.data.error && status.data.workloads.length === 0 && (
-            <Text size="sm" c="dimmed" px="md" pb="md">
-              Nothing is running for this app on the cluster.
-            </Text>
-          )}
-        </Card>
-      )}
-
-      <ResourcesCard app={app} onShowLog={setJobId} />
-
-      {live && <PodsCard appId={id} />}
-
-      <ReleasesCard app={app} onShowLog={setJobId} onStarted={setJobId} />
-
-      <PushDeployCard app={app} />
-
-      <BackupsCard app={app} onShowLog={setJobId} />
-
-      <Card withBorder padding="lg">
-        <Stack>
-          <div>
-            <Text fw={600}>Spec</Text>
-            <Text size="sm" c="dimmed">
-              Secret values and database passwords are kept by minikloud and are not shown. Leave a value empty to
-              keep it, or type a new one to replace it. Add <code>domains: [app.example.com]</code> to a web service to serve
-              it over HTTP on port 80 of the cluster's nodes; DNS must point at them. Replace a service's
-              <code>image</code> with <code>build: {'{'}repo: https://github.com/org/repo, ref: main{'}'}</code> to
-              build it from the repository's Dockerfile on each deploy. Changes apply on the next deploy.
-            </Text>
-          </div>
-          <Textarea
-            aria-label="App spec"
-            autosize
-            minRows={10}
-            maxRows={36}
-            styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)', fontSize: 13 } }}
-            value={spec}
-            onChange={(e) => setDraft(e.currentTarget.value)}
-            disabled={deploying}
-          />
-          {app.environment && (
-            <Text size="xs" c="dimmed">
-              This app runs in <b>{app.environment}</b>. Add an <code>envs: {'{'}{app.environment}: ...{'}'}</code> block to
-              change replicas, size, image, domains or variables for one environment only; everything else is shared.
-            </Text>
-          )}
-          <Group justify="flex-end">
-            {app.base && (
-              <Checkbox
-                label="Apply to every environment"
-                checked={all}
-                onChange={(e) => setAll(e.currentTarget.checked)}
-              />
+      <Tabs
+        value={tab}
+        onChange={(v) => setParams(v && v !== 'overview' ? { tab: v } : {}, { replace: true })}
+        keepMounted={false}
+      >
+        <Tabs.List>
+          <Tabs.Tab value="overview">Overview</Tabs.Tab>
+          <Tabs.Tab value="releases">Releases</Tabs.Tab>
+          <Tabs.Tab value="storage">Storage</Tabs.Tab>
+          <Tabs.Tab value="spec">Spec</Tabs.Tab>
+        </Tabs.List>
+        <Tabs.Panel value="overview" pt="md">
+          <Stack>
+            {live && (
+              <Card withBorder padding={0}>
+                <Group p="md" justify="space-between">
+                  <Text fw={600}>Processes</Text>
+                  {status.isFetching && <Loader size="xs" />}
+                </Group>
+                {status.data?.error && (
+                  <Alert color="orange" mx="md" mb="md">
+                    Could not read the cluster: {status.data.error}
+                  </Alert>
+                )}
+                {status.data && status.data.workloads.length > 0 && <WorkloadTable workloads={status.data.workloads} />}
+                {status.data && !status.data.error && status.data.workloads.length === 0 && (
+                  <Text size="sm" c="dimmed" px="md" pb="md">
+                    Nothing is running for this app on the cluster.
+                  </Text>
+                )}
+              </Card>
             )}
-            <Button variant="default" disabled={!dirty} onClick={() => setDraft(null)}>
-              Discard
-            </Button>
-            <Button disabled={!dirty || deploying} loading={update.isPending} onClick={() => update.mutate({ spec, all, base: app.git_commit }, { onSuccess: () => setDraft(null) })}>
-              Save spec
-            </Button>
-          </Group>
-        </Stack>
-      </Card>
+
+            {live && <PodsCard appId={id} />}
+          </Stack>
+        </Tabs.Panel>
+        <Tabs.Panel value="releases" pt="md">
+          <Stack>
+            <ReleasesCard app={app} onShowLog={setJobId} onStarted={setJobId} />
+
+            <PushDeployCard app={app} />
+          </Stack>
+        </Tabs.Panel>
+        <Tabs.Panel value="storage" pt="md">
+          <Stack>
+            <ResourcesCard app={app} onShowLog={setJobId} />
+
+            <BackupsCard app={app} onShowLog={setJobId} />
+          </Stack>
+        </Tabs.Panel>
+        <Tabs.Panel value="spec" pt="md">
+          <Stack>
+            <Card withBorder padding="lg">
+              <Stack>
+                <div>
+                  <Text fw={600}>Spec</Text>
+                  <Text size="sm" c="dimmed">
+                    Secret values and database passwords are kept by minikloud and are not shown. Leave a value empty to
+                    keep it, or type a new one to replace it. Add <code>domains: [app.example.com]</code> to a web service to serve
+                    it over HTTP on port 80 of the cluster's nodes; DNS must point at them. Replace a service's
+                    <code>image</code> with <code>build: {'{'}repo: https://github.com/org/repo, ref: main{'}'}</code> to
+                    build it from the repository's Dockerfile on each deploy. Changes apply on the next deploy.
+                  </Text>
+                </div>
+                <Textarea
+                  aria-label="App spec"
+                  autosize
+                  minRows={10}
+                  maxRows={36}
+                  styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)', fontSize: 13 } }}
+                  value={spec}
+                  onChange={(e) => setDraft(e.currentTarget.value)}
+                  disabled={deploying}
+                />
+                {app.environment && (
+                  <Text size="xs" c="dimmed">
+                    This app runs in <b>{app.environment}</b>. Add an <code>envs: {'{'}{app.environment}: ...{'}'}</code> block to
+                    change replicas, size, image, domains or variables for one environment only; everything else is shared.
+                  </Text>
+                )}
+                <Group justify="flex-end">
+                  {app.base && (
+                    <Checkbox
+                      label="Apply to every environment"
+                      checked={all}
+                      onChange={(e) => setAll(e.currentTarget.checked)}
+                    />
+                  )}
+                  <Button variant="default" disabled={!dirty} onClick={() => setDraft(null)}>
+                    Discard
+                  </Button>
+                  <Button disabled={!dirty || deploying} loading={update.isPending} onClick={() => update.mutate({ spec, all, base: app.git_commit }, { onSuccess: () => setDraft(null) })}>
+                    Save spec
+                  </Button>
+                </Group>
+              </Stack>
+            </Card>
+          </Stack>
+        </Tabs.Panel>
+      </Tabs>
 
       <AddToEnvironmentModal
         app={app}
