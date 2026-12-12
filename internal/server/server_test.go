@@ -39,6 +39,9 @@ func newTestServerFull(t *testing.T, cfg config.Config, dist fstest.MapFS, site 
 	}
 	t.Cleanup(func() { st.Close() })
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if cfg.DataDir == "" {
+		cfg.DataDir = t.TempDir() // git sync keeps a working copy here
+	}
 	signer, err := nodes.LoadOrCreateKey(t.TempDir() + "/id_ed25519")
 	if err != nil {
 		t.Fatal(err)

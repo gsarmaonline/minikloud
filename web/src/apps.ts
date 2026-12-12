@@ -207,7 +207,7 @@ export function useCreateApp() {
 export function useUpdateAppSpec(id: number) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: ({ spec, all }: { spec: string; all?: boolean }) => api.updateAppSpec(id, spec, all),
+    mutationFn: ({ spec, all, base }: { spec: string; all?: boolean; base?: string }) => api.updateAppSpec(id, spec, all, base),
     onError: notifyError,
     onSuccess: (app) => {
       qc.setQueryData(['apps', id], app)

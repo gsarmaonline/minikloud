@@ -24,7 +24,10 @@ const (
 	ActionDeploy = "deploy"
 	// ActionOrphan is an app minikloud has and the repository does not. It is
 	// left alone.
-	ActionOrphan  = "orphan"
+	ActionOrphan = "orphan"
+	// ActionDelete is an app that sync managed and whose file was removed,
+	// when pruning is on.
+	ActionDelete  = "delete"
 	ActionInvalid = "invalid"
 )
 
@@ -44,6 +47,9 @@ type Item struct {
 	Note  string `json:"note,omitempty"`
 	// Applied is true once the change was made. JobID is the deploy it started.
 	Applied bool `json:"applied,omitempty"`
+	// Removed marks an app that sync managed and whose file is gone from the
+	// repository, whether or not pruning deleted it.
+	Removed bool `json:"removed,omitempty"`
 	// Pending marks an app that was saved and still has to be deployed.
 	Pending bool  `json:"pending,omitempty"`
 	JobID   int64 `json:"job_id,omitempty"`
@@ -56,7 +62,7 @@ type Item struct {
 }
 
 func (i Item) changes() bool {
-	return i.Action == ActionCreate || i.Action == ActionUpdate || i.Action == ActionDeploy
+	return i.Action == ActionCreate || i.Action == ActionUpdate || i.Action == ActionDeploy || i.Action == ActionDelete
 }
 
 var emailRe = regexp.MustCompile(`^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$`)
@@ -83,7 +89,11 @@ func (s *Service) plan(ctx context.Context, dir string) ([]Item, error) {
 	for _, a := range apps {
 		appByName[a.Name] = a
 	}
-	pending := s.pending(ctx)
+	g, err := s.st.GitSync(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pending, prevManaged := s.previous(ctx)
 	seen := map[string]string{} // app name -> path that declared it
 	inRepo := map[string]bool{}
 
@@ -116,12 +126,36 @@ func (s *Service) plan(ctx context.Context, dir string) ([]Item, error) {
 			items = append(items, it)
 		}
 	}
+	var doomed []int // indexes of items that would be deleted
+	var removed int  // apps that were managed and are gone from the repository
 	for _, a := range apps {
 		if inRepo[a.Name] || a.Environment != "" {
 			continue
 		}
-		items = append(items, Item{Kind: "app", Cluster: clusterName(clusters, a.ClusterID), Name: a.Name, Action: ActionOrphan,
-			Note: "not in the repository; left as it is"})
+		it := Item{Kind: "app", Cluster: clusterName(clusters, a.ClusterID), Name: a.Name, Action: ActionOrphan,
+			Note: "not in the repository; left as it is", appID: a.ID}
+		// Only an app that sync managed and that was then removed from the
+		// repository is deleted; one it never saw is left alone.
+		if prevManaged[a.Name] {
+			it.Removed = true
+			removed++
+		}
+		if g.Prune && prevManaged[a.Name] {
+			if why := s.pruneBlock(a); why != "" {
+				it.Note = "removed from the repository, but not deleted: " + why
+			} else {
+				it.Action, it.Note = ActionDelete, "removed from the repository"
+				doomed = append(doomed, len(items))
+			}
+		}
+		items = append(items, it)
+	}
+	// Most apps going at once is more likely a mistake than a wish.
+	if removed > 1 && removed*2 > len(prevManaged) {
+		for _, i := range doomed {
+			items[i].Action = ActionOrphan
+			items[i].Note = fmt.Sprintf("removed from the repository, but not deleted: %d of %d apps were removed at once, which looks like a mistake; delete them in minikloud if you mean it", removed, len(prevManaged))
+		}
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
@@ -275,21 +309,43 @@ func describe(items []Item) string {
 	return strings.Join(parts, ", ")
 }
 
-// pending is the apps the last run saved and could not deploy.
-func (s *Service) pending(ctx context.Context) map[string]bool {
-	out := map[string]bool{}
+// previous reads the last sync run: the apps it saved and could not deploy,
+// and the apps it managed, which are the ones pruning may delete.
+func (s *Service) previous(ctx context.Context) (pending, managed map[string]bool) {
+	pending, managed = map[string]bool{}, map[string]bool{}
 	g, err := s.st.GitSync(ctx)
 	if err != nil || len(g.Report) == 0 {
-		return out
+		return
 	}
 	var r Report
 	if json.Unmarshal(g.Report, &r) != nil || r.Mode != store.GitSyncSync {
-		return out
+		return
 	}
 	for _, it := range r.Items {
-		if it.Kind == "app" && it.Pending {
-			out[it.Name] = true
+		if it.Kind != "app" || it.Name == "" {
+			continue
+		}
+		if it.Pending {
+			pending[it.Name] = true
+		}
+		if (it.Action != ActionInvalid && it.Action != ActionOrphan) || it.Removed {
+			managed[it.Name] = true
 		}
 	}
-	return out
+	return
+}
+
+// pruneBlock says why an app must not be deleted by a run, or "".
+func (s *Service) pruneBlock(a store.App) string {
+	if a.Status == store.AppDeploying {
+		return "it is being deployed"
+	}
+	raw, err := s.de.RawSpec(a)
+	if err != nil {
+		return err.Error()
+	}
+	if len(raw.Attachments) > 0 {
+		return "it has a database, and deleting the app deletes its data; delete it in minikloud"
+	}
+	return ""
 }

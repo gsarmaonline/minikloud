@@ -121,7 +121,7 @@ export type GitSyncItem = {
   cluster: string
   name?: string
   path?: string
-  action: 'create' | 'update' | 'unchanged' | 'deploy' | 'orphan' | 'invalid'
+  action: 'create' | 'update' | 'unchanged' | 'deploy' | 'delete' | 'orphan' | 'invalid'
   diff?: string
   error?: string
   note?: string
@@ -140,7 +140,11 @@ export type GitSync = {
   repo: string
   branch: string
   mode: GitSyncMode
+  /** Sync deletes an app whose file was removed from the repository. */
+  prune: boolean
   has_token: boolean
+  /** Resource changes that wait for a person to approve them. */
+  awaiting_approval: { app: string; resource: string; message: string }[]
   hook_path: string
   hook_secret: string
   last_commit?: string
@@ -339,6 +343,8 @@ export type App = {
   last_job_id?: number | null
   /** The file in the Git sync repository that declares the app: it is changed there. */
   managed_by?: string
+  /** The commit of that repository the editor is based on. */
+  git_commit?: string
 }
 
 /** One service a promotion would change. */
@@ -506,7 +512,7 @@ export const api = {
   clusters: () => request<Cluster[]>('GET', '/api/clusters'),
   cluster: (id: number) => request<ClusterDetail>('GET', `/api/clusters/${id}`),
   gitSync: () => request<GitSync>('GET', '/api/git-sync'),
-  setGitSync: (input: { repo: string; branch: string; mode: GitSyncMode; token?: string }) =>
+  setGitSync: (input: { repo: string; branch: string; mode: GitSyncMode; prune: boolean; token?: string }) =>
     request<GitSync>('PUT', '/api/git-sync', input),
   gitSyncExport: () => request<GitSyncReport>('POST', '/api/git-sync/export', {}),
   gitSyncPlan: () => request<GitSyncReport>('POST', '/api/git-sync/plan', {}),
@@ -583,8 +589,8 @@ export const api = {
   app: (id: number) => request<App>('GET', `/api/apps/${id}`),
   createApp: (clusterId: number, spec: string, environment?: string) =>
     request<App>('POST', '/api/apps', { cluster_id: clusterId, spec, environment }),
-  updateAppSpec: (id: number, spec: string, all = false) =>
-    request<App>('PUT', `/api/apps/${id}/spec`, { spec, all }),
+  updateAppSpec: (id: number, spec: string, all = false, base?: string) =>
+    request<App>('PUT', `/api/apps/${id}/spec`, { spec, all, base }),
   environments: () => request<Environment[]>('GET', '/api/environments'),
   createEnvironment: (name: string, clusterId: number | null, isProtected: boolean) =>
     request<Environment>('POST', '/api/environments', { name, cluster_id: clusterId, protected: isProtected }),

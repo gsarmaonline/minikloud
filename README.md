@@ -502,18 +502,29 @@ clusters/<cluster>/apps/<app>.yaml     an app: the public form of its spec
   cluster page, as for a change made by hand.
 - **Secrets are never written.** The files hold the public form of a spec: secret names, no values. In
   sync mode an empty value keeps the stored one, and a new app should use `secret://` references.
-- **One place to change an app.** While sync is on, an app the repository declares is changed there:
-  editing or deleting it in minikloud is refused, and its page says which file. An app the repository
-  does not have is left as it is and shown as *not in repo*; nothing is ever deleted by sync. Turning
-  sync off gives the apps back.
+- **Changes made in minikloud go through the repository.** While sync is on, saving an app's spec,
+  creating or deleting an app, and changing a cluster's add-ons or TLS commit to the repository first
+  (one commit each, as `minikloud`), then take effect here. If the repository cannot be written, the
+  change is refused (a cluster setting is put back). It is also refused, with a 409, when the app's
+  file changed in the repository after the page was opened (the page sends the commit it was shown), or
+  when the repository holds changes to that file that are not applied yet. New secret values typed in
+  the editor are kept by minikloud and never written to the repository.
+- **Pruning (off by default).** An app whose file is removed is left running and shown as *not in repo*.
+  With *Delete apps that are removed from the repository* on, a run deletes it, but only an app that
+  sync managed before (never one it did not see), never one with a database (deleting the app deletes
+  its namespace and volumes), and not when most managed apps are removed in one commit, which is
+  more likely a mistake. Cloud resources an app owned are kept, detached, as for any deletion.
+  *Preview* shows what pruning would delete.
+- **Cloud resources need approval.** A run never approves a change that would destroy or replace a
+  resource holding data. That deploy fails as it does by hand, Settings lists the app under *Waiting
+  for your approval*, and someone deploys it from the app page with *Deploy allowing resource changes*.
 - **When a deploy cannot start** (the cluster's platform is not applied, a platform change is
   running), the app is saved and deployed on a later run.
 
 Not done: creating a cluster from the repository (it needs credentials, so clusters are made in
 minikloud and the repository only names them), apps that are deployments in an environment (they are
-listed as skipped), moving an app between clusters, deleting apps by removing their file, cloud
-resources and Terraform state, committing the changes made in minikloud back to the repository, and
-signing the commits minikloud makes.
+listed as skipped), moving an app between clusters, cloud servers
+and Terraform state, and signing the commits minikloud makes.
 
 ## Environments
 

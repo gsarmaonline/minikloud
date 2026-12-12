@@ -1,6 +1,7 @@
-import { Alert, Badge, Button, Card, Code, CopyButton, Group, PasswordInput, SegmentedControl, Stack, Text, TextInput, Title } from '@mantine/core'
+import { Alert, Badge, Button, Card, Code, CopyButton, Group, PasswordInput, SegmentedControl, Stack, Switch, Text, TextInput, Title } from '@mantine/core'
 import { modals } from '@mantine/modals'
 import { IconCheck, IconCopy, IconRefresh } from '@tabler/icons-react'
+import { Link } from 'react-router'
 import { useEffect, useState } from 'react'
 
 import type { GitSync, GitSyncItem, GitSyncMode, GitSyncReport } from '../api'
@@ -18,6 +19,7 @@ const actionColor: Record<GitSyncItem['action'], string> = {
   create: 'green',
   update: 'blue',
   deploy: 'blue',
+  delete: 'red',
   unchanged: 'gray',
   orphan: 'yellow',
   invalid: 'red',
@@ -27,6 +29,7 @@ const actionText: Record<GitSyncItem['action'], string> = {
   create: 'create',
   update: 'update',
   deploy: 'deploy',
+  delete: 'delete',
   unchanged: 'no change',
   orphan: 'not in repo',
   invalid: 'invalid',
@@ -79,7 +82,7 @@ const modeHelp: Record<GitSyncMode, string> = {
   off: 'minikloud does not touch the repository.',
   export:
     'minikloud writes its configuration to the repository, one commit per change. It is a backup and a history. Edits made in the repository are overwritten.',
-  sync: 'The repository is the source. What is committed to it is applied, after the whole tree has been checked, and the apps it declares are changed there and not in minikloud.',
+  sync: 'The repository is the source. What is committed to it is applied, after the whole tree has been checked. A change made in minikloud to an app or a cluster it declares is committed to it first, and refused if the repository moved or holds changes that are not applied yet.',
 }
 
 export function GitSyncCard() {
@@ -99,19 +102,21 @@ function Form({ data }: { data: GitSync }) {
   const [repo, setRepo] = useState(data.repo)
   const [branch, setBranch] = useState(data.branch)
   const [mode, setMode] = useState<GitSyncMode>(data.mode)
+  const [prune, setPrune] = useState(data.prune)
   const [token, setToken] = useState('')
   useEffect(() => {
     setRepo(data.repo)
     setBranch(data.branch)
     setMode(data.mode)
-  }, [data.repo, data.branch, data.mode])
+    setPrune(data.prune)
+  }, [data.repo, data.branch, data.mode, data.prune])
 
-  const dirty = repo !== data.repo || branch !== data.branch || mode !== data.mode || token !== ''
+  const dirty = repo !== data.repo || branch !== data.branch || mode !== data.mode || prune !== data.prune || token !== ''
   const hookURL = `${window.location.origin}${data.hook_path}`
   const running = exportNow.isPending || apply.isPending
 
   const doSave = () =>
-    save.mutate({ repo, branch, mode, token: token === '' ? undefined : token }, { onSuccess: () => setToken('') })
+    save.mutate({ repo, branch, mode, prune: prune && mode === 'sync', token: token === '' ? undefined : token }, { onSuccess: () => setToken('') })
 
   const confirmSave = () => {
     if (mode === 'sync' && data.mode !== 'sync') {
@@ -196,6 +201,15 @@ function Form({ data }: { data: GitSync }) {
           </Stack>
         )}
 
+        {mode === 'sync' && (
+          <Switch
+            label="Delete apps that are removed from the repository"
+            description="Off: an app whose file is removed is left running and shown as not in repo. On: minikloud deletes it, but only an app that sync managed, never one with a database, and not when most apps are removed at once."
+            checked={prune}
+            onChange={(e) => setPrune(e.currentTarget.checked)}
+          />
+        )}
+
         <Group>
           <Button onClick={confirmSave} disabled={!dirty} loading={save.isPending}>
             Save
@@ -216,6 +230,26 @@ function Form({ data }: { data: GitSync }) {
             </Button>
           )}
         </Group>
+
+        {data.awaiting_approval.length > 0 && (
+          <Alert color="yellow" variant="light" title="Waiting for your approval">
+            <Stack gap={4}>
+              <Text size="sm">
+                Sync does not destroy or replace a cloud resource that holds data. Open the app and deploy it allowing
+                resource changes if you mean it.
+              </Text>
+              {data.awaiting_approval.map((a) => (
+                <Text key={`${a.app}/${a.resource}`} size="sm">
+                  <Text component={Link} to="/apps" span c="blue" inherit>
+                    {a.app}
+                  </Text>
+                  {' · '}
+                  {a.resource}: {a.message}
+                </Text>
+              ))}
+            </Stack>
+          </Alert>
+        )}
 
         {data.last_error && <Alert color="red" variant="light" title="The last run failed">{data.last_error}</Alert>}
         {data.last_run && !data.last_error && data.mode !== 'off' && (

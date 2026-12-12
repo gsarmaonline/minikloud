@@ -2,6 +2,7 @@ package gitsync
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -434,5 +435,322 @@ func TestAnAppSavedButNotDeployedIsDeployedLater(t *testing.T) {
 	}
 	if n, _ := summary(again.Items); n != 0 {
 		t.Errorf("a later run still has %d changes: %+v", n, again.Items)
+	}
+}
+
+func (r *rig) head() string {
+	r.t.Helper()
+	return run(r.t, "", "git", "--git-dir", r.remote, "rev-parse", "main")
+}
+
+func (r *rig) fileAtHead(p string) (string, bool) {
+	r.t.Helper()
+	cmd := exec.Command("git", "--git-dir", r.remote, "show", "main:"+p)
+	out, err := cmd.Output()
+	return string(out), err == nil
+}
+
+// syncing exports, switches to sync and applies once, so apps are managed.
+func (r *rig) syncing() {
+	r.t.Helper()
+	ctx := context.Background()
+	if _, err := r.svc.Export(ctx); err != nil {
+		r.t.Fatal(err)
+	}
+	r.switchTo(store.GitSyncSync)
+	if _, err := r.svc.Apply(ctx); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func parse(t *testing.T, y string) spec.Spec {
+	t.Helper()
+	sp, err := spec.Parse([]byte(y))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sp
+}
+
+func TestEditingAnAppInMinikloudCommitsItToTheRepository(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	app := r.app(shop)
+	r.syncing()
+
+	base := r.head()
+	edited := parse(t, strings.Replace(shop, "port: 80", "port: 80\n    replicas: 4", 1))
+	save := func(sp spec.Spec, base string) error {
+		return r.svc.EditApp(ctx, app, sp, base, func(ctx context.Context) error { return r.de.Update(ctx, app, sp) })
+	}
+	if err := save(edited, base); err != nil {
+		t.Fatal(err)
+	}
+	if r.head() == base {
+		t.Error("nothing was committed")
+	}
+	file, _ := r.fileAtHead("clusters/prod/apps/shop.yaml")
+	if !strings.Contains(file, "replicas: 4") {
+		t.Errorf("the edit is not in the repository:\n%s", file)
+	}
+	if strings.Contains(file, "super-secret-value") {
+		t.Error("a secret value reached the repository")
+	}
+	stored, _ := r.byName(ctx, "shop")
+	if sp, _ := r.de.RawSpec(stored); sp.Services["web"].Replicas != 4 || sp.Secrets["API_KEY"] != "super-secret-value" {
+		t.Errorf("the app in minikloud: %+v", sp)
+	}
+	// It is what the repository holds, so the next run has nothing to do.
+	rep, err := r.svc.Apply(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := summary(rep.Items); n != 0 {
+		t.Errorf("a run after a UI edit has %d changes: %+v", n, rep.Items)
+	}
+	// The commit it is based on moved on by itself, so a second edit from that
+	// page is not a conflict.
+	cfg, _ := r.svc.Config(ctx)
+	if cfg.LastCommit != r.head() {
+		t.Errorf("last commit %s, head %s", cfg.LastCommit, r.head())
+	}
+	if err := save(parse(t, strings.Replace(shop, "port: 80", "port: 80\n    replicas: 5", 1)), cfg.LastCommit); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAnEditIsRefusedWhenTheRepositoryMovedOrHoldsUnappliedChanges(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	app := r.app(shop)
+	r.syncing()
+	base := r.head()
+	save := func(base string) error {
+		sp := parse(t, strings.Replace(shop, "port: 80", "port: 80\n    replicas: 7", 1))
+		return r.svc.EditApp(ctx, app, sp, base, func(ctx context.Context) error { return r.de.Update(ctx, app, sp) })
+	}
+
+	// Someone changed the repository and it was applied since the page loaded.
+	r.edit("someone else", map[string]string{"clusters/prod/apps/shop.yaml": strings.Replace(shop, "port: 80", "port: 80\n    replicas: 2", 1)})
+	if _, err := r.svc.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := save(base); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "after you opened it") {
+		t.Fatalf("an edit based on an old commit: %v", err)
+	}
+	// Someone changed the repository and it is not applied yet.
+	r.edit("not applied", map[string]string{"clusters/prod/apps/shop.yaml": strings.Replace(shop, "port: 80", "port: 80\n    replicas: 3", 1)})
+	if err := save(r.head()); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "not applied yet") {
+		t.Fatalf("an edit over unapplied changes: %v", err)
+	}
+	stored, _ := r.byName(ctx, "shop")
+	if sp, _ := r.de.RawSpec(stored); sp.Services["web"].Replicas != 2 {
+		t.Errorf("a refused edit changed the app: %d", sp.Services["web"].Replicas)
+	}
+}
+
+func TestACreatedAppIsCommittedFirstAndADeletedOneIsRemoved(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	r.app(shop)
+	r.syncing()
+	blog := parse(t, "name: blog\nservices:\n  web:\n    image: ghost:5\n    port: 2368\n")
+	create := func(sp spec.Spec) error {
+		return r.svc.CreateApp(ctx, r.cid, sp, func(ctx context.Context) error {
+			_, err := r.de.Create(ctx, r.cid, sp)
+			return err
+		})
+	}
+	if err := create(blog); err != nil {
+		t.Fatal(err)
+	}
+	if f, ok := r.fileAtHead("clusters/prod/apps/blog.yaml"); !ok || !strings.Contains(f, "ghost:5") {
+		t.Fatalf("the new app is not in the repository: %q", f)
+	}
+	if err := create(blog); !errors.Is(err, ErrConflict) {
+		t.Errorf("creating an app that exists: %v", err)
+	}
+	rep, err := r.svc.Apply(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := summary(rep.Items); n != 0 {
+		t.Errorf("a run after a create has %d changes", n)
+	}
+	if err := create(parse(t, "name: bad name\nservices:\n  web:\n    image: a\n")); err == nil {
+		t.Error("a name that is not a file name was accepted")
+	}
+
+	app, _ := r.byName(ctx, "blog")
+	if err := r.svc.DeleteApp(ctx, app, func(ctx context.Context) error { return r.de.RemoveWith(ctx, app, false) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.fileAtHead("clusters/prod/apps/blog.yaml"); ok {
+		t.Error("the file of a deleted app is still in the repository")
+	}
+	if apps, _ := r.st.ListApps(ctx); len(apps) != 1 {
+		t.Errorf("apps: %d", len(apps))
+	}
+}
+
+func TestAClusterChangeIsCommittedAndPutBackWhenItCannotBe(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	r.syncing()
+	setTLS := func(email string) error {
+		return r.svc.EditCluster(ctx, r.cid, func(ctx context.Context) error { return r.st.SetClusterTLS(ctx, r.cid, email, false) })
+	}
+	if err := setTLS("ops@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := r.fileAtHead("clusters/prod/cluster.yaml"); !strings.Contains(f, "ops@example.com") {
+		t.Errorf("the change is not in the repository:\n%s", f)
+	}
+	// A repository that refuses pushes.
+	hook := filepath.Join(r.remote, "hooks", "pre-receive")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho no >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	err := setTLS("other@example.com")
+	var pe *PushError
+	if !errors.As(err, &pe) {
+		t.Fatalf("a refused push: %v", err)
+	}
+	if c, _ := r.st.Cluster(ctx, r.cid); c.ACMEEmail != "ops@example.com" {
+		t.Errorf("the change was kept although it could not be committed: %q", c.ACMEEmail)
+	}
+}
+
+func (r *rig) pruning() {
+	r.t.Helper()
+	if err := r.svc.Save(context.Background(), Settings{Repo: "file://" + r.remote, Branch: "main", Mode: store.GitSyncSync, Prune: true}); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func TestPruningDeletesOnlyWhatSyncManagedAndWasRemoved(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	r.app(shop)
+	r.app("name: blog\nservices:\n  web:\n    image: ghost:5\n    port: 2368\n")
+	r.app("name: wiki\nservices:\n  web:\n    image: wiki:1\n    port: 80\n")
+	r.syncing()
+	r.pruning()
+	scratch := r.app("name: scratch\nservices:\n  w:\n    image: busybox\n") // never in the repository
+	_ = scratch
+
+	// Without pruning an app that was removed is only reported.
+	r.switchTo(store.GitSyncSync)
+	r.edit("remove blog", map[string]string{"clusters/prod/apps/blog.yaml": ""})
+	rep, err := r.svc.Apply(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if actions(rep.Items)["app:blog@prod"] != ActionOrphan {
+		t.Fatalf("without prune: %v", actions(rep.Items))
+	}
+
+	r.pruning()
+	plan, err := r.svc.Plan(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := actions(plan.Items); got["app:blog@prod"] != ActionDelete || got["app:scratch@prod"] != ActionOrphan {
+		t.Fatalf("plan with prune: %v", got)
+	}
+	if apps, _ := r.st.ListApps(ctx); len(apps) != 4 {
+		t.Fatal("a plan deleted something")
+	}
+	if _, err := r.svc.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	apps, _ := r.st.ListApps(ctx)
+	for _, a := range apps {
+		names = append(names, a.Name)
+	}
+	if strings.Join(names, ",") != "scratch,shop,wiki" {
+		t.Errorf("apps left: %v", names)
+	}
+}
+
+func TestPruningHasLimits(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	r.app(shop)
+	r.app("name: db\nservices:\n  web:\n    image: a:1\n    port: 80\nattachments:\n  main:\n    engine: postgres\n    version: '16'\n")
+	r.app("name: one\nservices:\n  web:\n    image: a:1\n    port: 80\n")
+	r.app("name: two\nservices:\n  web:\n    image: a:1\n    port: 80\n")
+	r.syncing()
+	r.pruning()
+
+	// An app with a database is never deleted by a run.
+	r.edit("remove db", map[string]string{"clusters/prod/apps/db.yaml": ""})
+	plan, _ := r.svc.Plan(ctx)
+	for _, it := range plan.Items {
+		if it.Name == "db" && (it.Action != ActionOrphan || !strings.Contains(it.Note, "database")) {
+			t.Errorf("an app with a database: %s %s", it.Action, it.Note)
+		}
+	}
+	// Most of the apps at once looks like a mistake.
+	r.edit("remove most", map[string]string{"clusters/prod/apps/shop.yaml": "", "clusters/prod/apps/one.yaml": ""})
+	plan, _ = r.svc.Plan(ctx)
+	got := actions(plan.Items)
+	if got["app:shop@prod"] != ActionOrphan || got["app:one@prod"] != ActionOrphan {
+		t.Errorf("a mass removal: %v", got)
+	}
+	for _, it := range plan.Items {
+		if it.Name == "shop" && !strings.Contains(it.Note, "looks like a mistake") {
+			t.Errorf("note: %s", it.Note)
+		}
+	}
+	// A removal with no file ever in the repository is not a prune.
+	if _, err := r.svc.Apply(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if apps, _ := r.st.ListApps(ctx); len(apps) != 4 {
+		t.Errorf("apps after a refused prune: %d", len(apps))
+	}
+}
+
+// An app made in minikloud is in the repository at once, with no run in
+// between: editing and deleting it must keep the file in step.
+func TestAnAppMadeInMinikloudIsKeptInStepBeforeAnyRun(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	r.app(shop)
+	r.syncing()
+	sp := parse(t, "name: fresh\nservices:\n  web:\n    image: a:1\n    port: 80\n")
+	if err := r.svc.CreateApp(ctx, r.cid, sp, func(ctx context.Context) error { _, err := r.de.Create(ctx, r.cid, sp); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.svc.Managed(ctx, "fresh"); !ok {
+		t.Error("an app made in minikloud is not managed")
+	}
+	app, _ := r.byName(ctx, "fresh")
+	edited := parse(t, "name: fresh\nservices:\n  web:\n    image: a:2\n    port: 80\n")
+	if err := r.svc.EditApp(ctx, app, edited, "", func(ctx context.Context) error { return r.de.Update(ctx, app, edited) }); err != nil {
+		t.Fatal(err)
+	}
+	if f, _ := r.fileAtHead("clusters/prod/apps/fresh.yaml"); !strings.Contains(f, "a:2") {
+		t.Errorf("the edit is not in the repository:\n%s", f)
+	}
+	if err := r.svc.DeleteApp(ctx, app, func(ctx context.Context) error { return r.de.RemoveWith(ctx, app, false) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.fileAtHead("clusters/prod/apps/fresh.yaml"); ok {
+		t.Error("the file of a deleted app is still in the repository")
+	}
+	if _, ok := r.svc.Managed(ctx, "fresh"); ok {
+		t.Error("a deleted app is still managed")
+	}
+	// An app the repository never declared is only saved.
+	scratch := r.app("name: scratch\nservices:\n  w:\n    image: busybox\n")
+	next := parse(t, "name: scratch\nservices:\n  w:\n    image: busybox:2\n")
+	if err := r.svc.EditApp(ctx, scratch, next, "", func(ctx context.Context) error { return r.de.Update(ctx, scratch, next) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := r.fileAtHead("clusters/prod/apps/scratch.yaml"); ok {
+		t.Error("an app the repository did not declare was written to it")
 	}
 }

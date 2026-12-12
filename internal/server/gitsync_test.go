@@ -88,7 +88,11 @@ func TestGitSyncSettingsAndWebhook(t *testing.T) {
 	}
 }
 
-func TestAnAppTheRepositoryManagesIsChangedThere(t *testing.T) {
+// While sync is on, a change made in minikloud goes through the repository.
+// Here the repository cannot be reached, so the change is refused and nothing
+// is saved: the repository is the source, and a change it does not hold would
+// be undone.
+func TestChangesGoThroughTheRepositoryWhileSyncIsOn(t *testing.T) {
 	h, st := newTestServer(t, nil)
 	cookie := login(t, h, st)
 	var c struct{ ID int64 }
@@ -106,28 +110,54 @@ func TestAnAppTheRepositoryManagesIsChangedThere(t *testing.T) {
 	}
 
 	ctx := context.Background()
-	if rec := do(h, "PUT", "/api/git-sync", `{"repo":"https://github.com/acme/config.git","mode":"sync"}`, cookie); rec.Code != 200 {
+	// An unreachable repository, so nothing can be committed.
+	if rec := do(h, "PUT", "/api/git-sync", `{"repo":"http://127.0.0.1:1/config.git","mode":"sync"}`, cookie); rec.Code != 200 {
 		t.Fatalf("sync: %d %s", rec.Code, rec.Body)
 	}
 	report := `{"mode":"sync","items":[{"kind":"app","cluster":"prod","name":"shop","path":"clusters/prod/apps/shop.yaml","action":"unchanged"}]}`
 	if err := st.RecordGitSyncRun(ctx, "abc123", "", []byte(report)); err != nil {
 		t.Fatal(err)
 	}
-	rec = edit()
-	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "clusters/prod/apps/shop.yaml") {
-		t.Fatalf("editing a managed app: %d %s", rec.Code, rec.Body)
-	}
-	if rec := do(h, "DELETE", fmt.Sprintf("/api/apps/%d", a.ID), "", cookie); rec.Code != http.StatusConflict {
-		t.Fatalf("deleting a managed app: %d %s", rec.Code, rec.Body)
-	}
 	var v appView
 	json.Unmarshal(do(h, "GET", fmt.Sprintf("/api/apps/%d", a.ID), "", cookie).Body.Bytes(), &v)
-	if v.ManagedBy != "clusters/prod/apps/shop.yaml" {
-		t.Errorf("the app does not say where it is managed: %q", v.ManagedBy)
+	if v.ManagedBy != "clusters/prod/apps/shop.yaml" || v.GitCommit != "abc123" {
+		t.Errorf("the app does not say where it is managed and from which commit: %+v", v)
 	}
 
-	// Turning sync off gives the app back.
-	do(h, "PUT", "/api/git-sync", `{"repo":"https://github.com/acme/config.git","mode":"off"}`, cookie)
+	rec = edit()
+	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "could not write to the repository") {
+		t.Fatalf("editing while the repository is unreachable: %d %s", rec.Code, rec.Body)
+	}
+	json.Unmarshal(do(h, "GET", fmt.Sprintf("/api/apps/%d", a.ID), "", cookie).Body.Bytes(), &v)
+	if !strings.Contains(v.Spec, "replicas: 2") {
+		t.Errorf("the first edit is gone: %s", v.Spec)
+	}
+	if strings.Contains(v.Spec, "replicas: 3") {
+		t.Error("an edit that could not be committed was saved")
+	}
+	if rec := do(h, "DELETE", fmt.Sprintf("/api/apps/%d", a.ID), "", cookie); rec.Code != http.StatusBadGateway {
+		t.Fatalf("deleting while the repository is unreachable: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "GET", fmt.Sprintf("/api/apps/%d", a.ID), "", cookie); rec.Code != 200 {
+		t.Fatalf("the app was deleted: %d", rec.Code)
+	}
+	// A new app and a cluster setting are refused the same way.
+	other := fmt.Sprintf(`{"cluster_id":%d,"spec":%s}`, c.ID, jsonString("name: blog\nservices:\n  web:\n    image: ghost\n    port: 2368\n"))
+	if rec := do(h, "POST", "/api/apps", other, cookie); rec.Code != http.StatusBadGateway {
+		t.Fatalf("creating while the repository is unreachable: %d %s", rec.Code, rec.Body)
+	}
+	if apps, _ := st.ListApps(ctx); len(apps) != 1 {
+		t.Errorf("an app was created that is not in the repository: %d", len(apps))
+	}
+	if rec := do(h, "PUT", fmt.Sprintf("/api/clusters/%d/tls", c.ID), `{"email":"ops@example.com"}`, cookie); rec.Code != http.StatusBadGateway {
+		t.Fatalf("changing TLS while the repository is unreachable: %d %s", rec.Code, rec.Body)
+	}
+	if cl, _ := st.Cluster(ctx, c.ID); cl.ACMEEmail != "" {
+		t.Error("a cluster change that could not be committed was kept")
+	}
+
+	// Turning sync off gives it all back.
+	do(h, "PUT", "/api/git-sync", `{"repo":"http://127.0.0.1:1/config.git","mode":"off"}`, cookie)
 	if rec := edit(); rec.Code != 200 {
 		t.Fatalf("after turning sync off: %d %s", rec.Code, rec.Body)
 	}

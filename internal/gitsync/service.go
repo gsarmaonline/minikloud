@@ -72,6 +72,7 @@ type Config struct {
 	Repo       string     `json:"repo"`
 	Branch     string     `json:"branch"`
 	Mode       string     `json:"mode"`
+	Prune      bool       `json:"prune"`
 	HasToken   bool       `json:"has_token"`
 	HookPath   string     `json:"hook_path,omitempty"`
 	HookSecret string     `json:"hook_secret,omitempty"`
@@ -98,7 +99,7 @@ func (s *Service) Config(ctx context.Context) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	c := Config{Repo: g.Repo, Branch: g.Branch, Mode: g.Mode, HasToken: len(g.Token) > 0,
+	c := Config{Repo: g.Repo, Branch: g.Branch, Mode: g.Mode, Prune: g.Prune, HasToken: len(g.Token) > 0,
 		LastCommit: g.LastCommit, LastRun: g.LastRun, LastError: g.LastError}
 	if len(g.Report) > 0 {
 		var r Report
@@ -115,7 +116,9 @@ type Settings struct {
 	Repo   string
 	Branch string
 	Mode   string
-	Token  *string
+	// Prune deletes an app that was removed from the repository.
+	Prune bool
+	Token *string
 }
 
 func (s *Service) Save(ctx context.Context, in Settings) error {
@@ -150,7 +153,7 @@ func (s *Service) Save(ctx context.Context, in Settings) error {
 			sealed = b
 		}
 	}
-	return s.st.SetGitSync(ctx, in.Repo, in.Branch, in.Mode, sealed)
+	return s.st.SetGitSync(ctx, in.Repo, in.Branch, in.Mode, in.Prune && in.Mode == store.GitSyncSync, sealed)
 }
 
 // HookSecret returns the secret that goes in the webhook URL, making one the
@@ -403,6 +406,15 @@ func countChanges(items []Item) int {
 func (s *Service) applyItem(ctx context.Context, it *Item) error {
 	if it.Kind == "cluster" {
 		return s.applyCluster(ctx, it)
+	}
+	if it.Action == ActionDelete {
+		app, err := s.st.App(ctx, it.appID)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
+		defer cancel()
+		return s.de.RemoveWith(ctx, app, false)
 	}
 	var app store.App
 	var err error

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -118,7 +119,8 @@ func (s *Server) setPlatformAddons(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if s.nodeErr(w, "set addons", s.platform.SetAddons(r.Context(), id, req.Addons)) {
+	err := s.clusterChange(r.Context(), id, func(ctx context.Context) error { return s.platform.SetAddons(ctx, id, req.Addons) })
+	if s.gitWriteErr(w, err) || s.nodeErr(w, "set addons", err) {
 		return
 	}
 	v, err := s.platformView(r, id)
@@ -172,7 +174,8 @@ func (s *Server) setTLS(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "the issuer is the name of a ClusterIssuer: lowercase letters, digits and hyphens, or empty to turn TLS off")
 			return
 		}
-		if s.nodeErr(w, "set issuer", s.store.SetClusterIssuer(r.Context(), id, req.Issuer)) {
+		err := s.clusterChange(r.Context(), id, func(ctx context.Context) error { return s.store.SetClusterIssuer(ctx, id, req.Issuer) })
+		if s.gitWriteErr(w, err) || s.nodeErr(w, "set issuer", err) {
 			return
 		}
 		v, err := s.platformView(r, id)
@@ -187,7 +190,10 @@ func (s *Server) setTLS(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "enter an email address, or leave it empty to turn TLS off")
 		return
 	}
-	if s.nodeErr(w, "set tls", s.store.SetClusterTLS(r.Context(), id, req.Email, req.Staging && req.Email != "")) {
+	err := s.clusterChange(r.Context(), id, func(ctx context.Context) error {
+		return s.store.SetClusterTLS(ctx, id, req.Email, req.Staging && req.Email != "")
+	})
+	if s.gitWriteErr(w, err) || s.nodeErr(w, "set tls", err) {
 		return
 	}
 	v, err := s.platformView(r, id)

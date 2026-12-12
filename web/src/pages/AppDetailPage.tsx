@@ -64,6 +64,11 @@ export function AppDetailPage() {
       title: `Delete ${app.name}?`,
       children: (
         <Stack gap="sm">
+          {app.managed_by && (
+            <Text size="sm">
+              Its file, <code>{app.managed_by}</code>, is removed from the repository first.
+            </Text>
+          )}
           <Text size="sm">
             {app.status === 'draft'
               ? 'The app was never deployed, so only the spec is deleted.'
@@ -149,7 +154,7 @@ export function AppDetailPage() {
             leftSection={<IconTrash size={16} />}
             onClick={confirmDelete}
             loading={remove.isPending}
-            disabled={deploying || !!app.managed_by}
+            disabled={deploying}
           >
             Delete
           </Button>
@@ -158,8 +163,9 @@ export function AppDetailPage() {
 
       {app.managed_by && (
         <Alert color="blue" variant="light" title="Managed by Git sync">
-          This app is declared in <code>{app.managed_by}</code>. Change it in the repository and minikloud applies it;
-          editing or deleting it here is refused. Turn Git sync off in Settings to manage it here again.
+          This app is declared in <code>{app.managed_by}</code>. Saving the spec here commits it to the repository
+          first, and deleting the app removes the file. A change made in the repository is applied by minikloud. If the
+          repository changed after you opened this page, saving is refused: reload and edit again.
         </Alert>
       )}
 
@@ -234,7 +240,6 @@ export function AppDetailPage() {
             value={spec}
             onChange={(e) => setDraft(e.currentTarget.value)}
             disabled={deploying}
-            readOnly={!!app.managed_by}
           />
           {app.environment && (
             <Text size="xs" c="dimmed">
@@ -253,7 +258,7 @@ export function AppDetailPage() {
             <Button variant="default" disabled={!dirty} onClick={() => setDraft(null)}>
               Discard
             </Button>
-            <Button disabled={!dirty || deploying || !!app.managed_by} loading={update.isPending} onClick={() => update.mutate({ spec, all }, { onSuccess: () => setDraft(null) })}>
+            <Button disabled={!dirty || deploying} loading={update.isPending} onClick={() => update.mutate({ spec, all, base: app.git_commit }, { onSuccess: () => setDraft(null) })}>
               Save spec
             </Button>
           </Group>

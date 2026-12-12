@@ -95,8 +95,10 @@ type appView struct {
 	// keeps the stored values.
 	Spec string `json:"spec,omitempty"`
 	// ManagedBy is the file in the sync repository that declares the app, while
-	// Git sync applies it. Changes are made there.
+	// Git sync applies it: a change made here is committed to it. GitCommit is
+	// the commit the editor is based on.
 	ManagedBy string `json:"managed_by,omitempty"`
+	GitCommit string `json:"git_commit,omitempty"`
 	// URLs are the addresses the app's domains serve.
 	URLs []string `json:"urls"`
 	// Problem says why the app cannot be deployed yet.
@@ -128,7 +130,11 @@ func (s *Server) appView(ctx context.Context, a store.App, detail bool) (appView
 		return appView{}, err
 	}
 	v.Spec = string(text)
-	v.ManagedBy, _ = s.gitsync.Managed(ctx, a.Name)
+	if v.ManagedBy, _ = s.gitsync.Managed(ctx, a.Name); v.ManagedBy != "" {
+		if g, err := s.store.GitSync(ctx); err == nil {
+			v.GitCommit = g.LastCommit
+		}
+	}
 	opts := deploy.OptionsFor(c)
 	tls := opts.TLS
 	v.URLs = []string{}
@@ -210,9 +216,19 @@ func (s *Server) createApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var app store.App
-	if req.Environment != "" {
+	switch {
+	case req.Environment != "":
 		app, err = s.deploy.CreateInEnvironment(r.Context(), req.Environment, req.ClusterID, sp)
-	} else {
+	case s.gitsync.Active(r.Context()):
+		// The repository is the source: the app is committed to it first.
+		err = s.gitsync.CreateApp(r.Context(), req.ClusterID, sp, func(ctx context.Context) (err error) {
+			app, err = s.deploy.Create(ctx, req.ClusterID, sp)
+			return err
+		})
+		if s.gitWriteErr(w, err) {
+			return
+		}
+	default:
 		app, err = s.deploy.Create(r.Context(), req.ClusterID, sp)
 	}
 	if s.appErr(w, "create app", err) {
@@ -251,6 +267,8 @@ func (s *Server) updateAppSpec(w http.ResponseWriter, r *http.Request) {
 		Spec string `json:"spec"`
 		// All applies the change to every environment the app is in.
 		All bool `json:"all"`
+		// Base is the commit of the sync repository the editor was shown.
+		Base string `json:"base"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxImportBody)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
@@ -258,9 +276,6 @@ func (s *Server) updateAppSpec(w http.ResponseWriter, r *http.Request) {
 	}
 	app, err := s.store.App(r.Context(), id)
 	if s.appErr(w, "update app", err) {
-		return
-	}
-	if s.managedByGit(w, r, app) {
 		return
 	}
 	if app.Status == store.AppDeploying {
@@ -277,7 +292,15 @@ func (s *Server) updateAppSpec(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "spec: "+err.Error())
 		return
 	}
-	if req.All {
+	if app.Environment == "" && s.gitsync.Active(r.Context()) {
+		// The repository is the source: the change is committed to it first.
+		err := s.gitsync.EditApp(r.Context(), app, sp, req.Base, func(ctx context.Context) error {
+			return s.deploy.Update(ctx, app, sp)
+		})
+		if s.gitWriteErr(w, err) || s.appErr(w, "update app", err) {
+			return
+		}
+	} else if req.All {
 		sp.Name = app.Name
 		if _, err := s.deploy.UpdateAll(r.Context(), app, sp); s.appErr(w, "update app", err) {
 			return
@@ -364,7 +387,7 @@ func (s *Server) deleteApp(w http.ResponseWriter, r *http.Request) {
 	if s.appErr(w, "delete app", err) {
 		return
 	}
-	if s.managedByGit(w, r, app) || !s.confirmed(w, r, app) {
+	if !s.confirmed(w, r, app) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 6*time.Minute)
@@ -375,7 +398,17 @@ func (s *Server) deleteApp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "destroy_resources is the name of the app, "+app.Name)
 		return
 	}
-	if err := s.deploy.RemoveWith(ctx, app, destroy != ""); err != nil {
+	remove := func(ctx context.Context) error { return s.deploy.RemoveWith(ctx, app, destroy != "") }
+	if app.Environment == "" && s.gitsync.Active(ctx) {
+		// The repository is the source: the file goes first.
+		err = s.gitsync.DeleteApp(ctx, app, remove)
+		if s.gitWriteErr(w, err) {
+			return
+		}
+	} else {
+		err = remove(ctx)
+	}
+	if err != nil {
 		var pre *store.Precondition
 		if errors.As(err, &pre) || errors.Is(err, store.ErrNotFound) {
 			s.appErr(w, "delete app", err)

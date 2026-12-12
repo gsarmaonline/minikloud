@@ -1,10 +1,12 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
 	"minikloud/internal/deploy"
 	"minikloud/internal/gitsync"
@@ -31,18 +33,31 @@ func (s *Server) gitsyncErr(w http.ResponseWriter, op string, err error) bool {
 	return true
 }
 
-// errText drops the "invalid: " prefix the service adds to errors for people.
-func errText(err error) string {
+// errText drops the prefix the service adds to errors for people.
+func errText(err error, prefix ...string) string {
 	msg := err.Error()
-	const p = "invalid: "
-	if len(msg) > len(p) && msg[:len(p)] == p {
-		return msg[len(p):]
+	if len(prefix) == 0 {
+		prefix = []string{"invalid: "}
+	}
+	for _, p := range prefix {
+		if len(msg) > len(p) && msg[:len(p)] == p {
+			return msg[len(p):]
+		}
 	}
 	return msg
 }
 
+// approval is a resource change that sync does not make on its own: it would
+// destroy or replace something that holds data, and waits for a person.
+type approval struct {
+	App      string `json:"app"`
+	Resource string `json:"resource"`
+	Message  string `json:"message"`
+}
+
 type gitSyncView struct {
 	gitsync.Config
+	AwaitingApproval []approval `json:"awaiting_approval"`
 }
 
 func (s *Server) gitSyncView(r *http.Request) (gitSyncView, error) {
@@ -55,7 +70,17 @@ func (s *Server) gitSyncView(r *http.Request) (gitSyncView, error) {
 		return gitSyncView{}, err
 	}
 	c.HookPath, c.HookSecret = "/api/git-sync/hook/"+secret, secret
-	return gitSyncView{c}, nil
+	v := gitSyncView{Config: c, AwaitingApproval: []approval{}}
+	recs, err := s.deploy.Resources(r.Context(), "")
+	if err != nil {
+		return gitSyncView{}, err
+	}
+	for _, rec := range recs {
+		if rec.Status == store.ResourceFailed && strings.Contains(rec.Message, "allowing resource changes") {
+			v.AwaitingApproval = append(v.AwaitingApproval, approval{App: rec.App, Resource: rec.Name, Message: rec.Message})
+		}
+	}
+	return v, nil
 }
 
 func (s *Server) getGitSync(w http.ResponseWriter, r *http.Request) {
@@ -72,13 +97,14 @@ func (s *Server) setGitSync(w http.ResponseWriter, r *http.Request) {
 		Repo   string  `json:"repo"`
 		Branch string  `json:"branch"`
 		Mode   string  `json:"mode"`
+		Prune  bool    `json:"prune"`
 		Token  *string `json:"token"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if s.gitsyncErr(w, "save", s.gitsync.Save(r.Context(), gitsync.Settings{Repo: req.Repo, Branch: req.Branch, Mode: req.Mode, Token: req.Token})) {
+	if s.gitsyncErr(w, "save", s.gitsync.Save(r.Context(), gitsync.Settings{Repo: req.Repo, Branch: req.Branch, Mode: req.Mode, Prune: req.Prune, Token: req.Token})) {
 		return
 	}
 	s.gitsync.Trigger()
@@ -202,13 +228,31 @@ func sameRepo(configured string, pushed []string) bool {
 	return false
 }
 
-// managedByGit refuses a change made in minikloud to an app that the sync
-// repository declares: the change would be undone by the next run.
-func (s *Server) managedByGit(w http.ResponseWriter, r *http.Request, app store.App) bool {
-	path, ok := s.gitsync.Managed(r.Context(), app.Name)
-	if !ok {
+// gitWriteErr reports a failed change to the sync repository. Errors from
+// the change itself are left for the caller.
+func (s *Server) gitWriteErr(w http.ResponseWriter, err error) bool {
+	var push *gitsync.PushError
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, gitsync.ErrConflict):
+		writeError(w, http.StatusConflict, errText(err, "conflict: "))
+	case errors.Is(err, gitsync.ErrInvalid):
+		writeError(w, http.StatusBadRequest, errText(err, "invalid: "))
+	case errors.As(err, &push):
+		s.logger.Warn("git sync: write", "err", err)
+		writeError(w, http.StatusBadGateway, err.Error())
+	default:
 		return false
 	}
-	writeError(w, http.StatusConflict, "this app is managed by Git sync: change "+path+" in the repository, or turn sync off")
 	return true
+}
+
+// clusterChange makes a change to the settings of a cluster. While sync is on
+// it is committed to the repository too.
+func (s *Server) clusterChange(ctx context.Context, clusterID int64, change func(context.Context) error) error {
+	if s.gitsync.Active(ctx) {
+		return s.gitsync.EditCluster(ctx, clusterID, change)
+	}
+	return change(ctx)
 }
