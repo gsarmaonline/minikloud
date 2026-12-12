@@ -158,6 +158,15 @@ export function useRotateHook(id: number) {
   })
 }
 
+export function useHookSigning(id: number) {
+  const qc = useQueryClient()
+  const set = (hook: Awaited<ReturnType<typeof api.hook>>) => qc.setQueryData(['apps', id, 'hook'], hook)
+  return {
+    rotateSecret: useMutation({ mutationFn: () => api.rotateHookSecret(id), onError: notifyError, onSuccess: set }),
+    setRequired: useMutation({ mutationFn: (v: boolean) => api.setHookSigned(id, v), onError: notifyError, onSuccess: set }),
+  }
+}
+
 export function useBackups(id: number, enabled: boolean) {
   return useQuery({ queryKey: ['apps', id, 'backups'], queryFn: () => api.backups(id), enabled })
 }

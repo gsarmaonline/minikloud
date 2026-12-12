@@ -1,9 +1,9 @@
-import { Alert, Badge, Button, Card, CopyButton, Group, Loader, Stack, Table, Text, Tooltip } from '@mantine/core'
+import { Alert, Badge, Button, Card, CopyButton, Group, Loader, Stack, Switch, Table, Text, Tooltip } from '@mantine/core'
 import { modals } from '@mantine/modals'
 import { IconArrowBackUp, IconCheck, IconCopy, IconFileText, IconRefresh } from '@tabler/icons-react'
 
 import type { App, Release } from '../../api'
-import { useHook, useReleases, useRollback, useRotateHook } from '../../apps'
+import { useHook, useHookSigning, useReleases, useRollback, useRotateHook } from '../../apps'
 import { formatRelative } from '../../format'
 import { confirmApp } from './confirm'
 
@@ -143,6 +143,7 @@ export function ReleasesCard({
 export function PushDeployCard({ app }: { app: App }) {
   const hook = useHook(app.id)
   const rotate = useRotateHook(app.id)
+  const signing = useHookSigning(app.id)
   if (!hook.data?.builds) return null
   const url = `${window.location.origin}${hook.data.path}`
 
@@ -161,9 +162,10 @@ export function PushDeployCard({ app }: { app: App }) {
           <Text fw={600}>Deploy on push</Text>
           <Text size="sm" c="dimmed">
             Add this URL as a webhook in your Git host (GitHub: Settings → Webhooks, content type JSON, push events;
-            GitLab: Settings → Webhooks). Each push builds the services that build from Git and deploys them. Pushes
-            that arrive during a deploy are merged into one more deploy. The URL contains the secret, so keep it
-            private. minikloud must be reachable from your Git host.
+            GitLab: Settings → Webhooks). A push to the branch a service builds deploys that service at the pushed
+            commit; a push to any other branch or repository does nothing. Pushes that arrive during a deploy are
+            merged into one more deploy. The URL contains a secret, so keep it private. minikloud must be reachable
+            from your Git host.
           </Text>
         </div>
         <Group wrap="nowrap">
@@ -183,6 +185,51 @@ export function PushDeployCard({ app }: { app: App }) {
             New URL
           </Button>
         </Group>
+        <Group wrap="nowrap" mt="xs">
+          <div style={{ minWidth: 0 }}>
+            <Text size="sm" fw={500}>
+              Signing secret
+            </Text>
+            <Text size="xs" c="dimmed">
+              Give it to your Git host (GitHub: the Secret field; GitLab: Secret token). A push whose signature does not
+              match is always refused.
+            </Text>
+            <Text size="sm" ff="monospace" style={{ wordBreak: 'break-all' }}>
+              {hook.data.secret}
+            </Text>
+          </div>
+          <CopyButton value={hook.data.secret ?? ''}>
+            {({ copied, copy }) => (
+              <Button size="xs" variant="default" onClick={copy} leftSection={copied ? <IconCheck size={14} /> : <IconCopy size={14} />}>
+                {copied ? 'Copied' : 'Copy'}
+              </Button>
+            )}
+          </CopyButton>
+          <Button
+            size="xs"
+            variant="subtle"
+            color="gray"
+            loading={signing.rotateSecret.isPending}
+            leftSection={<IconRefresh size={14} />}
+            onClick={() =>
+              modals.openConfirmModal({
+                title: 'Create a new signing secret?',
+                children: <Text size="sm">The old one stops working. Update it in your Git host.</Text>,
+                labels: { confirm: 'Create new secret', cancel: 'Cancel' },
+                onConfirm: () => signing.rotateSecret.mutate(),
+              })
+            }
+          >
+            New secret
+          </Button>
+        </Group>
+        <Switch
+          label="Only accept signed pushes"
+          description="Refuse a push that carries no signature, so a leaked URL alone cannot start a deploy. Turn it on once your Git host has the signing secret."
+          checked={hook.data.require_signed}
+          disabled={signing.setRequired.isPending}
+          onChange={(e) => signing.setRequired.mutate(e.currentTarget.checked)}
+        />
         {window.location.hostname === 'localhost' && (
           <Alert color="yellow" variant="light">
             You are viewing minikloud as localhost. Replace it with an address your Git host can reach.

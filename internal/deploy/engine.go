@@ -38,7 +38,7 @@ type Engine struct {
 	logger *slog.Logger
 
 	mu       sync.Mutex
-	queued   map[int64]bool      // apps with a webhook deploy waiting for the running one
+	queued   map[int64]*Push     // apps with a webhook deploy waiting for the running one, and the push to deploy
 	problems map[string]*problem // pod problems seen by the alert check
 	client   *http.Client
 	// resources makes the cloud resources of apps; nil when nothing can.
@@ -47,7 +47,7 @@ type Engine struct {
 }
 
 func NewEngine(st *store.Store, runner Runner, box *secrets.Box, logger *slog.Logger) *Engine {
-	return &Engine{store: st, runner: runner, box: box, logger: logger, queued: map[int64]bool{}, problems: map[string]*problem{}, client: &http.Client{Timeout: 10 * time.Second}}
+	return &Engine{store: st, runner: runner, box: box, logger: logger, queued: map[int64]*Push{}, problems: map[string]*problem{}, client: &http.Client{Timeout: 10 * time.Second}}
 }
 
 // Spec returns the spec an app runs: the stored one, with the overrides of
@@ -114,18 +114,44 @@ func (e *Engine) Deploy(ctx context.Context, appID int64) (store.Job, error) {
 // DeployHook deploys because a Git host reported a push. If a deploy is
 // already running, one more is queued for when it ends, so pushes that arrive
 // in a burst end in a deploy of the last of them. queued reports that.
-func (e *Engine) DeployHook(ctx context.Context, appID int64) (job store.Job, queued bool, err error) {
-	if app, err := e.store.App(ctx, appID); err != nil {
+//
+// push says what was pushed. The services that build from the pushed branch
+// build the pushed commit; a push that no service follows is turned down with
+// an *Ignored error. A nil push deploys everything as the spec says.
+func (e *Engine) DeployHook(ctx context.Context, appID int64, push *Push) (job store.Job, queued bool, err error) {
+	app, err := e.store.App(ctx, appID)
+	if err != nil {
 		return store.Job{}, false, err
-	} else if app.Protected {
+	}
+	if app.Protected {
 		return store.Job{}, false, ErrProtected
 	}
-	job, err = e.deploy(ctx, appID, store.TriggerWebhook, nil)
+	override, err := e.pushSpec(app, push)
+	if err != nil {
+		return store.Job{}, false, err
+	}
+	job, err = e.deploy(ctx, appID, store.TriggerWebhook, override)
 	if errors.Is(err, store.ErrPlatformBusy) || isDeploying(err) {
-		e.queueHook(appID)
+		e.queueHook(appID, push)
 		return store.Job{}, true, nil
 	}
 	return job, false, err
+}
+
+// pushSpec is the spec a push deploys, or nil when the push changes nothing.
+func (e *Engine) pushSpec(app store.App, push *Push) (*spec.Spec, error) {
+	if push == nil {
+		return nil, nil
+	}
+	s, err := e.Spec(app)
+	if err != nil {
+		return nil, err
+	}
+	s, err = forPush(s, push)
+	if err != nil {
+		return nil, err
+	}
+	return &s, nil
 }
 
 func isDeploying(err error) bool {
@@ -133,13 +159,15 @@ func isDeploying(err error) bool {
 	return errors.As(err, &pre) && strings.Contains(pre.Msg, "being deployed")
 }
 
-func (e *Engine) queueHook(appID int64) {
+func (e *Engine) queueHook(appID int64, push *Push) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.queued[appID] {
+	_, waiting := e.queued[appID]
+	// The newest push wins: the deploy that waits builds the last commit.
+	e.queued[appID] = push
+	if waiting {
 		return
 	}
-	e.queued[appID] = true
 	go func() {
 		defer func() {
 			e.mu.Lock()
@@ -149,7 +177,17 @@ func (e *Engine) queueHook(appID int64) {
 		// Wait for the running job; give up after a while.
 		for i := 0; i < 600; i++ {
 			time.Sleep(time.Second)
-			_, err := e.deploy(context.Background(), appID, store.TriggerWebhook, nil)
+			e.mu.Lock()
+			push := e.queued[appID]
+			e.mu.Unlock()
+			var override *spec.Spec
+			if app, err := e.store.App(context.Background(), appID); err == nil {
+				override, err = e.pushSpec(app, push)
+				if err != nil {
+					return // what was pushed no longer concerns the app
+				}
+			}
+			_, err := e.deploy(context.Background(), appID, store.TriggerWebhook, override)
 			if err == nil || !(errors.Is(err, store.ErrPlatformBusy) || isDeploying(err)) {
 				if err != nil {
 					e.logger.Warn("queued deploy", "app", appID, "err", err)

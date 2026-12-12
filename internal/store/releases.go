@@ -155,3 +155,39 @@ func (s *Store) SetReleaseJob(ctx context.Context, id, jobID int64) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE releases SET job_id = ? WHERE id = ?`, jobID, id)
 	return affected(res, err)
 }
+
+// HookSigning is the signing setup of an app's push webhook.
+type HookSigning struct {
+	// SecretSealed is the sealed shared secret; nil until one is made.
+	SecretSealed []byte
+	// Required makes minikloud refuse a push that is not signed.
+	Required bool
+}
+
+// HookSigning returns the signing setup of an app.
+func (s *Store) HookSigning(ctx context.Context, appID int64) (HookSigning, error) {
+	var h HookSigning
+	var req int
+	err := s.db.QueryRowContext(ctx, `SELECT hook_secret_sealed, hook_signed FROM apps WHERE id = ?`, appID).Scan(&h.SecretSealed, &req)
+	if errors.Is(err, sql.ErrNoRows) {
+		return HookSigning{}, ErrNotFound
+	}
+	h.Required = req == 1
+	return h, err
+}
+
+// SetHookSecret stores the sealed signing secret of an app.
+func (s *Store) SetHookSecret(ctx context.Context, appID int64, sealed []byte) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE apps SET hook_secret_sealed = ? WHERE id = ?`, sealed, appID)
+	return affected(res, err)
+}
+
+// SetHookSigned says whether an app refuses pushes that are not signed.
+func (s *Store) SetHookSigned(ctx context.Context, appID int64, required bool) error {
+	v := 0
+	if required {
+		v = 1
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE apps SET hook_signed = ? WHERE id = ?`, v, appID)
+	return affected(res, err)
+}

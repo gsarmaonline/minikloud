@@ -241,7 +241,17 @@ services:
 - **Images.** After a deploy, images in the registry that no kept release runs are deleted, and
   deleting an app deletes its images.
 - **Deploy on push.** `POST /api/hooks/<app>/<secret>` (shown on the app page) builds and deploys.
-  Add it as a webhook in GitHub or GitLab. A push during a deploy queues one more deploy.
+  Add it as a webhook in GitHub, GitLab, Gitea or Forgejo (push events, JSON). minikloud reads the
+  push: a push to the branch (or tag) a service builds deploys that service at the **pushed commit**,
+  not at whatever the branch has moved to since; a push to another branch or repository, a deleted
+  branch, a ping or any other event starts nothing and answers `200 {"ignored": "<why>"}`. A service
+  with no `ref` follows the repository's default branch, and one pinned to a commit never deploys on a
+  push. A push during a deploy queues one more deploy, for the newest push. A call from anything
+  else (a hand-made `curl`) is not filtered and deploys as the spec says.
+  **Signing.** The app page also shows a signing secret: give it to the Git host (GitHub's *Secret*
+  field, GitLab's *Secret token*). A push whose signature does not match is always refused, and
+  *Only accept signed pushes* refuses a push that carries none, so a leaked URL alone cannot deploy.
+  Not done: filtering on the changed paths of a monorepo, and Bitbucket's payload.
 - **Pods.** The app page shows each pod's state, restarts, CPU and memory (from the cluster's
   metrics server) and its logs, including the run before the last restart.
 - **Alerts.** A cluster can have a webhook (Slack, Mattermost, Discord or any JSON POST URL;

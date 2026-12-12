@@ -132,7 +132,7 @@ func TestPromotion(t *testing.T) {
 	}
 
 	// A push does not deploy a protected app.
-	if _, _, err := e.DeployHook(ctx, prod.ID); !errors.Is(err, ErrProtected) {
+	if _, _, err := e.DeployHook(ctx, prod.ID, nil); !errors.Is(err, ErrProtected) {
 		t.Fatalf("hook on protected: %v", err)
 	}
 }

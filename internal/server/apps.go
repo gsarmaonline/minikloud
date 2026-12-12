@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"sort"
 	"strconv"
@@ -677,6 +678,10 @@ type hookView struct {
 	// Builds is false when no service builds from Git, so a push has
 	// nothing to rebuild.
 	Builds bool `json:"builds"`
+	// Secret is the signing secret to give the Git host (GitHub's secret
+	// field, GitLab's secret token). RequireSigned refuses unsigned pushes.
+	Secret        string `json:"secret,omitempty"`
+	RequireSigned bool   `json:"require_signed"`
 }
 
 func (s *Server) getHook(w http.ResponseWriter, r *http.Request) {
@@ -709,12 +714,62 @@ func (s *Server) hookResponse(w http.ResponseWriter, r *http.Request, rotate boo
 	if s.appErr(w, "app hook", err) {
 		return
 	}
-	writeJSON(w, http.StatusOK, hookView{Path: "/api/hooks/" + strconv.FormatInt(id, 10) + "/" + token, Builds: builds})
+	s.writeHook(w, r, id, token, builds)
+}
+
+func (s *Server) writeHook(w http.ResponseWriter, r *http.Request, id int64, token string, builds bool) {
+	secret, err := s.hookSecret(r.Context(), id)
+	if s.appErr(w, "app hook", err) {
+		return
+	}
+	signing, err := s.store.HookSigning(r.Context(), id)
+	if s.appErr(w, "app hook", err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, hookView{Path: "/api/hooks/" + strconv.FormatInt(id, 10) + "/" + token, Builds: builds,
+		Secret: secret, RequireSigned: signing.Required})
+}
+
+// setHook changes how an app treats pushes: whether it refuses unsigned ones.
+func (s *Server) setHook(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		RequireSigned bool `json:"require_signed"`
+	}
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if s.appErr(w, "set hook", s.store.SetHookSigned(r.Context(), id, req.RequireSigned)) {
+		return
+	}
+	s.hookResponse(w, r, false)
+}
+
+// rotateHookSecretHandler makes a new signing secret, which the Git host must be given.
+func (s *Server) rotateHookSigning(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if _, err := s.store.App(r.Context(), id); s.appErr(w, "rotate signing secret", err) {
+		return
+	}
+	if _, err := s.rotateHookSecret(r.Context(), id); s.appErr(w, "rotate signing secret", err) {
+		return
+	}
+	s.hookResponse(w, r, false)
 }
 
 type hookResult struct {
 	JobID  int64 `json:"job_id,omitempty"`
 	Queued bool  `json:"queued,omitempty"`
+	// Ignored is why a push started no deploy: it was not to the branch the
+	// app builds, for example.
+	Ignored string `json:"ignored,omitempty"`
 }
 
 // hook is called by a Git host on a push. It has no login: the secret in the
@@ -732,8 +787,32 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
+	// The body is read first: a signature is over exactly these bytes.
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPushBody))
+	if err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, "the push payload is too large")
+		return
+	}
 	app, err := s.store.App(r.Context(), id)
 	if s.appErr(w, "hook", err) {
+		return
+	}
+	secret, err := s.hookSecret(r.Context(), id)
+	if s.appErr(w, "hook", err) {
+		return
+	}
+	signing, err := s.store.HookSigning(r.Context(), id)
+	if s.appErr(w, "hook", err) {
+		return
+	}
+	signed, err := checkSignature(r.Header, body, secret)
+	if err != nil {
+		s.logger.Warn("push refused", "app", id, "why", err)
+		writeError(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	if !signed && signing.Required {
+		writeError(w, http.StatusUnauthorized, "this app only accepts signed pushes: give the Git host the signing secret")
 		return
 	}
 	builds, err := s.deploy.HasBuild(app)
@@ -744,7 +823,22 @@ func (s *Server) hook(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "no service of this app builds from Git")
 		return
 	}
-	job, queued, err := s.deploy.DeployHook(r.Context(), id)
+	push, ignore, err := parsePush(r.Header, body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if ignore != "" {
+		writeJSON(w, http.StatusOK, hookResult{Ignored: ignore})
+		return
+	}
+	job, queued, err := s.deploy.DeployHook(r.Context(), id, push)
+	var skipped *deploy.Ignored
+	if errors.As(err, &skipped) {
+		s.logger.Info("push ignored", "app", id, "why", skipped.Reason)
+		writeJSON(w, http.StatusOK, hookResult{Ignored: skipped.Reason})
+		return
+	}
 	if s.appErr(w, "hook", err) {
 		return
 	}

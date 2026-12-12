@@ -383,7 +383,7 @@ export type Release = {
   images: Record<string, string>
 }
 
-export type Hook = { path: string; builds: boolean }
+export type Hook = { path: string; builds: boolean; secret?: string; require_signed: boolean }
 
 export type AppPods = { pods: Pod[]; error?: string }
 
@@ -568,6 +568,8 @@ export const api = {
     request<Job>('POST', `/api/apps/${id}/releases/${release}/rollback${ask(confirm)}`, {}),
   hook: (id: number) => request<Hook>('GET', `/api/apps/${id}/hook`),
   rotateHook: (id: number) => request<Hook>('POST', `/api/apps/${id}/hook`, {}),
+  rotateHookSecret: (id: number) => request<Hook>('POST', `/api/apps/${id}/hook/secret`, {}),
+  setHookSigned: (id: number, requireSigned: boolean) => request<Hook>('PUT', `/api/apps/${id}/hook`, { require_signed: requireSigned }),
   appPods: (id: number) => request<AppPods>('GET', `/api/apps/${id}/pods`),
   appLogs: (id: number, pod: string, container: string, tail: number, previous: boolean) =>
     request<{ log: string }>(

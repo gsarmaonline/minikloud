@@ -121,6 +121,8 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("POST /api/apps/{id}/releases/{release}/rollback", s.requireAuth(s.rollbackApp))
 	api.HandleFunc("GET /api/apps/{id}/hook", s.requireAuth(s.getHook))
 	api.HandleFunc("POST /api/apps/{id}/hook", s.requireAuth(s.rotateHook))
+	api.HandleFunc("PUT /api/apps/{id}/hook", s.requireAuth(s.setHook))
+	api.HandleFunc("POST /api/apps/{id}/hook/secret", s.requireAuth(s.rotateHookSigning))
 	api.HandleFunc("GET /api/apps/{id}/backups", s.requireAuth(s.listBackups))
 	api.HandleFunc("POST /api/apps/{id}/backups", s.requireAuth(s.backupNow))
 	api.HandleFunc("POST /api/apps/{id}/backups/restore", s.requireAuth(s.restoreBackup))

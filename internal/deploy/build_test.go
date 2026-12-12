@@ -374,10 +374,10 @@ func TestHookDeploysAndQueues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, queued, err := e.DeployHook(ctx, app.ID); err != nil || !queued {
+	if _, queued, err := e.DeployHook(ctx, app.ID, nil); err != nil || !queued {
 		t.Fatalf("hook during a deploy: queued=%v err=%v", queued, err)
 	}
-	if _, queued, _ := e.DeployHook(ctx, app.ID); !queued {
+	if _, queued, _ := e.DeployHook(ctx, app.ID, nil); !queued {
 		t.Fatal("a second hook was not queued")
 	}
 	e.mu.Lock()
