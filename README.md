@@ -65,8 +65,12 @@ curl -fsSL https://github.com/gsarmaonline/minikloud/releases/latest/download/in
 # Or neither: it listens on 127.0.0.1:8080; use ssh -N -L 8080:localhost:8080 root@SERVER
 ```
 
-The result is printed, with the admin password (also in `/etc/minikloud.env`). Running `install`
-again with other options changes the setup and keeps the data.
+The result is printed, with the admin password (also in `/etc/minikloud.env`). The three ways in
+are alternatives, and Tailscale is never used unless you ask: running `install` again with other
+options switches to them, removes what the old one set up (the Caddy site, the Tailscale address,
+the firewall rules), and keeps the data. Dropping `--tailscale` leaves the server on the tailnet
+(`tailscale down` leaves it). minikloud reaches your nodes over SSH in every mode; none of this
+changes that.
 
 | Command | |
 | --- | --- |

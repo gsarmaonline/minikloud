@@ -244,6 +244,22 @@ setup_tailscale() {
   set_env MINIKLOUD_SECURE_COOKIES true
 }
 
+# The modes are alternatives: installing without one removes what it set up.
+teardown_caddy() {
+  if [ -f /etc/caddy/Caddyfile ] && grep -q "$CADDY_MARK" /etc/caddy/Caddyfile; then
+    say "removing the Caddy site (no --domain)"
+    rm -f /etc/caddy/Caddyfile
+    systemctl stop caddy 2>/dev/null || true
+  fi
+}
+
+teardown_tailscale_serve() {
+  if command -v tailscale >/dev/null && tailscale serve status 2>/dev/null | grep -q 8080; then
+    say "turning off the Tailscale address (no --tailscale); this server stays on the tailnet, 'tailscale down' leaves it"
+    tailscale serve reset >/dev/null 2>&1 || true
+  fi
+}
+
 ts_name() { tailscale status --json 2>/dev/null | sed -n 's/.*"DNSName": *"\([^"]*\)\.".*/\1/p' | head -1; }
 
 setup_firewall() {
@@ -253,12 +269,18 @@ setup_firewall() {
   ufw default deny incoming >/dev/null
   ufw default allow outgoing >/dev/null
   ufw allow 22/tcp >/dev/null
+  # Rules of another mode, from an earlier run, go.
   if [ -n "$DOMAIN" ]; then
     ufw allow 80/tcp >/dev/null
     ufw allow 443/tcp >/dev/null
+  else
+    ufw delete allow 80/tcp >/dev/null 2>&1 || true
+    ufw delete allow 443/tcp >/dev/null 2>&1 || true
   fi
   if [ -n "$TS_KEY" ]; then
     ufw allow in on tailscale0 >/dev/null
+  else
+    ufw delete allow in on tailscale0 >/dev/null 2>&1 || true
   fi
   ufw --force enable >/dev/null
 }
@@ -366,8 +388,8 @@ cmd_install() {
   systemctl daemon-reload
   systemctl enable minikloud >/dev/null 2>&1
 
-  if [ -n "$DOMAIN" ]; then setup_caddy; fi
-  if [ -n "$TS_KEY" ]; then setup_tailscale; fi
+  if [ -n "$DOMAIN" ]; then setup_caddy; else teardown_caddy; fi
+  if [ -n "$TS_KEY" ]; then setup_tailscale; else teardown_tailscale_serve; fi
   systemctl restart minikloud
   healthy || { journalctl -u minikloud -n 30 --no-pager >&2; die "minikloud did not start"; }
   setup_firewall
