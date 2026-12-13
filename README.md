@@ -74,8 +74,12 @@ same over SSH (a non-root user needs passwordless sudo):
 deploy/remote-install.sh root@203.0.113.7 --domain minikloud.example.com
 deploy/remote-install.sh -i ~/.ssh/key -p 2222 ubuntu@203.0.113.7 --tailscale tskey-auth-XXXX
 deploy/remote-install.sh root@203.0.113.7 upgrade        # or status, backup, uninstall
-deploy/remote-install.sh root@203.0.113.7 --binary bin/minikloud   # install a local build
+deploy/remote-install.sh root@203.0.113.7 --build        # build this checkout for the server and install it
+deploy/remote-install.sh root@203.0.113.7 --binary bin/minikloud   # or install a binary you built
 ```
+
+`--build` needs no GitHub release, so it is how to install while the repository is private (the
+release downloads of `install.sh` and `install-mk.sh` need a public one).
 
 The result is printed, with the admin password (also in `/etc/minikloud.env`). The three ways in
 are alternatives, and Tailscale is never used unless you ask: running `install` again with other

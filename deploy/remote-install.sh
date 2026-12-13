@@ -12,6 +12,8 @@
 #   --tailscale tskey-auth-...    private, on your tailnet
 #   --backup-to user@host:dir     copy each daily backup off the server
 #   --binary ./bin/minikloud      install this local binary instead of the release
+#   --build                       build this checkout for the server and install that;
+#                                 needs no GitHub release, so it works with a private repo
 #   (nothing)                     listen on 127.0.0.1:8080 only; use an SSH tunnel
 #
 # Examples:
@@ -27,9 +29,9 @@ die() { echo "remote-install: $*" >&2; exit 1; }
 ssh_opts=()
 while [ $# -gt 0 ]; do
   case $1 in
-    -p) ssh_opts+=(-p "${2:?}"); scp_port=(-P "$2"); shift 2 ;;
-    -o) ssh_opts+=(-o "${2:?}"); scp_opt=(-o "$2"); shift 2 ;;
-    -i) ssh_opts+=(-i "${2:?}"); scp_key=(-i "$2"); shift 2 ;;
+    -p) ssh_opts+=(-p "${2:?}"); shift 2 ;;
+    -o) ssh_opts+=(-o "${2:?}"); shift 2 ;;
+    -i) ssh_opts+=(-i "${2:?}"); shift 2 ;;
     -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $1 (see --help)" ;;
     *) break ;;
@@ -42,11 +44,33 @@ here=$(cd "$(dirname "$0")" && pwd)
 installer=$here/install.sh
 [ -f "$installer" ] || die "install.sh not found next to this script"
 
+ssh_base=(ssh ${ssh_opts[@]+"${ssh_opts[@]}"} -o ServerAliveInterval=30 "$host")
+
 # The command is install unless the first word is one of install.sh's commands.
 case ${1:-} in
   install|upgrade|backup|restore|status|uninstall) ;;
   *) set -- install "$@" ;;
 esac
+
+# --build compiles this checkout for the server's CPU, with the web app inside.
+build=
+for a in "$@"; do [ "$a" = --build ] && build=1; done
+if [ -n "$build" ]; then
+  root=$(cd "$here/.." && pwd)
+  case $("${ssh_base[@]}" 'uname -m') in
+    x86_64|amd64) goarch=amd64 ;;
+    aarch64|arm64) goarch=arm64 ;;
+    *) die "unsupported server CPU" ;;
+  esac
+  echo "==> Building minikloud for linux/$goarch"
+  command -v go >/dev/null && command -v pnpm >/dev/null || die "--build needs go and pnpm on this machine"
+  (cd "$root/web" && pnpm install --frozen-lockfile >/dev/null && pnpm build >/dev/null)
+  out=$(mktemp -d)/minikloud
+  (cd "$root" && GOOS=linux GOARCH=$goarch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$out" ./cmd/minikloud)
+  new=()
+  for a in "$@"; do [ "$a" = --build ] || new+=("$a"); done
+  set -- "${new[@]}" --binary "$out"
+fi
 
 # A local --binary is copied over first; the server gets the path it was put at.
 args=()
@@ -55,15 +79,13 @@ while [ $# -gt 0 ]; do
   if [ "$1" = --binary ]; then
     bin=${2:?}; [ -f "$bin" ] || die "$bin: no such file"
     echo "==> Copying $bin to $host"
-    scp ${scp_port[@]+"${scp_port[@]}"} ${scp_key[@]+"${scp_key[@]}"} ${scp_opt[@]+"${scp_opt[@]}"} -q "$bin" "$host:/tmp/minikloud.new"
+    "${ssh_base[@]}" 'cat > /tmp/minikloud.new' < "$bin"
     copied=1
     args+=(--binary /tmp/minikloud.new); shift 2
   else
     args+=("$1"); shift
   fi
 done
-
-ssh_base=(ssh ${ssh_opts[@]+"${ssh_opts[@]}"} -o ServerAliveInterval=30 "$host")
 
 echo "==> Checking SSH access to $host"
 user=$("${ssh_base[@]}" 'id -un') || die "cannot ssh to $host"
