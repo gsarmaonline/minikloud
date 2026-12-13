@@ -124,6 +124,29 @@ services:
 		t.Fatalf("rename: %d %s", rec.Code, rec.Body)
 	}
 
+	// Scale: replicas and size change in the spec, and the secret stays.
+	rec = do(h, "PUT", base+"/scale", `{"services":{"web":{"replicas":3,"size":"large"}}}`, cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("scale: %d %s", rec.Code, rec.Body)
+	}
+	var scaled struct {
+		App appView `json:"app"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &scaled)
+	if !strings.Contains(scaled.App.Spec, "replicas: 3") || !strings.Contains(scaled.App.Spec, "size: large") {
+		t.Fatalf("scaled spec:\n%s", scaled.App.Spec)
+	}
+	for body, want := range map[string]int{
+		`{"services":{"web":{"replicas":0}}}`:               http.StatusBadRequest,
+		`{"services":{"web":{"replicas":2,"size":"huge"}}}`: http.StatusBadRequest,
+		`{"services":{"nope":{"replicas":2}}}`:              http.StatusBadRequest,
+		`{}`:                                                http.StatusBadRequest,
+	} {
+		if rec := do(h, "PUT", base+"/scale", body, cookie); rec.Code != want {
+			t.Fatalf("scale %s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+
 	// Backups: the policy shows for a draft, and nothing can run before a deploy.
 	rec = do(h, "GET", base+"/backups", "", cookie)
 	var bv backupsView
@@ -319,6 +342,16 @@ envs:
 	if prod.Name != "shop-prod" || prod.Base != "shop" || prod.Environment != "prod" || strings.Contains(prod.Spec, "devkey") ||
 		len(prod.URLs) != 1 || prod.URLs[0] != "http://shop.test" {
 		t.Fatalf("prod: %+v", prod)
+	}
+
+	// Scaling dev is an override of dev: prod keeps its own.
+	rec = do(h, "PUT", fmt.Sprintf("/api/apps/%d/scale", dev.ID), `{"services":{"web":{"replicas":2}}}`, cookie)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "dev:") {
+		t.Fatalf("scale dev: %d %s", rec.Code, rec.Body)
+	}
+	rec = do(h, "GET", fmt.Sprintf("/api/apps/%d", prod.ID), "", cookie)
+	if !strings.Contains(rec.Body.String(), "replicas: 3") || strings.Contains(rec.Body.String(), "replicas: 2") {
+		t.Fatalf("prod after scaling dev: %s", rec.Body)
 	}
 	if rec := do(h, "POST", fmt.Sprintf("/api/apps/%d/environments", dev.ID), `{"environment":"prod"}`, cookie); rec.Code != http.StatusConflict {
 		t.Fatalf("add twice: %d", rec.Code)

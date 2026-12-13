@@ -104,6 +104,18 @@ type appView struct {
 	// Problem says why the app cannot be deployed yet.
 	Problem   string `json:"problem,omitempty"`
 	LastJobID *int64 `json:"last_job_id"`
+	// Services are the processes as this app runs them, environment
+	// overrides applied.
+	Services []serviceView `json:"services,omitempty"`
+}
+
+// serviceView is what can be scaled of one process.
+type serviceView struct {
+	Name     string    `json:"name"`
+	Replicas int       `json:"replicas"`
+	Size     spec.Size `json:"size"`
+	// Scheduled processes run one at a time and cannot be given more replicas.
+	Scheduled bool `json:"scheduled,omitempty"`
 }
 
 func (s *Server) appView(ctx context.Context, a store.App, detail bool) (appView, error) {
@@ -139,7 +151,9 @@ func (s *Server) appView(ctx context.Context, a store.App, detail bool) (appView
 	tls := opts.TLS
 	v.URLs = []string{}
 	for _, name := range sortedNames(sp.Services) {
-		for _, d := range sp.Services[name].Domains {
+		svc := sp.Services[name]
+		v.Services = append(v.Services, serviceView{Name: name, Replicas: svc.Replicas, Size: svc.Size, Scheduled: svc.Schedule != ""})
+		for _, d := range svc.Domains {
 			if tls {
 				v.URLs = append(v.URLs, "https://"+d)
 			} else {
@@ -292,20 +306,7 @@ func (s *Server) updateAppSpec(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "spec: "+err.Error())
 		return
 	}
-	if app.Environment == "" && s.gitsync.Active(r.Context()) {
-		// The repository is the source: the change is committed to it first.
-		err := s.gitsync.EditApp(r.Context(), app, sp, req.Base, func(ctx context.Context) error {
-			return s.deploy.Update(ctx, app, sp)
-		})
-		if s.gitWriteErr(w, err) || s.appErr(w, "update app", err) {
-			return
-		}
-	} else if req.All {
-		sp.Name = app.Name
-		if _, err := s.deploy.UpdateAll(r.Context(), app, sp); s.appErr(w, "update app", err) {
-			return
-		}
-	} else if s.appErr(w, "update app", s.deploy.Update(r.Context(), app, sp)) {
+	if s.saveSpec(w, r, app, sp, req.All, req.Base) {
 		return
 	}
 	app, err = s.store.App(r.Context(), id)
@@ -936,4 +937,135 @@ func (s *Server) testAlerts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// saveSpec stores a changed spec of an app: in the sync repository first when
+// Git sync owns the app, otherwise for the app alone or for every environment.
+// It reports that it has answered with an error.
+func (s *Server) saveSpec(w http.ResponseWriter, r *http.Request, app store.App, sp spec.Spec, all bool, base string) bool {
+	if app.Environment == "" && s.gitsync.Active(r.Context()) {
+		// The repository is the source: the change is committed to it first.
+		err := s.gitsync.EditApp(r.Context(), app, sp, base, func(ctx context.Context) error {
+			return s.deploy.Update(ctx, app, sp)
+		})
+		return s.gitWriteErr(w, err) || s.appErr(w, "update app", err)
+	}
+	if all {
+		sp.Name = app.Name
+		_, err := s.deploy.UpdateAll(r.Context(), app, sp)
+		return s.appErr(w, "update app", err)
+	}
+	return s.appErr(w, "update app", s.deploy.Update(r.Context(), app, sp))
+}
+
+// scaleApp changes the replicas and size of services of one app, and can
+// deploy the change. In an environment the change is an override of that
+// environment, so the other environments keep their own.
+func (s *Server) scaleApp(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Services map[string]struct {
+			Replicas int       `json:"replicas"`
+			Size     spec.Size `json:"size"`
+		} `json:"services"`
+		Base   string `json:"base"`
+		Deploy bool   `json:"deploy"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil || len(req.Services) == 0 {
+		writeError(w, http.StatusBadRequest, "services: say which services to scale")
+		return
+	}
+	app, err := s.store.App(r.Context(), id)
+	if s.appErr(w, "scale app", err) || !s.confirmed(w, r, app) {
+		return
+	}
+	if app.Status == store.AppDeploying {
+		writeError(w, http.StatusConflict, "the app is being deployed; wait for that to finish")
+		return
+	}
+	raw, err := s.deploy.RawSpec(app)
+	if s.appErr(w, "scale app", err) {
+		return
+	}
+	// Work on the public form, the one the editor saves: secrets stay with
+	// minikloud and are merged back.
+	text, err := spec.MarshalPublic(raw)
+	if s.appErr(w, "scale app", err) {
+		return
+	}
+	sp, err := spec.Parse(text)
+	if s.appErr(w, "scale app", err) {
+		return
+	}
+	for name, ch := range req.Services {
+		svc, ok := sp.Services[name]
+		if !ok {
+			writeError(w, http.StatusBadRequest, "there is no service "+name)
+			return
+		}
+		if ch.Replicas < 1 || ch.Replicas > 100 {
+			writeError(w, http.StatusBadRequest, name+": replicas must be between 1 and 100")
+			return
+		}
+		if ch.Size == "" {
+			ch.Size = svc.Size
+		}
+		if _, ok := ch.Size.Preset(); !ok {
+			writeError(w, http.StatusBadRequest, name+": unknown size "+string(ch.Size))
+			return
+		}
+		if svc.Schedule != "" && ch.Replicas != 1 {
+			writeError(w, http.StatusBadRequest, name+" runs on a schedule, so it has one replica")
+			return
+		}
+		if app.Environment == "" {
+			svc.Replicas, svc.Size = ch.Replicas, ch.Size
+			sp.Services[name] = svc
+			continue
+		}
+		if sp.Envs == nil {
+			sp.Envs = map[string]spec.Override{}
+		}
+		o := sp.Envs[app.Environment]
+		if o.Services == nil {
+			o.Services = map[string]spec.ServiceOverride{}
+		}
+		so := o.Services[name]
+		so.Replicas, so.Size = ch.Replicas, ch.Size
+		o.Services[name] = so
+		sp.Envs[app.Environment] = o
+	}
+	sp, err = s.checkResources(r.Context(), sp)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "spec: "+err.Error())
+		return
+	}
+	if s.saveSpec(w, r, app, sp, false, req.Base) {
+		return
+	}
+	s.logger.Info("app scaled", "app", id)
+	out := struct {
+		App appView  `json:"app"`
+		Job *jobView `json:"job,omitempty"`
+	}{}
+	if req.Deploy {
+		job, err := s.deploy.Deploy(r.Context(), id)
+		if s.appErr(w, "deploy app", err) {
+			return
+		}
+		jv := toJobView(job)
+		out.Job = &jv
+	}
+	app, err = s.store.App(r.Context(), id)
+	if s.appErr(w, "scale app", err) {
+		return
+	}
+	out.App, err = s.appView(r.Context(), app, true)
+	if s.appErr(w, "scale app", err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
 }

@@ -216,6 +216,19 @@ export function useUpdateAppSpec(id: number) {
   })
 }
 
+export function useScaleApp(id: number) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { services: Record<string, { replicas: number; size: string }>; deploy: boolean; base?: string; confirm?: string }) =>
+      api.scaleApp(id, v.services, v.deploy, v.base, v.confirm),
+    onError: notifyError,
+    onSuccess: ({ app }) => {
+      qc.setQueryData(['apps', id], app)
+      qc.invalidateQueries({ queryKey: ['apps'] })
+    },
+  })
+}
+
 export function useDeployApp(id: number) {
   const qc = useQueryClient()
   return useMutation({

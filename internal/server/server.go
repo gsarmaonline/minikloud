@@ -144,6 +144,7 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("POST /api/apps", s.requireAuth(s.createApp))
 	api.HandleFunc("GET /api/apps/{id}", s.requireAuth(s.getApp))
 	api.HandleFunc("PUT /api/apps/{id}/spec", s.requireAuth(s.updateAppSpec))
+	api.HandleFunc("PUT /api/apps/{id}/scale", s.requireAuth(s.scaleApp))
 	api.HandleFunc("POST /api/apps/{id}/deploy", s.requireAuth(s.deployApp))
 	api.HandleFunc("GET /api/apps/{id}/releases", s.requireAuth(s.listReleases))
 	api.HandleFunc("POST /api/apps/{id}/releases/{release}/rollback", s.requireAuth(s.rollbackApp))

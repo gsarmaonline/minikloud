@@ -468,7 +468,11 @@ export type App = {
   managed_by?: string
   /** The commit of that repository the editor is based on. */
   git_commit?: string
+  /** The processes as this app runs them, with what can be scaled. */
+  services?: AppService[]
 }
+
+export type AppService = { name: string; replicas: number; size: 'small' | 'medium' | 'large'; scheduled?: boolean }
 
 /** One service a promotion would change. */
 export type ImageChange = { service: string; current: string; next: string }
@@ -718,6 +722,8 @@ export const api = {
     request<App>('POST', '/api/apps', { cluster_id: clusterId, spec, environment }),
   updateAppSpec: (id: number, spec: string, all = false, base?: string) =>
     request<App>('PUT', `/api/apps/${id}/spec`, { spec, all, base }),
+  scaleApp: (id: number, services: Record<string, { replicas: number; size: string }>, deploy: boolean, base?: string, confirm?: string) =>
+    request<{ app: App; job?: Job }>('PUT', `/api/apps/${id}/scale${ask(confirm)}`, { services, deploy, base }),
   environments: () => request<Environment[]>('GET', '/api/environments'),
   createEnvironment: (name: string, clusterId: number | null, isProtected: boolean) =>
     request<Environment>('POST', '/api/environments', { name, cluster_id: clusterId, protected: isProtected }),

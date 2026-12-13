@@ -601,6 +601,10 @@ Per service an environment can set `image` (which replaces a build), `ref` (the 
 build), `replicas`, `size`, `domains`, `config` and `secrets`; it can also add config and secrets
 for the whole app. A name set as a secret in an environment replaces the same name as config.
 
+The *Scale* card on an app's Overview tab sets each process's replicas and size (small, medium or
+large) and can deploy the change. In an environment it writes that environment's override, so the
+others keep their own; a scheduled process stays at one replica.
+
 *Add to environment* on an app makes a new deployment in another environment from the same spec.
 Secret values are never copied, and a database gets a password of its own. Saving a spec with
 *Apply to every environment* changes all the app's deployments at once, each keeping its own name

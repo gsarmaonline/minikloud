@@ -14,6 +14,7 @@ import { APP_CHARTS, UsagePanel } from '../components/metrics/UsagePanel'
 import { AppLinks } from '../components/apps/AppLinks'
 import { ClusterCard } from '../components/apps/ClusterCard'
 import { BackupsCard } from '../components/apps/BackupsCard'
+import { ScaleCard } from '../components/apps/ScaleCard'
 import { PodsCard } from '../components/apps/PodsCard'
 import { ResourcesCard } from '../components/apps/ResourcesCard'
 import { PushDeployCard, ReleasesCard } from '../components/apps/ReleasesCard'
@@ -247,6 +248,8 @@ export function AppDetailPage() {
                 )}
               </Card>
             )}
+
+            <ScaleCard app={app} onDeploying={setJobId} />
 
             {live && <PodsCard appId={id} />}
           </Stack>
