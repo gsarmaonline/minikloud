@@ -17,6 +17,6 @@ jobs:
       - run: npm i -g pnpm
       - run: go test ./...
       - run: make release VERSION=${{ github.ref_name }}
-      - run: gh release create ${{ github.ref_name }} dist/*.tar.gz dist/SHA256SUMS dist/install.sh --generate-notes
+      - run: gh release create ${{ github.ref_name }} dist/*.tar.gz dist/mk-* dist/SHA256SUMS dist/install.sh dist/install-mk.sh --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

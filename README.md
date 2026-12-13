@@ -11,7 +11,9 @@ An opinionated cloud PaaS.
 ## Layout
 
 ```
-cmd/minikloud/      Go entrypoint
+cmd/minikloud/      Go entrypoint (the server)
+cmd/mk/             the mk command line
+internal/cli/       mk: commands over the HTTP API
 internal/config/    environment configuration
 internal/server/    HTTP handler: JSON API under /api, auth, SPA fallback for everything else
 internal/nodes/     SSH identity and logins, node checks, key installation, k3s install/uninstall jobs
@@ -138,7 +140,49 @@ server log. The admin variables are ignored after that.
   `HttpOnly`, `SameSite=Lax` cookie; the database stores only its SHA-256 hash.
 - API `POST` requests must be `application/json`, which, with `SameSite=Lax`, blocks CSRF.
 
+API tokens (for the `mk` CLI and CI) are sent as `Authorization: Bearer mk_...` and work on every
+route a session does. Only their SHA-256 hash is stored; a token is shown once, when it is made.
+Make and revoke them with `mk token`, or `GET/POST /api/tokens`, `DELETE /api/tokens/{id}`.
+
 API: `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`.
+
+## Command line (mk)
+
+`mk` does what the web UI does, from a terminal or a CI job. It is a client of the HTTP API.
+
+```sh
+curl -fsSL https://github.com/gsarmaonline/minikloud/releases/latest/download/install-mk.sh | sh
+# or, from a checkout: make cli   (bin/mk)
+
+mk login https://minikloud.example.com     # asks for your password once, saves an API token
+mk new web --image nginx --port 80 --deploy
+mk logs web -f
+mk scale web=3
+mk rollback web
+```
+
+An app is named by its argument, by `-a`, or by a `.minikloud` file in the directory (`mk link <app>`),
+and `-e <env>` picks one of an app's environments. `--json` prints JSON on list and show commands,
+`-y` skips confirmations (a script without `-y` refuses, so it cannot destroy by accident), and a
+protected environment asks you to type the app's name. For CI skip `mk login`: set `MK_URL` and
+`MK_TOKEN` (make one with `mk token new ci`).
+
+| | |
+|---|---|
+| `mk ls`, `new`, `rm`, `link`, `open` | apps: list, make (`--image`, `--git`, `--compose FILE`, `--file spec.yaml`), delete |
+| `mk deploy`, `status`, `logs [-f]`, `scale web=3:large`, `releases`, `rollback [v3]` | run an app |
+| `mk promote <app> dev prod` | deploy the images one environment runs to another |
+| `mk spec`, `spec edit`, `spec apply -f`, `config`, `config set [-s] K=V`, `config unset`, `hook` | an app's spec, variables and deploy-on-push URL |
+| `mk env ls/new/rm/protect/unprotect/add-app` | environments |
+| `mk db ls/show/query`, `backup`, `backup ls/restore` | an app's data (queries are read only unless `--write`) |
+| `mk secret ls/set/rm` | the secret manager |
+| `mk cluster ls/new/rm/kubeconfig/addons/enable/disable/apply` | clusters (`KUBECONFIG=<(mk cluster kubeconfig prod) kubectl get nodes`) |
+| `mk servers add/options`, `cloud ls/add/rm`, `tailscale set-key` | cloud servers and their accounts |
+| `mk node ls/add/check/rm/destroy/assign/install-k3s/uninstall-k3s`, `ssh-key` | nodes reached over SSH |
+| `mk sync [plan/apply/export]`, `job <id> [-f]`, `doctor`, `token ls/new/rm`, `completion` | Git sync, jobs, checks, tokens, shell completion |
+
+Deploys, scales, backups and server changes are background jobs: `mk` follows the log until the job
+ends and fails if it does. `--no-wait` starts the job and returns; `mk job <id> -f` picks it up later.
 
 ## Nodes
 

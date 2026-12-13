@@ -129,6 +129,19 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 // in the request context.
 func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if tok, ok := bearerToken(r); ok {
+			user, err := s.store.APITokenUser(r.Context(), hashToken(tok))
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusUnauthorized, "invalid token")
+				return
+			}
+			if err != nil {
+				s.internalError(w, "load token", err)
+				return
+			}
+			next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, user)))
+			return
+		}
 		c, err := r.Cookie(sessionCookie)
 		if err != nil {
 			writeError(w, http.StatusUnauthorized, "not logged in")

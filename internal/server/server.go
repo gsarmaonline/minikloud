@@ -65,6 +65,9 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("POST /api/auth/logout", s.logout)
 	api.HandleFunc("GET /api/auth/me", s.siteMayAsk(s.requireAuth(s.me)))
 
+	api.HandleFunc("GET /api/tokens", s.requireAuth(s.listTokens))
+	api.HandleFunc("POST /api/tokens", s.requireAuth(s.createToken))
+	api.HandleFunc("DELETE /api/tokens/{id}", s.requireAuth(s.deleteToken))
 	api.HandleFunc("GET /api/ssh-key", s.requireAuth(s.sshKey))
 	api.HandleFunc("GET /api/nodes", s.requireAuth(s.listNodes))
 	api.HandleFunc("POST /api/nodes", s.requireAuth(s.createNode))

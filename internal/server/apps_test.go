@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -493,5 +494,56 @@ func TestTailscaleKeyAPI(t *testing.T) {
 	}
 	if rec := do(h, "GET", "/api/tailscale", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("without a login: %d", rec.Code)
+	}
+}
+
+func TestAPITokens(t *testing.T) {
+	h, st := newTestServer(t, nil)
+	cookie := login(t, h, st)
+
+	rec := do(h, "POST", "/api/tokens", `{"name":"laptop"}`, cookie)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	var made struct {
+		ID    int64  `json:"id"`
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &made); err != nil || !strings.HasPrefix(made.Token, "mk_") {
+		t.Fatalf("token: %s", rec.Body)
+	}
+
+	withToken := func(method, path, body, token string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if body != "" {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		out := httptest.NewRecorder()
+		h.ServeHTTP(out, req)
+		return out
+	}
+	if rec := withToken("GET", "/api/apps", "", made.Token); rec.Code != http.StatusOK {
+		t.Fatalf("with token: %d %s", rec.Code, rec.Body)
+	}
+	if rec := withToken("GET", "/api/apps", "", "mk_wrong"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong token: %d", rec.Code)
+	}
+
+	// The list never shows the secret, and records use.
+	rec = do(h, "GET", "/api/tokens", "", cookie)
+	if strings.Contains(rec.Body.String(), made.Token) || !strings.Contains(rec.Body.String(), "laptop") ||
+		strings.Contains(rec.Body.String(), `"last_used_at":null`) {
+		t.Fatalf("list: %s", rec.Body)
+	}
+
+	if rec := do(h, "DELETE", "/api/tokens/"+strconv.FormatInt(made.ID, 10), "", cookie); rec.Code != http.StatusNoContent {
+		t.Fatalf("revoke: %d", rec.Code)
+	}
+	if rec := withToken("GET", "/api/apps", "", made.Token); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked token still works: %d", rec.Code)
+	}
+	if rec := do(h, "POST", "/api/tokens", `{"name":""}`, cookie); rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty name: %d", rec.Code)
 	}
 }
