@@ -142,7 +142,7 @@ server log. The admin variables are ignored after that.
 
 API tokens (for the `mk` CLI and CI) are sent as `Authorization: Bearer mk_...` and work on every
 route a session does. Only their SHA-256 hash is stored; a token is shown once, when it is made.
-Make and revoke them with `mk token`, or `GET/POST /api/tokens`, `DELETE /api/tokens/{id}`.
+Make and revoke them on the Settings page, with `mk token`, or `GET/POST /api/tokens`, `DELETE /api/tokens/{id}`.
 
 API: `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`.
 

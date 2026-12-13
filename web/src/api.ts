@@ -300,6 +300,15 @@ export type OpenBaoCluster = {
 }
 export type Secrets = { kind: string; secrets: string[]; error?: string }
 
+export type ApiToken = {
+  id: number
+  name: string
+  created_at: string
+  last_used_at: string | null
+  /** Only in the answer to creating it. */
+  token?: string
+}
+
 export type CloudAccount = { id: number; name: string; provider: string; created_at: string }
 export type CloudOptions = {
   locations: { name: string; description: string }[]
@@ -665,6 +674,9 @@ export const api = {
     request<CloudAccount>('POST', '/api/cloud/accounts', input),
   deleteCloudAccount: (id: number) => request<void>('DELETE', `/api/cloud/accounts/${id}`),
   cloudOptions: (id: number) => request<CloudOptions>('GET', `/api/cloud/accounts/${id}/options`),
+  apiTokens: () => request<ApiToken[]>('GET', '/api/tokens'),
+  createApiToken: (name: string) => request<ApiToken>('POST', '/api/tokens', { name }),
+  deleteApiToken: (id: number) => request<void>('DELETE', `/api/tokens/${id}`),
   tailscale: () => request<{ configured: boolean }>('GET', '/api/tailscale'),
   setTailscaleKey: (authKey: string) => request<{ configured: boolean }>('PUT', '/api/tailscale', { auth_key: authKey }),
   deleteTailscaleKey: () => request<void>('DELETE', '/api/tailscale'),

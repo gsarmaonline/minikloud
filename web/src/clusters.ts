@@ -73,6 +73,23 @@ export function useDeleteCloudAccount() {
 }
 export const useProvision = (clusterId: number) =>
   useInvalidating((input: Parameters<typeof api.provision>[1]) => api.provision(clusterId, input))
+export const useApiTokens = () => useQuery({ queryKey: ['tokens'], queryFn: api.apiTokens })
+export function useCreateApiToken() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.createApiToken,
+    onError: notifyError,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['tokens'] }),
+  })
+}
+export function useDeleteApiToken() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.deleteApiToken,
+    onError: notifyError,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['tokens'] }),
+  })
+}
 export const useTailscale = () => useQuery({ queryKey: ['tailscale'], queryFn: api.tailscale })
 export function useSetTailscaleKey() {
   const qc = useQueryClient()
