@@ -169,18 +169,36 @@ func dbCmd(o *options) *cobra.Command {
 
 	var limit int
 	show := &cobra.Command{
-		Use:   "show [table]",
+		Use:   "show [app] [table]",
 		Short: "List tables (Postgres), keys (Redis) or objects (buckets), or read one table",
-		Long:  "The app comes from -a or the .minikloud file. With a name, reads that table, key or folder.",
-		Example: `  mk db show -a shop --db main
-  mk db show users --limit 20`,
-		Args: cobra.MaximumNArgs(1),
+		Long: `With one argument, it is an app if one has that name, and otherwise a table, key
+or folder of the app from -a or the .minikloud file. With two, app then table.`,
+		Example: `  mk db show shop --db main
+  mk db show shop users --limit 20
+  mk db show users                # in a linked directory`,
+		Args: cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := o.client()
 			if err != nil {
 				return err
 			}
-			ref, tbl := "", optionalArg(args)
+			ref, tbl := "", ""
+			switch len(args) {
+			case 2:
+				ref, tbl = args[0], args[1]
+			case 1:
+				var apps []App
+				if err := c.Do("GET", "/api/apps", nil, &apps); err != nil {
+					return err
+				}
+				ref, tbl = "", args[0]
+				for _, a := range apps {
+					if a.Name == args[0] || a.Base == args[0] {
+						ref, tbl = args[0], ""
+						break
+					}
+				}
+			}
 			a, err := o.fullApp(c, ref)
 			if err != nil {
 				return err
@@ -191,9 +209,18 @@ func dbCmd(o *options) *cobra.Command {
 			}
 			q := url.Values{}
 			if tbl != "" {
-				q.Set("table", tbl)
-				q.Set("key", tbl)
-				q.Set("prefix", tbl)
+				all, _ := attachments(a.Spec)
+				switch all[att] {
+				case "postgres":
+					if !strings.Contains(tbl, ".") {
+						tbl = "public." + tbl
+					}
+					q.Set("table", tbl)
+				case "redis":
+					q.Set("key", tbl)
+				default:
+					q.Set("prefix", tbl)
+				}
 			}
 			if limit > 0 {
 				q.Set("limit", strconv.Itoa(limit))
@@ -210,6 +237,12 @@ func dbCmd(o *options) *cobra.Command {
 				Rows    [][]*string `json:"rows"`
 				HasMore bool        `json:"has_more"`
 				Keys    []string    `json:"keys"`
+				Key     *struct {
+					Key   string `json:"key"`
+					Type  string `json:"type"`
+					TTL   int64  `json:"ttl"`
+					Value any    `json:"value"`
+				} `json:"key"`
 				Objects []struct {
 					Name string `json:"name"`
 					Dir  bool   `json:"dir"`
@@ -252,6 +285,17 @@ func dbCmd(o *options) *cobra.Command {
 					rows = append(rows, []string{n, strconv.FormatInt(t.Rows, 10), humanBytes(t.Bytes)})
 				}
 				table(w, []string{"TABLE", "ROWS", "SIZE"}, rows)
+			case v.Key != nil:
+				ttl := "no expiry"
+				if v.Key.TTL >= 0 {
+					ttl = fmt.Sprintf("expires in %ds", v.Key.TTL)
+				}
+				fmt.Fprintf(cmd.ErrOrStderr(), "%s (%s, %s)\n", v.Key.Key, v.Key.Type, ttl)
+				if str, ok := v.Key.Value.(string); ok {
+					fmt.Fprintln(w, str)
+				} else {
+					_ = printJSON(w, v.Key.Value)
+				}
 			case len(v.Keys) > 0:
 				for _, k := range v.Keys {
 					fmt.Fprintln(w, k)

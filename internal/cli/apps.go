@@ -25,7 +25,7 @@ var appNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,40}$`)
 func appCommands(o *options) []*cobra.Command {
 	return []*cobra.Command{
 		lsCmd(o), newCmd(o), linkCmd(o), deployCmd(o), statusCmd(o), logsCmd(o), openCmd(o),
-		scaleCmd(o), rollbackCmd(o), promoteCmd(o), rmCmd(o), releasesCmd(o), specCmd(o), configCmd(o), hookCmd(o),
+		execCmd(o), scaleCmd(o), rollbackCmd(o), promoteCmd(o), rmCmd(o), releasesCmd(o), specCmd(o), configCmd(o), hookCmd(o),
 	}
 }
 
@@ -511,11 +511,13 @@ func logsCmd(o *options) *cobra.Command {
 	var process string
 	var tail int
 	var previous bool
+	var since string
 	cmd := &cobra.Command{
 		Use:   "logs [app]",
 		Short: "Show an app's logs",
 		Example: `  mk logs web
   mk logs web -f -p worker
+  mk logs web --since 15m
   mk logs --tail 500`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -527,19 +529,23 @@ func logsCmd(o *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return streamLogs(cmd.OutOrStdout(), c, a, process, tail, follow, previous)
+			if since != "" && !cmd.Flags().Changed("tail") {
+				tail = 2000 // everything of the period, up to what the server reads
+			}
+			return streamLogs(cmd.OutOrStdout(), c, a, process, tail, follow, previous, since)
 		},
 	}
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "keep printing new lines")
 	cmd.Flags().StringVarP(&process, "process", "p", "", "only this process (default: all)")
 	cmd.Flags().IntVar(&tail, "tail", 100, "lines to start with, per pod")
 	cmd.Flags().BoolVar(&previous, "previous", false, "the log of the container before the last restart")
+	cmd.Flags().StringVar(&since, "since", "", "only what is newer than this: 90s, 10m, 2h")
 	return cmd
 }
 
-func streamLogs(w io.Writer, c *Client, a App, process string, tail int, follow, previous bool) error {
+func streamLogs(w io.Writer, c *Client, a App, process string, tail int, follow, previous bool, since string) error {
 	prev := map[string][]string{}
-	for {
+	for round := 0; ; round++ {
 		var pods struct {
 			Pods  []Pod  `json:"pods"`
 			Error string `json:"error"`
@@ -576,6 +582,11 @@ func streamLogs(w io.Writer, c *Client, a App, process string, tail int, follow,
 			q := url.Values{"pod": {p.Name}, "container": {container}, "tail": {strconv.Itoa(tail)}}
 			if previous {
 				q.Set("previous", "true")
+			}
+			// Following reads a moving window after the first look; the period
+			// only sets where that starts.
+			if since != "" && round == 0 {
+				q.Set("since", since)
 			}
 			var res struct {
 				Log string `json:"log"`
@@ -1410,4 +1421,134 @@ func removeKey(doc *yaml.Node, section, key string) bool {
 		}
 	}
 	return false
+}
+
+// podOf picks the pod a command should run in: the named one, or the first
+// running pod of the process.
+func podOf(c *Client, a App, pod, process string) (Pod, error) {
+	var pods struct {
+		Pods  []Pod  `json:"pods"`
+		Error string `json:"error"`
+	}
+	if err := c.Do("GET", fmt.Sprintf("/api/apps/%d/pods", a.ID), nil, &pods); err != nil {
+		return Pod{}, err
+	}
+	if pods.Error != "" {
+		return Pod{}, errors.New(pods.Error)
+	}
+	var running []Pod
+	procs := map[string]bool{}
+	for _, p := range pods.Pods {
+		if pod != "" {
+			if p.Name == pod {
+				return p, nil
+			}
+			continue
+		}
+		if p.Process == "release" || strings.HasPrefix(p.Process, "backup") || p.Phase != "Running" {
+			continue
+		}
+		procs[p.Process] = true
+		if process == "" || p.Process == process {
+			running = append(running, p)
+		}
+	}
+	if pod != "" {
+		return Pod{}, fmt.Errorf("%s has no pod %q (see `mk status`)", a.Name, pod)
+	}
+	if process == "" && len(procs) > 1 {
+		var names []string
+		for n := range procs {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		return Pod{}, fmt.Errorf("which process? use -p (%s)", strings.Join(names, ", "))
+	}
+	if len(running) == 0 {
+		if process != "" {
+			return Pod{}, fmt.Errorf("no running pod of the process %q", process)
+		}
+		return Pod{}, errors.New("no pod is running: deploy the app first")
+	}
+	sort.Slice(running, func(i, j int) bool { return running[i].Name < running[j].Name })
+	return running[0], nil
+}
+
+func execCmd(o *options) *cobra.Command {
+	var process, pod, container string
+	var noTTY bool
+	cmd := &cobra.Command{
+		Use:   "exec [app] [-- command...]",
+		Short: "Run a command in an app's pod, or open a shell there",
+		Long: `Runs a command in a running pod of the app and exits with its status. With no
+command it opens a shell (bash if the image has it, otherwise sh). Put the
+command after --, so its own flags are not read by mk.`,
+		Example: `  mk exec web                         # a shell in a web pod
+  mk exec web -- ls -la /app
+  mk exec -p worker -- rake db:migrate
+  echo 'select 1' | mk exec db -- psql -U app`,
+		Args: cobra.ArbitraryArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var command []string
+			if i := cmd.ArgsLenAtDash(); i >= 0 {
+				command, args = args[i:], args[:i]
+			}
+			if len(args) > 1 {
+				return errors.New("name the app first, then -- and the command")
+			}
+			c, err := o.client()
+			if err != nil {
+				return err
+			}
+			a, err := o.resolveApp(c, optionalArg(args))
+			if err != nil {
+				return err
+			}
+			p, err := podOf(c, a, pod, process)
+			if err != nil {
+				return err
+			}
+			if container == "" && len(p.Containers) > 0 {
+				container = p.Containers[0]
+			}
+			tty := !noTTY && isTTY(os.Stdin) && isTTY(os.Stdout)
+			if len(command) == 0 {
+				if !tty {
+					return errors.New("a shell needs a terminal; give a command after --")
+				}
+				command = []string{"sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash || exec sh"}
+			}
+			q := url.Values{"pod": {p.Name}, "container": {container}, "arg": command}
+			if tty {
+				q.Set("tty", "1")
+			}
+			// A terminal reads input; so does a command with something piped to it.
+			stdin := tty || !isTTY(os.Stdin)
+			if stdin {
+				q.Set("stdin", "1")
+			}
+			if a.Protected {
+				if err := typeName(o, fmt.Sprintf("%s is in the protected environment %s, and you are about to run a command in it.", a.Name, a.Environment), a.Name); err != nil {
+					return err
+				}
+				q.Set("confirm", a.Name)
+			}
+			code, err := c.session(fmt.Sprintf("/api/apps/%d/exec", a.ID), q, tty, stdin, cmd.OutOrStdout())
+			if err != nil {
+				return err
+			}
+			if code < 0 {
+				return errors.New("the command was cut off before it ended")
+			}
+			if code != 0 {
+				return exitError{code}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVarP(&process, "process", "p", "", "the process to run in (default: the app's only one)")
+	cmd.Flags().StringVar(&pod, "pod", "", "a particular pod (see `mk status`)")
+	cmd.Flags().StringVarP(&container, "container", "c", "", "a container of the pod")
+	cmd.Flags().BoolVarP(&noTTY, "no-tty", "T", false, "do not give the command a terminal")
+	return cmd
 }

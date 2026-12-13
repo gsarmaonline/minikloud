@@ -3,10 +3,13 @@ package nodes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"sync"
 
 	"golang.org/x/crypto/ssh"
+
+	"minikloud/internal/store"
 )
 
 // Shell is an interactive login shell on a node: a PTY over SSH. It is what a
@@ -28,6 +31,34 @@ func (m *Manager) OpenShell(ctx context.Context, nodeID int64, cols, rows int) (
 	if err != nil {
 		return nil, err
 	}
+	return m.open(ctx, node, cols, rows, true, "")
+}
+
+// OpenKubectl runs `k3s kubectl <args>` on the k3s server of a cluster, as
+// root (through sudo for another user), and returns it like a shell. args are
+// already quoted by the caller. With tty the command has a terminal; without,
+// its error output is merged into its output.
+func (m *Manager) OpenKubectl(ctx context.Context, clusterID int64, cols, rows int, tty bool, args string) (*Shell, error) {
+	c, err := m.store.Cluster(ctx, clusterID)
+	if err != nil {
+		return nil, err
+	}
+	node, err := m.ServerNode(ctx, c)
+	if err != nil {
+		return nil, fmt.Errorf("cluster %s has no k3s server", c.Name)
+	}
+	cmd := "k3s kubectl " + args
+	if node.Username != "root" {
+		cmd = "sudo -n " + cmd
+	}
+	if !tty {
+		cmd += " 2>&1"
+	}
+	return m.open(ctx, node, cols, rows, tty, cmd)
+}
+
+// open starts a shell, or command when it is not empty, on a node.
+func (m *Manager) open(ctx context.Context, node store.Node, cols, rows int, tty bool, command string) (*Shell, error) {
 	client, _, err := m.connect(ctx, node)
 	if err != nil {
 		return nil, err
@@ -45,9 +76,11 @@ func (m *Manager) OpenShell(ctx context.Context, nodeID int64, cols, rows int) (
 	if cols < 1 || rows < 1 {
 		cols, rows = 80, 24
 	}
-	modes := ssh.TerminalModes{ssh.ECHO: 1, ssh.TTY_OP_ISPEED: 38400, ssh.TTY_OP_OSPEED: 38400}
-	if err := sess.RequestPty("xterm-256color", rows, cols, modes); err != nil {
-		return fail(err)
+	if tty {
+		modes := ssh.TerminalModes{ssh.ECHO: 1, ssh.TTY_OP_ISPEED: 38400, ssh.TTY_OP_OSPEED: 38400}
+		if err := sess.RequestPty("xterm-256color", rows, cols, modes); err != nil {
+			return fail(err)
+		}
 	}
 	in, err := sess.StdinPipe()
 	if err != nil {
@@ -58,7 +91,12 @@ func (m *Manager) OpenShell(ctx context.Context, nodeID int64, cols, rows int) (
 	if err != nil {
 		return fail(err)
 	}
-	if err := sess.Shell(); err != nil {
+	if command == "" {
+		err = sess.Shell()
+	} else {
+		err = sess.Start(command)
+	}
+	if err != nil {
 		return fail(err)
 	}
 	sh := &Shell{client: client, sess: sess, in: in, out: out, done: make(chan struct{})}
@@ -88,4 +126,26 @@ func (s *Shell) Close() {
 		s.sess.Close()
 		s.client.Close()
 	})
+}
+
+// CloseWrite sends end of input to the command.
+func (s *Shell) CloseWrite() error { return s.in.Close() }
+
+// ExitCode is how the command ended: 0 for success, the command's status, or
+// -1 when it was cut off or the status is not known. It is meaningful once
+// Done is closed.
+func (s *Shell) ExitCode() int {
+	select {
+	case <-s.done:
+	default:
+		return -1
+	}
+	if s.err == nil {
+		return 0
+	}
+	var ee *ssh.ExitError
+	if errors.As(s.err, &ee) {
+		return ee.ExitStatus()
+	}
+	return -1
 }

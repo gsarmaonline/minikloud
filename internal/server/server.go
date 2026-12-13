@@ -142,6 +142,7 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("GET /api/metrics/home", s.requireAuth(s.getMetricsHome))
 	api.HandleFunc("PUT /api/metrics/home", s.requireAuth(s.setMetricsHome))
 	api.HandleFunc("GET /api/nodes/{id}/terminal", s.requireAuth(s.nodeTerminal))
+	api.HandleFunc("GET /api/apps/{id}/exec", s.requireAuth(s.execApp))
 	api.HandleFunc("GET /api/apps/{id}/resources", s.requireAuth(s.appResources))
 	api.HandleFunc("POST /api/apps/{id}/resources/check", s.requireAuth(s.checkAppResources))
 	api.HandleFunc("DELETE /api/resources/{app}/{name}", s.requireAuth(s.destroyResource))

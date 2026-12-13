@@ -22,8 +22,8 @@ func (e *Engine) Pods(ctx context.Context, app store.App) ([]kube.Pod, error) {
 // Logs returns the last lines of one container of a pod of the app. kubectl
 // explains a container that has not started or has no previous run in its
 // own output, so that text is returned as the log rather than as a failure.
-func (e *Engine) Logs(ctx context.Context, app store.App, pod, container string, tail int, previous bool) (string, error) {
-	script, err := kube.LogsScript(Namespace(app.Name), pod, container, tail, previous)
+func (e *Engine) Logs(ctx context.Context, app store.App, pod, container string, tail int, previous bool, since string) (string, error) {
+	script, err := kube.LogsScript(Namespace(app.Name), pod, container, tail, previous, since)
 	if err != nil {
 		return "", invalid("%v", err)
 	}

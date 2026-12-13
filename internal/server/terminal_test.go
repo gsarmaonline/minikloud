@@ -34,3 +34,28 @@ func TestTerminalAndMetricsNeedALoginAndARealThing(t *testing.T) {
 		t.Errorf("metrics of a node: %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestExecRefusesBeforeOpeningAnything(t *testing.T) {
+	h, st := newTestServer(t, fstest.MapFS{"index.html": {Data: []byte("x")}})
+	if rec := do(h, "GET", "/api/apps/1/exec?pod=web-1&arg=ls", ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("without a login: %d", rec.Code)
+	}
+	cookie := login(t, h, st)
+	if rec := do(h, "GET", "/api/apps/99/exec?pod=web-1&arg=ls", "", cookie); rec.Code != http.StatusNotFound {
+		t.Errorf("no such app: %d %s", rec.Code, rec.Body)
+	}
+	c, err := st.CreateCluster(t.Context(), "c1", "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, err := st.CreateApp(t.Context(), "demo", c.ID, []byte("sealed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strconv.FormatInt(app.ID, 10)
+	for _, q := range []string{"pod=web%3B1&arg=ls", "pod=web-1", "pod=web-1&container=a%3Bb&arg=ls"} {
+		if rec := do(h, "GET", "/api/apps/"+id+"/exec?"+q, "", cookie); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", q, rec.Code, rec.Body)
+		}
+	}
+}

@@ -55,6 +55,10 @@ func Execute(version string) int {
 	o := &options{cfg: loadConfig()}
 	root := newRoot(o, version)
 	if err := root.ExecuteContext(context.Background()); err != nil {
+		var ee exitError
+		if errors.As(err, &ee) {
+			return ee.code // the remote command's own status; it said what it had to
+		}
 		fmt.Fprintln(os.Stderr, "mk:", err)
 		return 1
 	}

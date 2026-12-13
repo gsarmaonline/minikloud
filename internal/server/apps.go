@@ -650,7 +650,7 @@ func (s *Server) appLogs(w http.ResponseWriter, r *http.Request) {
 	tail, _ := strconv.Atoi(q.Get("tail"))
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
-	log, err := s.deploy.Logs(ctx, app, q.Get("pod"), q.Get("container"), tail, q.Get("previous") == "true")
+	log, err := s.deploy.Logs(ctx, app, q.Get("pod"), q.Get("container"), tail, q.Get("previous") == "true", q.Get("since"))
 	if s.appErr(w, "app logs", err) {
 		return
 	}

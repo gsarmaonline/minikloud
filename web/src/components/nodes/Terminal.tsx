@@ -36,7 +36,10 @@ export default function Terminal({ nodeId }: { nodeId: number }) {
       setState('open')
       term.focus()
     }
-    ws.onmessage = (e) => term.write(new Uint8Array(e.data as ArrayBuffer))
+    // Text messages are the server's notes, such as how the shell ended; the terminal shows bytes.
+    ws.onmessage = (e) => {
+      if (typeof e.data !== 'string') term.write(new Uint8Array(e.data as ArrayBuffer))
+    }
     ws.onclose = (e) => {
       setState('closed')
       setWhy(e.reason)

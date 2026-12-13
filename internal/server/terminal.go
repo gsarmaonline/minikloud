@@ -11,6 +11,9 @@ import (
 
 	"github.com/coder/websocket"
 
+	"minikloud/internal/deploy"
+	"minikloud/internal/kube"
+	"minikloud/internal/nodes"
 	"minikloud/internal/store"
 )
 
@@ -25,11 +28,9 @@ const (
 
 var openTerminals atomic.Int32
 
-// nodeTerminal opens a shell on a node and carries it over a WebSocket:
-// binary messages are the terminal's bytes in both directions, and a text
-// message from the page is {"type":"resize","cols":80,"rows":24}. The
-// browser's origin must be minikloud's own, so a page on another site cannot
-// open a shell with the user's login.
+// nodeTerminal opens a shell on a node and carries it over a WebSocket (see
+// serveTerminal for the messages). The browser's origin must be minikloud's
+// own, so a page on another site cannot open a shell with the user's login.
 func (s *Server) nodeTerminal(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r)
 	if !ok {
@@ -44,6 +45,42 @@ func (s *Server) nodeTerminal(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "terminal", err)
 		return
 	}
+	s.serveTerminal(w, r, "node "+node.Name, func(ctx context.Context, cols, rows int) (*nodes.Shell, error) {
+		return s.nodes.OpenShell(ctx, id, cols, rows)
+	})
+}
+
+// execApp runs a command in a pod of an app, over the same WebSocket as a
+// node terminal. The query says which pod and what to run: pod, container,
+// one arg per word of the command, tty=1 for a terminal and stdin=1 to send
+// input. It is as powerful as a shell in the app, so a protected environment
+// asks for the confirmation every change does.
+func (s *Server) execApp(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	app, err := s.store.App(r.Context(), id)
+	if s.appErr(w, "exec", err) || !s.confirmed(w, r, app) {
+		return
+	}
+	q := r.URL.Query()
+	tty, stdin := q.Get("tty") == "1", q.Get("stdin") == "1"
+	args, err := kube.ExecArgs(deploy.Namespace(app.Name), q.Get("pod"), q.Get("container"), q["arg"], tty, stdin)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.serveTerminal(w, r, "pod "+q.Get("pod")+" of "+app.Name, func(ctx context.Context, cols, rows int) (*nodes.Shell, error) {
+		return s.nodes.OpenKubectl(ctx, app.ClusterID, cols, rows, tty, args)
+	})
+}
+
+// serveTerminal carries a session over a WebSocket: binary messages are the
+// bytes of the session in both directions. A text message from the page is
+// {"type":"resize","cols":80,"rows":24}, or {"type":"eof"} to end the input of
+// a command. When the session ends the server sends {"type":"exit","code":N}.
+func (s *Server) serveTerminal(w http.ResponseWriter, r *http.Request, what string, open func(ctx context.Context, cols, rows int) (*nodes.Shell, error)) {
 	if openTerminals.Add(1) > maxTerminals {
 		openTerminals.Add(-1)
 		writeError(w, http.StatusTooManyRequests, "too many terminals are open; close one first")
@@ -58,13 +95,15 @@ func (s *Server) nodeTerminal(w http.ResponseWriter, r *http.Request) {
 	defer conn.CloseNow()
 	conn.SetReadLimit(1 << 20)
 
-	ctx, cancel := context.WithTimeout(r.Context(), terminalMax)
-	defer cancel()
+	// The connection is read and written under the request's context only: a
+	// WebSocket is closed when a context it is using is cancelled, and the exit
+	// message must still be sent after the session's output has ended.
+	ctx := r.Context()
 	q := r.URL.Query()
 	cols, _ := strconv.Atoi(q.Get("cols"))
 	rows, _ := strconv.Atoi(q.Get("rows"))
 	connectCtx, stop := context.WithTimeout(ctx, 20*time.Second)
-	sh, err := s.nodes.OpenShell(connectCtx, id, cols, rows)
+	sh, err := open(connectCtx, cols, rows)
 	stop()
 	if err != nil {
 		conn.Close(websocket.StatusInternalError, truncate(err.Error(), 120))
@@ -72,17 +111,19 @@ func (s *Server) nodeTerminal(w http.ResponseWriter, r *http.Request) {
 	}
 	defer sh.Close()
 	start := time.Now()
-	s.logger.Info("terminal opened", "node", node.Name, "remote", r.RemoteAddr)
+	s.logger.Info("terminal opened", "target", what, "remote", r.RemoteAddr)
 	defer func() {
-		s.logger.Info("terminal closed", "node", node.Name, "after", time.Since(start).Round(time.Second))
+		s.logger.Info("terminal closed", "target", what, "after", time.Since(start).Round(time.Second))
 	}()
 
 	var lastInput atomic.Int64
 	lastInput.Store(time.Now().UnixNano())
 
-	// The shell's output to the page.
+	// The session's output to the page. outDone closes when the output has
+	// ended, so everything written is sent before the exit message.
+	outDone := make(chan struct{})
 	go func() {
-		defer cancel()
+		defer close(outDone)
 		buf := make([]byte, 32<<10)
 		for {
 			n, err := sh.Read(buf)
@@ -96,53 +137,82 @@ func (s *Server) nodeTerminal(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
-	// Close an idle terminal.
+	// The page's keys and resizes to the session. gone closes when the page
+	// has gone away.
+	gone := make(chan struct{})
 	go func() {
-		t := time.NewTicker(time.Minute)
-		defer t.Stop()
+		defer close(gone)
 		for {
-			select {
-			case <-ctx.Done():
+			kind, data, err := conn.Read(ctx)
+			if err != nil {
 				return
-			case <-t.C:
-				if time.Since(time.Unix(0, lastInput.Load())) > terminalIdle {
-					cancel()
+			}
+			lastInput.Store(time.Now().UnixNano())
+			switch kind {
+			case websocket.MessageBinary:
+				if _, err := sh.Write(data); err != nil {
 					return
+				}
+			case websocket.MessageText:
+				var c struct {
+					Type       string `json:"type"`
+					Cols, Rows int
+				}
+				if json.Unmarshal(data, &c) != nil {
+					continue
+				}
+				switch c.Type {
+				case "resize":
+					_ = sh.Resize(c.Cols, c.Rows)
+				case "eof":
+					_ = sh.CloseWrite()
 				}
 			}
 		}
 	}()
-	go func() {
-		select {
-		case <-sh.Done():
-		case <-ctx.Done():
-		}
-		cancel()
-	}()
 
-	// The page's keys and resizes to the shell.
+	idle := time.NewTicker(time.Minute)
+	defer idle.Stop()
+	limit := time.NewTimer(terminalMax)
+	defer limit.Stop()
 	for {
-		kind, data, err := conn.Read(ctx)
-		if err != nil {
-			break
-		}
-		lastInput.Store(time.Now().UnixNano())
-		switch kind {
-		case websocket.MessageBinary:
-			if _, err := sh.Write(data); err != nil {
-				cancel()
+		select {
+		case <-outDone:
+			// Say how it ended, if it did.
+			select {
+			case <-sh.Done():
+			case <-time.After(2 * time.Second):
 			}
-		case websocket.MessageText:
-			var c struct {
-				Type       string `json:"type"`
-				Cols, Rows int
+			msg, _ := json.Marshal(map[string]any{"type": "exit", "code": sh.ExitCode()})
+			wctx, wcancel := context.WithTimeout(ctx, 3*time.Second)
+			_ = conn.Write(wctx, websocket.MessageText, msg)
+			wcancel()
+			conn.Close(websocket.StatusNormalClosure, "")
+			return
+		case <-gone:
+			return
+		case <-ctx.Done():
+			return
+		case <-limit.C:
+			conn.Close(websocket.StatusNormalClosure, "time limit")
+			return
+		case <-idle.C:
+			if time.Since(time.Unix(0, lastInput.Load())) > terminalIdle {
+				conn.Close(websocket.StatusNormalClosure, "idle")
+				return
 			}
-			if json.Unmarshal(data, &c) == nil && c.Type == "resize" {
-				_ = sh.Resize(c.Cols, c.Rows)
+		case <-sh.Done():
+			// A session whose output never ends is cut shortly after it has.
+			select {
+			case <-outDone:
+			case <-gone:
+				return
+			case <-time.After(3 * time.Second):
+				conn.Close(websocket.StatusNormalClosure, "")
+				return
 			}
 		}
 	}
-	conn.Close(websocket.StatusNormalClosure, "")
 }
 
 func truncate(s string, n int) string {

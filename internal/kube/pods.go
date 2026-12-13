@@ -215,13 +215,16 @@ var (
 	containerName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 )
 
+// sinceRe is how far back a log is read: a number and a unit, such as 90s, 10m or 2h.
+var sinceRe = regexp.MustCompile(`^[1-9][0-9]{0,5}[smh]$`)
+
 // MaxLogLines bounds how much of a log one request reads.
 const MaxLogLines = 2000
 
 // LogsScript prints the last lines of one container of one pod. previous
 // reads the container that ran before the last restart, which is where a
 // crash is explained. The names are checked, because they reach a shell.
-func LogsScript(namespace, pod, container string, tail int, previous bool) (string, error) {
+func LogsScript(namespace, pod, container string, tail int, previous bool, since ...string) (string, error) {
 	if !podName.MatchString(pod) {
 		return "", fmt.Errorf("invalid pod name %q", pod)
 	}
@@ -232,6 +235,12 @@ func LogsScript(namespace, pod, container string, tail int, previous bool) (stri
 		tail = 200
 	}
 	args := fmt.Sprintf("-n %s logs %s --tail=%d --timestamps", namespace, pod, tail)
+	if len(since) > 0 && since[0] != "" {
+		if !sinceRe.MatchString(since[0]) {
+			return "", fmt.Errorf("invalid since %q: use a number and s, m or h, such as 10m", since[0])
+		}
+		args += " --since=" + since[0]
+	}
 	if container != "" {
 		args += " -c " + container
 	}
@@ -239,4 +248,49 @@ func LogsScript(namespace, pod, container string, tail int, previous bool) (stri
 		args += " --previous"
 	}
 	return fmt.Sprintf("kubectl %s </dev/null 2>&1\n", args), nil
+}
+
+// Limits on a command run in a pod.
+const (
+	maxExecArgs   = 64
+	maxExecArgLen = 4096
+)
+
+// ExecArgs returns the arguments of `kubectl` that run a command in a pod. The
+// names are checked and every word of the command is quoted, because they reach
+// a shell on the server node. With tty the command gets a terminal, with
+// stdin it can read what is sent to it.
+func ExecArgs(namespace, pod, container string, command []string, tty, stdin bool) (string, error) {
+	if !podName.MatchString(pod) {
+		return "", fmt.Errorf("invalid pod name %q", pod)
+	}
+	if container != "" && !containerName.MatchString(container) {
+		return "", fmt.Errorf("invalid container name %q", container)
+	}
+	if len(command) == 0 {
+		return "", fmt.Errorf("say what to run")
+	}
+	if len(command) > maxExecArgs {
+		return "", fmt.Errorf("a command has at most %d words", maxExecArgs)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "-n %s exec", namespace)
+	if stdin {
+		b.WriteString(" -i")
+	}
+	if tty {
+		b.WriteString(" -t")
+	}
+	b.WriteString(" " + pod)
+	if container != "" {
+		b.WriteString(" -c " + container)
+	}
+	b.WriteString(" --")
+	for _, w := range command {
+		if len(w) > maxExecArgLen || strings.ContainsRune(w, 0) {
+			return "", fmt.Errorf("a word of the command is too long or has a NUL")
+		}
+		b.WriteString(" '" + strings.ReplaceAll(w, "'", `'\''`) + "'")
+	}
+	return b.String(), nil
 }

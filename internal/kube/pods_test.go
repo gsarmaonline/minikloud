@@ -89,3 +89,40 @@ func TestLogsScript(t *testing.T) {
 		t.Error("container name a;b was accepted")
 	}
 }
+
+func TestLogsScriptSince(t *testing.T) {
+	got, err := LogsScript("app-x", "web-1", "", 100, false, "15m")
+	if err != nil || !strings.Contains(got, "--since=15m") {
+		t.Fatalf("since: %q %v", got, err)
+	}
+	for _, bad := range []string{"15", "0m", "1d", "10m; reboot", "-5m", "m"} {
+		if _, err := LogsScript("app-x", "web-1", "", 100, false, bad); err == nil {
+			t.Errorf("since %q accepted", bad)
+		}
+	}
+}
+
+func TestExecArgsQuotesEveryWord(t *testing.T) {
+	got, err := ExecArgs("app-x", "web-1", "app", []string{"sh", "-c", "echo 'hi'; rm -rf /"}, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `-n app-x exec -i -t web-1 -c app -- 'sh' '-c' 'echo '\''hi'\''; rm -rf /'`
+	if got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+	if got, _ := ExecArgs("app-x", "web-1", "", []string{"ls"}, false, false); strings.Contains(got, " -i") || strings.Contains(got, " -t") || strings.Contains(got, " -c") {
+		t.Fatalf("plain: %s", got)
+	}
+	for name, f := range map[string]func() (string, error){
+		"bad pod":       func() (string, error) { return ExecArgs("a", "web;1", "", []string{"ls"}, false, false) },
+		"bad container": func() (string, error) { return ExecArgs("a", "web-1", "c;d", []string{"ls"}, false, false) },
+		"no command":    func() (string, error) { return ExecArgs("a", "web-1", "", nil, false, false) },
+		"nul":           func() (string, error) { return ExecArgs("a", "web-1", "", []string{"a\x00b"}, false, false) },
+		"too many":      func() (string, error) { return ExecArgs("a", "web-1", "", make([]string, 65), false, false) },
+	} {
+		if _, err := f(); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

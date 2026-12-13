@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -815,7 +816,34 @@ password. Or give a private key of your own with --private-key.`,
 	install, uninstall := k3s("install"), k3s("uninstall")
 	install.Flags().BoolVar(&noWait, "no-wait", false, "start it and return")
 	uninstall.Flags().BoolVar(&noWait, "no-wait", false, "start it and return")
-	node.AddCommand(ls, add, check, rm, destroy, assign, install, uninstall)
+	sshc := &cobra.Command{
+		Use:   "ssh <name>",
+		Short: "Open a shell on a node, through minikloud",
+		Long:  "Opens a shell as the node's SSH user, using minikloud's own login to the node: your machine needs no key for it.",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if !isTTY(os.Stdin) || !isTTY(os.Stdout) {
+				return errors.New("a shell needs a terminal")
+			}
+			c, err := o.client()
+			if err != nil {
+				return err
+			}
+			n, err := o.findNode(c, args[0])
+			if err != nil {
+				return err
+			}
+			code, err := c.session(fmt.Sprintf("/api/nodes/%d/terminal", n.ID), url.Values{}, true, true, cmd.OutOrStdout())
+			if err != nil {
+				return err
+			}
+			if code > 0 {
+				return exitError{code}
+			}
+			return nil
+		},
+	}
+	node.AddCommand(ls, add, check, rm, destroy, assign, install, uninstall, sshc)
 	return node
 }
 

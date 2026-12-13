@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/coder/websocket"
 	"gopkg.in/yaml.v3"
 )
 
@@ -230,5 +232,44 @@ func TestHumanBytes(t *testing.T) {
 		if got := humanBytes(in); got != want {
 			t.Errorf("%d: %q want %q", in, got, want)
 		}
+	}
+}
+
+func TestSessionRelaysOutputAndExitStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer mk_t" || r.URL.Query().Get("pod") != "web-1" {
+			http.Error(w, `{"error":"no"}`, http.StatusUnauthorized)
+			return
+		}
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		ctx := r.Context()
+		_ = conn.Write(ctx, websocket.MessageBinary, []byte("hel"))
+		_ = conn.Write(ctx, websocket.MessageBinary, []byte("lo\n"))
+		_ = conn.Write(ctx, websocket.MessageText, []byte(`{"type":"exit","code":5}`))
+		conn.Close(websocket.StatusNormalClosure, "")
+	}))
+	defer srv.Close()
+
+	var out bytes.Buffer
+	code, err := newClient(srv.URL, "mk_t").session("/x", url.Values{"pod": {"web-1"}}, false, false, &out)
+	if err != nil || code != 5 || out.String() != "hello\n" {
+		t.Fatalf("code=%d err=%v out=%q", code, err, out.String())
+	}
+	_, err = newClient(srv.URL, "wrong").session("/x", url.Values{"pod": {"web-1"}}, false, false, &out)
+	if err == nil || !strings.Contains(err.Error(), "mk login") {
+		t.Fatalf("a refused session should say why: %v", err)
+	}
+}
+
+func TestWebSocketURL(t *testing.T) {
+	c := newClient("https://mk.example.com", "t")
+	if got := c.wsURL("/api/x", url.Values{"a": {"1"}}); got != "wss://mk.example.com/api/x?a=1" {
+		t.Fatal(got)
+	}
+	if got := newClient("http://localhost:8080", "t").wsURL("/y", nil); got != "ws://localhost:8080/y" {
+		t.Fatal(got)
 	}
 }

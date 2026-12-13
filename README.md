@@ -170,7 +170,7 @@ protected environment asks you to type the app's name. For CI skip `mk login`: s
 | | |
 |---|---|
 | `mk ls`, `new`, `rm`, `link`, `open` | apps: list, make (`--image`, `--git`, `--compose FILE`, `--file spec.yaml`), delete |
-| `mk deploy`, `status`, `logs [-f]`, `scale web=3:large`, `releases`, `rollback [v3]` | run an app |
+| `mk deploy`, `status`, `logs [-f] [--since 15m]`, `exec [app] [-- cmd]`, `scale web=3:large`, `releases`, `rollback [v3]` | run an app; `exec` runs a command in a pod, or opens a shell there |
 | `mk promote <app> dev prod` | deploy the images one environment runs to another |
 | `mk spec`, `spec edit`, `spec apply -f`, `config`, `config set [-s] K=V`, `config unset`, `hook` | an app's spec, variables and deploy-on-push URL |
 | `mk env ls/new/rm/protect/unprotect/add-app` | environments |
@@ -178,8 +178,10 @@ protected environment asks you to type the app's name. For CI skip `mk login`: s
 | `mk secret ls/set/rm` | the secret manager |
 | `mk cluster ls/new/rm/kubeconfig/addons/enable/disable/apply` | clusters (`KUBECONFIG=<(mk cluster kubeconfig prod) kubectl get nodes`) |
 | `mk servers add/options`, `cloud ls/add/rm`, `tailscale set-key` | cloud servers and their accounts |
-| `mk node ls/add/check/rm/destroy/assign/install-k3s/uninstall-k3s`, `ssh-key` | nodes reached over SSH |
+| `mk node ls/add/check/rm/destroy/assign/install-k3s/uninstall-k3s/ssh`, `ssh-key` | nodes reached over SSH; `node ssh` opens a shell through minikloud, so your machine needs no key |
 | `mk sync [plan/apply/export]`, `job <id> [-f]`, `doctor`, `token ls/new/rm`, `completion` | Git sync, jobs, checks, tokens, shell completion |
+
+`mk exec` and `mk node ssh` carry a terminal over a WebSocket (`GET /api/apps/{id}/exec`, `GET /api/nodes/{id}/terminal`). `exec` exits with the command's own status, passes piped input, and in a protected environment asks for the app's name.
 
 Deploys, scales, backups and server changes are background jobs: `mk` follows the log until the job
 ends and fails if it does. `--no-wait` starts the job and returns; `mk job <id> -f` picks it up later.

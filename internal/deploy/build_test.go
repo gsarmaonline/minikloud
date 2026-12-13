@@ -227,11 +227,11 @@ func TestPodsAndLogs(t *testing.T) {
 	}
 
 	runner.out = "line one\nline two\n"
-	log, err := e.Logs(ctx, app, "web-1", "app", 50, false)
+	log, err := e.Logs(ctx, app, "web-1", "app", 50, false, "")
 	if err != nil || log != runner.out {
 		t.Fatalf("log = %q, err = %v", log, err)
 	}
-	if _, err := e.Logs(ctx, app, "web-1; reboot", "", 50, false); !errors.Is(err, ErrInvalid) {
+	if _, err := e.Logs(ctx, app, "web-1; reboot", "", 50, false, ""); !errors.Is(err, ErrInvalid) {
 		t.Errorf("a pod name with a shell command: %v", err)
 	}
 }
