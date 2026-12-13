@@ -48,12 +48,55 @@ make run     # build and run the single binary on :8080
 | `MINIKLOUD_TERRAFORM` | _(auto)_ | The `terraform` or `tofu` that manages new clusters' servers (see Cloud servers). Empty looks on the `PATH`; `off` never uses one; a path or name uses that executable |
 | `MINIKLOUD_SITE_ORIGIN` | _(none)_ | Origin of the public website (below), allowed to ask whether you are logged in |
 
-### Running as a service
+### Installing on a server
 
-`deploy/minikloud.service` (systemd) and `deploy/io.minikloud.plist` (launchd, macOS) start
-minikloud at boot or login and restart it when it stops. The steps are in the comment at the top
-of each file. Both listen on `127.0.0.1:8080`: put a reverse proxy with HTTPS in front of it, or
-reach it through an SSH tunnel (`ssh -N -L 8080:localhost:8080 user@host`).
+`deploy/install.sh` sets minikloud up on a Debian or Ubuntu server with systemd (a Hetzner Cloud
+server, for instance). Run it as root. It installs the binary from the latest release (checking
+its checksum), creates a `minikloud` user, writes the systemd unit and `/etc/minikloud.env`,
+generates the admin password, starts it, turns on daily backups and sets up `ufw`.
+
+```sh
+# HTTPS on your own domain (DNS must already point at the server): Caddy and Let's Encrypt
+curl -fsSL https://github.com/gsarmaonline/minikloud/releases/latest/download/install.sh | sudo bash -s -- install --domain minikloud.example.com
+
+# Or private, on your Tailscale tailnet: no public port, https://minikloud.<tailnet>.ts.net
+... | sudo bash -s -- install --tailscale tskey-auth-XXXX
+
+# Or neither: it listens on 127.0.0.1:8080; use ssh -N -L 8080:localhost:8080 root@SERVER
+```
+
+The result is printed, with the admin password (also in `/etc/minikloud.env`). Running `install`
+again with other options changes the setup and keeps the data.
+
+| Command | |
+| --- | --- |
+| `install.sh upgrade [--version v1.2.3]` | Backs up, installs the new binary, and goes back to the old one if the new one does not start |
+| `install.sh backup` / `minikloud-backup` | A backup now: the database (consistent, through SQLite's own backup), the SSH key and the secret key, in `/var/backups/minikloud` |
+| `install.sh restore FILE` | Puts a backup back; the data it replaces is kept in `/var/lib/minikloud.before-restore` |
+| `install.sh status` | Version, state, address, backups |
+| `install.sh uninstall [--purge]` | Removes it; `--purge` deletes the data and backups too |
+
+**Backups** run daily at about 03:15 and the newest 14 are kept (`/etc/minikloud-backup.conf`). A
+backup holds the keys to your nodes and secrets, so it is as private as the server. For a copy off
+the server, `--backup-to user@host:dir` rsyncs each one over SSH (the install prints the public key
+to authorize there; a Hetzner Storage Box works, with `BACKUP_SSH_PORT=23`). Hetzner's own server
+backups are a second layer.
+
+**Tailscale.** `--tailscale` needs an auth key (Settings → Keys, reusable is not required) and HTTPS
+certificates enabled for the tailnet. Only people on the tailnet can open minikloud. A Git host
+cannot reach it either, so push-to-deploy hooks need Tailscale Funnel, or polling.
+
+**On Hetzner,** `deploy/cloud-init.yaml` does all of this at boot: pass it as the server's user data
+(`hcloud server create ... --user-data-from-file deploy/cloud-init.yaml`). Put a Hetzner Cloud
+Firewall in front too: ports 22, 80 and 443 for a domain, or none with Tailscale.
+
+**Releases.** `make release VERSION=v1.0.0` builds `dist/minikloud-linux-{amd64,arm64}.tar.gz`,
+`SHA256SUMS` and a copy of `install.sh`. Pushing a `v*` tag runs `.github/workflows/release.yml`,
+which builds them and publishes a GitHub release. `minikloud --version` prints the version.
+
+The installer replaces doing it by hand: `deploy/minikloud.service` (systemd) and
+`deploy/io.minikloud.plist` (launchd, macOS) remain for installing without it, with the steps in the
+comment at the top of each.
 
 ## Website
 

@@ -1,0 +1,21 @@
+#cloud-config
+# Boots a Hetzner (or any cloud) server with minikloud on it. Edit the install
+# line, then:
+#
+#   hcloud server create --name minikloud --type cax11 --image ubuntu-24.04 \
+#     --ssh-key <your key> --user-data-from-file deploy/cloud-init.yaml
+#
+# Or paste it into "Cloud config" when creating a server in the Hetzner console.
+# After a few minutes, the admin password is in /etc/minikloud.env on the server
+# (and in /var/log/cloud-init-output.log).
+#
+# Pick one way in, on the install line:
+#   --domain minikloud.example.com    HTTPS through Caddy (DNS must point at the server)
+#   --tailscale tskey-auth-XXXX       private, on your tailnet; open no public port
+#   (neither)                         reach it with: ssh -N -L 8080:localhost:8080 root@SERVER
+#
+# A release of the repository must exist; pin one with --version v1.0.0.
+package_update: true
+runcmd:
+  - curl -fsSL https://github.com/gsarmaonline/minikloud/releases/latest/download/install.sh -o /root/install-minikloud.sh
+  - bash /root/install-minikloud.sh install --domain minikloud.example.com

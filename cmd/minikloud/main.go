@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -29,7 +30,14 @@ import (
 	"minikloud/web"
 )
 
+// version is set at build time (-ldflags "-X main.version=v1.2.3").
+var version = "dev"
+
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "--version" || os.Args[1] == "version") {
+		fmt.Println("minikloud", version)
+		return
+	}
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	if err := run(logger); err != nil {
 		logger.Error("fatal", "err", err)
@@ -39,6 +47,7 @@ func main() {
 
 func run(logger *slog.Logger) error {
 	cfg := config.Load()
+	logger.Info("starting", "version", version)
 
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return err

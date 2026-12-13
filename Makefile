@@ -1,4 +1,4 @@
-.PHONY: help dev api web web-install web-build build run test lint clean
+.PHONY: release help dev api web web-install web-build build run test lint clean
 
 BIN := bin/minikloud
 
@@ -39,3 +39,16 @@ lint: ## Vet Go code and type-check the frontend
 clean: ## Remove build outputs
 	rm -rf bin
 	find web/dist -mindepth 1 ! -name .gitkeep -delete
+
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+
+release: web-build ## Build dist/minikloud-linux-{amd64,arm64}.tar.gz and dist/SHA256SUMS (VERSION=v1.2.3)
+	rm -rf dist && mkdir -p dist
+	for arch in amd64 arm64; do \
+		d=dist/minikloud-linux-$$arch; mkdir -p $$d; \
+		GOOS=linux GOARCH=$$arch CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $$d/minikloud ./cmd/minikloud; \
+		cp deploy/install.sh deploy/minikloud.service $$d/; \
+		tar -C dist -czf $$d.tar.gz minikloud-linux-$$arch; rm -rf $$d; \
+	done
+	cp deploy/install.sh dist/install.sh
+	cd dist && (sha256sum *.tar.gz install.sh 2>/dev/null || shasum -a 256 *.tar.gz install.sh) > SHA256SUMS
