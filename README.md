@@ -67,6 +67,16 @@ curl -fsSL https://github.com/gsarmaonline/minikloud/releases/latest/download/in
 # Or neither: it listens on 127.0.0.1:8080; use ssh -N -L 8080:localhost:8080 root@SERVER
 ```
 
+**From your own machine,** with only SSH access to the server, `deploy/remote-install.sh` does the
+same over SSH (a non-root user needs passwordless sudo):
+
+```sh
+deploy/remote-install.sh root@203.0.113.7 --domain minikloud.example.com
+deploy/remote-install.sh -i ~/.ssh/key -p 2222 ubuntu@203.0.113.7 --tailscale tskey-auth-XXXX
+deploy/remote-install.sh root@203.0.113.7 upgrade        # or status, backup, uninstall
+deploy/remote-install.sh root@203.0.113.7 --binary bin/minikloud   # install a local build
+```
+
 The result is printed, with the admin password (also in `/etc/minikloud.env`). The three ways in
 are alternatives, and Tailscale is never used unless you ask: running `install` again with other
 options switches to them, removes what the old one set up (the Caddy site, the Tailscale address,
