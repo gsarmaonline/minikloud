@@ -13,6 +13,7 @@ const (
 	JobAppDeploy  = "app-deploy"
 	JobAppBackup  = "app-backup"
 	JobAppRestore = "app-restore"
+	JobAppVerify  = "app-verify"
 )
 
 // App statuses.

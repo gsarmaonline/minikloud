@@ -216,24 +216,30 @@ func (e *Engine) checkPods(ctx context.Context) {
 		}
 		cctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 		var out bytes.Buffer
-		err := e.runner.RunOnServer(cctx, c.ID, kube.AllPodsScript(), &out)
+		err := e.runner.RunOnServer(cctx, c.ID, kube.AlertsScript(), &out)
 		cancel()
 		if err != nil {
 			continue // the cluster is down or busy; say nothing and look again
 		}
-		pods, err := kube.ParsePods(out.Bytes())
+		pods, crons, err := kube.ParseAlertData(out.Bytes())
 		if err != nil {
 			continue
 		}
-		e.updateProblems(c.ID, pods)
+		e.updateProblems(c.ID, pods, crons...)
 	}
 }
 
-func (e *Engine) updateProblems(clusterID int64, pods []kube.Pod) {
+func (e *Engine) updateProblems(clusterID int64, pods []kube.Pod, crons ...kube.CronJob) {
 	current := map[string]problem{}
+	now := time.Now()
 	for _, p := range pods {
-		if key, text, once := podProblem(p, time.Now()); key != "" {
+		if key, text, once := podProblem(p, now); key != "" {
 			current[fmt.Sprintf("%d/%s", clusterID, key)] = problem{cluster: clusterID, text: text, once: once}
+		}
+	}
+	for _, c := range crons {
+		if key, text := backupProblem(c, now); key != "" {
+			current[fmt.Sprintf("%d/%s", clusterID, key)] = problem{cluster: clusterID, text: text}
 		}
 	}
 	var toSend []string

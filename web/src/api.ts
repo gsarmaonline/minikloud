@@ -483,6 +483,8 @@ export type App = {
   git_commit?: string
   /** The processes as this app runs them, with what can be scaled. */
   services?: AppService[]
+  /** Risks to the app's data, such as backups kept only on the cluster they protect. */
+  warnings?: string[]
 }
 
 export type AppService = { name: string; replicas: number; size: 'small' | 'medium' | 'large'; scheduled?: boolean }
@@ -537,7 +539,25 @@ export type OffsiteTarget = {
 
 export type OffsiteInput = Omit<OffsiteTarget, 'enabled'> & { secret_access_key: string; encryption_password: string }
 
-export type Backups = { settings: BackupSetting[]; backups: BackupFile[]; error?: string; offsite: boolean }
+export type BackupCheck = {
+  attachment: string
+  file: string
+  /** Where the tested copy was: the cluster's volume or the offsite bucket. */
+  source: 'local' | 'offsite'
+  status: 'ok' | 'failed' | 'skipped'
+  detail: string
+  checked_at: string
+}
+export type Backups = {
+  settings: BackupSetting[]
+  backups: BackupFile[]
+  error?: string
+  offsite: boolean
+  /** Why the backups cannot be relied on. */
+  warnings: string[]
+  /** The last restore test of each database. */
+  checks: BackupCheck[]
+}
 
 export type AppWorkloads = { workloads: Workload[]; error?: string }
 
@@ -785,6 +805,8 @@ export const api = {
   backups: (id: number) => request<Backups>('GET', `/api/apps/${id}/backups`),
   backupNow: (id: number, attachment: string) =>
     request<Job>('POST', `/api/apps/${id}/backups`, { attachment }),
+  verifyBackup: (id: number, attachment: string, offsite: boolean) =>
+    request<Job>('POST', `/api/apps/${id}/backups/verify`, { attachment, offsite }),
   restoreBackup: (id: number, attachment: string, file: string, confirm?: string) =>
     request<Job>('POST', `/api/apps/${id}/backups/restore${ask(confirm)}`, { attachment, file }),
   /** destroyResources is the app's name, to destroy its cloud resources with it. */

@@ -96,6 +96,7 @@ func run(logger *slog.Logger) error {
 	de := deploy.NewEngine(st, runner, box, logger)
 	go purgeExpiredSessions(ctx, st, logger)
 	go de.RunAlerts(ctx, 2*time.Minute)
+	go de.RunVerifier(ctx, 10*time.Minute)
 	vm := tsdb.New(nm, st.MetricsHome, logger)
 	nm.SetMetrics(vm)
 	de.SetMetrics(vm)

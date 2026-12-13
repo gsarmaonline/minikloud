@@ -369,8 +369,16 @@ func backupCmd(o *options) *cobra.Command {
 	backup.Flags().StringVar(&name, "db", "", "which database, when the app has several")
 	backup.Flags().BoolVar(&noWait, "no-wait", false, "start the backup and return")
 
+	type check struct {
+		Attachment string    `json:"attachment"`
+		File       string    `json:"file"`
+		Source     string    `json:"source"`
+		Status     string    `json:"status"`
+		Detail     string    `json:"detail"`
+		CheckedAt  time.Time `json:"checked_at"`
+	}
 	ls := &cobra.Command{
-		Use: "ls [app]", Short: "List backups", Args: cobra.MaximumNArgs(1),
+		Use: "ls [app]", Short: "List backups, warnings about them, and the last restore tests", Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := o.client()
 			if err != nil {
@@ -389,7 +397,9 @@ func backupCmd(o *options) *cobra.Command {
 					Local      bool      `json:"local"`
 					Offsite    bool      `json:"offsite"`
 				} `json:"backups"`
-				Error string `json:"error"`
+				Warnings []string `json:"warnings"`
+				Checks   []check  `json:"checks"`
+				Error    string   `json:"error"`
 			}
 			if err := c.Do("GET", fmt.Sprintf("/api/apps/%d/backups", a.ID), nil, &v); err != nil {
 				return err
@@ -398,7 +408,11 @@ func backupCmd(o *options) *cobra.Command {
 				return errors.New(v.Error)
 			}
 			if o.json {
-				return printJSON(cmd.OutOrStdout(), v.Backups)
+				return printJSON(cmd.OutOrStdout(), v)
+			}
+			w := cmd.OutOrStdout()
+			for _, m := range v.Warnings {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %s\n", m)
 			}
 			rows := [][]string{}
 			for _, b := range v.Backups {
@@ -412,13 +426,60 @@ func backupCmd(o *options) *cobra.Command {
 				rows = append(rows, []string{b.Attachment, b.Name, humanBytes(b.Size), ago(&b.TakenAt), strings.Join(where, "+")})
 			}
 			if len(rows) == 0 {
-				fmt.Fprintln(cmd.OutOrStdout(), "No backups yet.")
-				return nil
+				fmt.Fprintln(w, "No backups yet.")
+			} else {
+				table(w, []string{"DATABASE", "FILE", "SIZE", "TAKEN", "WHERE"}, rows)
 			}
-			table(cmd.OutOrStdout(), []string{"DATABASE", "FILE", "SIZE", "TAKEN", "WHERE"}, rows)
+			if len(v.Checks) > 0 {
+				fmt.Fprintln(w)
+				rows = rows[:0]
+				for _, k := range v.Checks {
+					rows = append(rows, []string{k.Attachment, k.Status, k.File, k.Source, ago(&k.CheckedAt), k.Detail})
+				}
+				table(w, []string{"DATABASE", "RESTORE TEST", "FILE", "COPY", "WHEN", "DETAIL"}, rows)
+			}
 			return nil
 		},
 	}
+	var fileName string
+	var offsite bool
+	verify := &cobra.Command{
+		Use:   "verify [app]",
+		Short: "Test that a backup restores, in a scratch database",
+		Long: `Restores the newest backup (or --file) into a scratch Postgres or Redis that is
+thrown away, and reads the data back. Nothing of the app's data is touched. With
+--offsite the copy tested is the one in the bucket, which also proves it can be
+fetched and decrypted. minikloud runs this by itself every week.`,
+		Example: "  mk backup verify shop --db main --offsite",
+		Args:    cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := o.client()
+			if err != nil {
+				return err
+			}
+			a, err := o.fullApp(c, optionalArg(args))
+			if err != nil {
+				return err
+			}
+			att, err := pickAttachment(a, name)
+			if err != nil {
+				return err
+			}
+			var job Job
+			body := map[string]any{"attachment": att, "file": fileName, "offsite": offsite}
+			if err := c.Do("POST", fmt.Sprintf("/api/apps/%d/backups/verify", a.ID), body, &job); err != nil {
+				return err
+			}
+			if err := finishJob(cmd, o, c, job, noWait, fmt.Sprintf("Testing the restore of %s/%s", a.Name, att)); err != nil {
+				return err
+			}
+			return nil
+		},
+	}
+	verify.Flags().StringVar(&name, "db", "", "which database, when the app has several")
+	verify.Flags().StringVar(&fileName, "file", "", "the backup to test (default: the newest)")
+	verify.Flags().BoolVar(&offsite, "offsite", false, "test the copy in the bucket instead of the one on the cluster")
+	verify.Flags().BoolVar(&noWait, "no-wait", false, "start the test and return")
 	restore := &cobra.Command{
 		Use:   "restore [app] <file>",
 		Short: "Replace a database with a backup (the file is in `mk backup ls`)",
@@ -454,7 +515,7 @@ func backupCmd(o *options) *cobra.Command {
 	}
 	restore.Flags().StringVar(&name, "db", "", "which database, when the app has several")
 	restore.Flags().BoolVar(&noWait, "no-wait", false, "start the restore and return")
-	backup.AddCommand(ls, restore)
+	backup.AddCommand(ls, restore, verify)
 	return backup
 }
 

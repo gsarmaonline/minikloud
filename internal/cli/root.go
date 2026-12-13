@@ -147,6 +147,7 @@ type App struct {
 	Problem     string       `json:"problem"`
 	LastJobID   *int64       `json:"last_job_id"`
 	Services    []AppService `json:"services"`
+	Warnings    []string     `json:"warnings"`
 }
 
 // AppService is a process of an app.

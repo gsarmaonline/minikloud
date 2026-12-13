@@ -174,7 +174,7 @@ protected environment asks you to type the app's name. For CI skip `mk login`: s
 | `mk promote <app> dev prod` | deploy the images one environment runs to another |
 | `mk spec`, `spec edit`, `spec apply -f`, `config`, `config set [-s] K=V`, `config unset`, `hook` | an app's spec, variables and deploy-on-push URL |
 | `mk env ls/new/rm/protect/unprotect/add-app` | environments |
-| `mk db ls/show/query`, `backup`, `backup ls/restore` | an app's data (queries are read only unless `--write`) |
+| `mk db ls/show/query`, `backup`, `backup ls/restore/verify` | an app's data (queries are read only unless `--write`) |
 | `mk secret ls/set/rm` | the secret manager |
 | `mk cluster ls/new/rm/kubeconfig/addons/enable/disable/apply` | clusters (`KUBECONFIG=<(mk cluster kubeconfig prod) kubectl get nodes`) |
 | `mk servers add/options`, `cloud ls/add/rm`, `tailscale set-key` | cloud servers and their accounts |
@@ -353,6 +353,19 @@ services:
   cannot pull its image, and when that clears. Pods are checked every two minutes.
 - **Backups** of managed Postgres and Redis, optionally copied to an S3-compatible bucket
   (Platform → Offsite backups, with a connection test).
+- **Backup warnings.** An app with a database but no offsite bucket shows a warning (backups on
+  the volume die with the cluster), and so does a database whose backups are off. They appear on
+  the app page, in the Backups card, in `mk status` and in `mk backup ls`.
+- **Stale backup alert.** The alert webhook is told when a backup schedule stops producing
+  backups (suspended, or no success for more than two periods of its schedule), and when it
+  recovers.
+- **Restore tests.** A backup that was never restored is a hope. Once a week minikloud restores
+  each database's newest backup into a scratch Postgres or Redis in a throwaway pod, reads
+  every table (or counts the keys) and records the result; a failure is sent to the webhook.
+  The bucket's copy is the one tested when there is one, which also proves it can be fetched
+  and decrypted. Nothing of the live data is touched. Test by hand with *Test restore* or
+  `mk backup verify [app] --db NAME [--offsite] [--file F]`. Backups over 1 GiB are left to
+  manual tests. Turn the weekly test off for a database with `backup: {no_verify: true}`.
 - **Encrypted offsite backups.** Turn on *Encrypt backups* and choose a password. Backups and the
   names of their files, including the app and database names, are encrypted with rclone's
   `crypt` before they leave the cluster, so the bucket's owner cannot read them. The password is

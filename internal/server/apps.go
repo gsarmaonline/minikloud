@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"sort"
@@ -107,6 +108,9 @@ type appView struct {
 	// Services are the processes as this app runs them, environment
 	// overrides applied.
 	Services []serviceView `json:"services,omitempty"`
+	// Warnings are risks to the app's data, such as backups that stay on the
+	// cluster they protect.
+	Warnings []string `json:"warnings,omitempty"`
 }
 
 // serviceView is what can be scaled of one process.
@@ -163,6 +167,9 @@ func (s *Server) appView(ctx context.Context, a store.App, detail bool) (appView
 	}
 	if _, err := deploy.RenderWith(sp, opts); err != nil {
 		v.Problem = err.Error()
+	}
+	if w, err := s.deploy.BackupWarnings(ctx, a); err == nil {
+		v.Warnings = w
 	}
 	id, err := s.store.LatestAppJobID(ctx, a.ID)
 	if err != nil {
@@ -457,6 +464,20 @@ type backupsView struct {
 	Error string `json:"error,omitempty"`
 	// Offsite is true when the cluster copies backups to a bucket.
 	Offsite bool `json:"offsite"`
+	// Warnings are why the backups cannot be relied on: none are being made,
+	// they are kept only where the data is, or the last restore test failed.
+	Warnings []string `json:"warnings"`
+	// Checks are the restore tests: the last result for each attachment.
+	Checks []checkView `json:"checks"`
+}
+
+type checkView struct {
+	Attachment string    `json:"attachment"`
+	File       string    `json:"file"`
+	Source     string    `json:"source"`
+	Status     string    `json:"status"`
+	Detail     string    `json:"detail"`
+	CheckedAt  time.Time `json:"checked_at"`
 }
 
 func (s *Server) listBackups(w http.ResponseWriter, r *http.Request) {
@@ -473,7 +494,18 @@ func (s *Server) listBackups(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, "list backups", err)
 		return
 	}
-	out := backupsView{Settings: deploy.BackupSettings(sp), Backups: []deploy.BackupFile{}}
+	out := backupsView{Settings: deploy.BackupSettings(sp), Backups: []deploy.BackupFile{}, Warnings: []string{}, Checks: []checkView{}}
+	if w, err := s.deploy.BackupWarnings(r.Context(), app); err == nil {
+		out.Warnings = append(out.Warnings, w...)
+	}
+	if checks, err := s.deploy.BackupChecks(r.Context(), app.ID); err == nil {
+		for _, c := range checks {
+			out.Checks = append(out.Checks, checkView{Attachment: c.Attachment, File: c.File, Source: c.Source, Status: c.Status, Detail: c.Detail, CheckedAt: c.CheckedAt})
+			if c.Status == store.CheckFailed {
+				out.Warnings = append(out.Warnings, fmt.Sprintf("%s: the last restore test failed (%s): %s", c.Attachment, c.File, c.Detail))
+			}
+		}
+	}
 	if off, err := s.deploy.Offsite(r.Context(), app.ClusterID); err == nil {
 		out.Offsite = off.Enabled
 	}
@@ -485,8 +517,11 @@ func (s *Server) listBackups(w http.ResponseWriter, r *http.Request) {
 		files, err := s.deploy.Backups(r.Context(), app)
 		if err != nil {
 			out.Error = err.Error()
-		} else if files != nil {
-			out.Backups = files
+		} else {
+			if files != nil {
+				out.Backups = files
+			}
+			out.Warnings = append(out.Warnings, deploy.StaleBackups(out.Settings, files, *app.DeployedAt, time.Now())...)
 		}
 	}
 	writeJSON(w, http.StatusOK, out)
@@ -509,6 +544,32 @@ func (s *Server) backupNow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logger.Info("app backup started", "app", id, "attachment", req.Attachment, "job", job.ID)
+	writeJSON(w, http.StatusAccepted, toJobView(job))
+}
+
+// verifyBackup starts a test restore of a backup into a scratch database. It
+// reads the backup and changes nothing of the app's data.
+func (s *Server) verifyBackup(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		Attachment string `json:"attachment"`
+		// File is the backup to test; empty is the newest.
+		File string `json:"file"`
+		// Offsite tests the copy in the bucket instead of the one on the cluster.
+		Offsite bool `json:"offsite"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	job, err := s.deploy.VerifyBackup(r.Context(), id, req.Attachment, req.File, req.Offsite)
+	if s.appErr(w, "verify backup", err) {
+		return
+	}
+	s.logger.Info("backup test started", "app", id, "attachment", req.Attachment, "offsite", req.Offsite, "job", job.ID)
 	writeJSON(w, http.StatusAccepted, toJobView(job))
 }
 

@@ -181,6 +181,12 @@ export function useBackupActions(id: number) {
       onError: notifyError,
       onSettled: refresh,
     }),
+    verify: useMutation({
+      mutationFn: ({ attachment, offsite }: { attachment: string; offsite: boolean }) =>
+        api.verifyBackup(id, attachment, offsite),
+      onError: notifyError,
+      onSettled: refresh,
+    }),
     restore: useMutation({
       mutationFn: ({ attachment, file, confirm }: { attachment: string; file: string; confirm?: string }) =>
         api.restoreBackup(id, attachment, file, confirm),

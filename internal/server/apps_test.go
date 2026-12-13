@@ -547,3 +547,48 @@ func TestAPITokens(t *testing.T) {
 		t.Fatalf("empty name: %d", rec.Code)
 	}
 }
+
+func TestBackupWarningsAndVerifyRoute(t *testing.T) {
+	h, st := newTestServer(t, nil)
+	cookie := login(t, h, st)
+	c, err := st.CreateCluster(t.Context(), "c1", "tok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := "name: shop\nattachments:\n  db:\n    engine: postgres\n    version: \"16\"\nservices:\n  web:\n    image: nginx\n    port: 80\n"
+	body := fmt.Sprintf(`{"cluster_id":%d,"spec":%s}`, c.ID, jsonString(spec))
+	rec := do(h, "POST", "/api/apps", body, cookie)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	var app struct {
+		ID       int64    `json:"id"`
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &app); err != nil {
+		t.Fatal(err)
+	}
+	if len(app.Warnings) != 1 || !strings.Contains(app.Warnings[0], "db") || !strings.Contains(app.Warnings[0], "offsite") {
+		t.Fatalf("warnings: %v", app.Warnings)
+	}
+	id := strconv.FormatInt(app.ID, 10)
+
+	// The route checks its input before starting anything.
+	for body, want := range map[string]int{
+		`{"attachment":"nope"}`:              http.StatusBadRequest,
+		`{"attachment":"db","offsite":true}`: http.StatusBadRequest, // no bucket
+		`{"attachment":"db","file":"x.rdb"}`: http.StatusBadRequest,
+		`not json`:                           http.StatusBadRequest,
+	} {
+		if rec := do(h, "POST", "/api/apps/"+id+"/backups/verify", body, cookie); rec.Code != want {
+			t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	if rec := do(h, "POST", "/api/apps/"+id+"/backups/verify", `{"attachment":"db"}`); rec.Code != http.StatusUnauthorized {
+		t.Errorf("without a login: %d", rec.Code)
+	}
+	// Not deployed yet: nothing to test.
+	if rec := do(h, "POST", "/api/apps/"+id+"/backups/verify", `{"attachment":"db"}`, cookie); rec.Code == http.StatusAccepted {
+		t.Errorf("a draft was tested: %d", rec.Code)
+	}
+}

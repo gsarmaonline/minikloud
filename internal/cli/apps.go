@@ -474,6 +474,9 @@ func statusCmd(o *options) *cobra.Command {
 			if a.Problem != "" {
 				fmt.Fprintf(w, "  problem   %s\n", a.Problem)
 			}
+			for _, m := range a.Warnings {
+				fmt.Fprintf(w, "  warning   %s\n", m)
+			}
 			if st.Error != "" {
 				fmt.Fprintf(w, "  cluster   could not be asked: %s\n", st.Error)
 			}

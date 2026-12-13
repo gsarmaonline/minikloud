@@ -276,6 +276,9 @@ type Backup struct {
 	Keep int `yaml:"keep,omitempty"`
 	// Off turns scheduled backups off for this attachment.
 	Off bool `yaml:"off,omitempty"`
+	// NoVerify turns off the weekly test that restores the newest backup
+	// into a scratch database. A test can still be started by hand.
+	NoVerify bool `yaml:"no_verify,omitempty"`
 }
 
 // BackupPolicy is the schedule and retention an attachment runs with, and
