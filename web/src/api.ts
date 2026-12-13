@@ -19,6 +19,8 @@ export type Node = {
   id: number
   name: string
   host: string
+  /** The public address of a server that is reached on the tailnet at host. */
+  public_host?: string
   port: number
   username: string
   auth_method: AuthMethod
@@ -315,6 +317,8 @@ export type Cluster = {
   issuer?: string
   /** What minikloud can do for this kind of cluster. */
   capabilities: { nodes: boolean; platform: boolean; builds: boolean }
+  /** The servers are on the tailnet, and reached there. */
+  tailscale?: boolean
   server_node_id: number | null
   has_kubeconfig: boolean
   created_at: string
@@ -661,7 +665,10 @@ export const api = {
     request<CloudAccount>('POST', '/api/cloud/accounts', input),
   deleteCloudAccount: (id: number) => request<void>('DELETE', `/api/cloud/accounts/${id}`),
   cloudOptions: (id: number) => request<CloudOptions>('GET', `/api/cloud/accounts/${id}/options`),
-  provision: (clusterId: number, input: { account_id: number; count: number; size: string; location: string }) =>
+  tailscale: () => request<{ configured: boolean }>('GET', '/api/tailscale'),
+  setTailscaleKey: (authKey: string) => request<{ configured: boolean }>('PUT', '/api/tailscale', { auth_key: authKey }),
+  deleteTailscaleKey: () => request<void>('DELETE', '/api/tailscale'),
+  provision: (clusterId: number, input: { account_id: number; count: number; size: string; location: string; tailscale?: boolean }) =>
     request<Job>('POST', `/api/clusters/${clusterId}/provision`, input),
   /** The cloud status of a cluster, or null when minikloud made no servers for it. */
   cloudStatus: async (clusterId: number): Promise<CloudStatus | null> => {

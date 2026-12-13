@@ -298,6 +298,9 @@ type fakeNodes struct {
 	failFor   string
 	// neverOnline keeps SSH from ever answering.
 	neverOnline bool
+	// joined are the nodes put on the tailnet, with the key each used.
+	joined  []string
+	joinErr error
 	mu          sync.Mutex
 }
 
@@ -314,6 +317,19 @@ func (n *fakeNodes) Check(ctx context.Context, id int64) (store.Node, error) {
 		node.Status, node.LastError = store.NodeOffline, "connection refused"
 	}
 	return node, err
+}
+func (n *fakeNodes) JoinTailnet(ctx context.Context, id int64, key string, log io.Writer) (string, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.joinErr != nil {
+		return "", n.joinErr
+	}
+	node, err := n.st.Node(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	n.joined = append(n.joined, node.Name+":"+key+"@"+node.Host)
+	return fmt.Sprintf("100.64.0.%d", len(n.joined)), nil
 }
 func (n *fakeNodes) StartK3sInstall(ctx context.Context, id int64) (store.Job, error) {
 	job, role, err := n.st.StartK3sInstall(ctx, id)
@@ -594,5 +610,127 @@ func TestDestroy(t *testing.T) {
 	c2, _ := st.Cluster(ctx, c.ID)
 	if c2.ServerNodeID != nil || c2.Kubeconfig != "" || len(prov.firewallGone) != 1 || prov.firewallGone[0] != "prod" {
 		t.Fatalf("cluster after: %+v, firewall gone %v", c2, prov.firewallGone)
+	}
+}
+
+func saveTailscaleKey(t *testing.T, p *Provisioner, key string) {
+	t.Helper()
+	sealed, err := p.box.Seal([]byte(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.store.SetTailscaleKey(context.Background(), sealed); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProvisionOnTailnet(t *testing.T) {
+	prov := &fakeProvider{}
+	p, nodes, st, c, acct := newProvisioner(t, prov)
+	ctx := context.Background()
+	req := Request{Count: 2, Size: "cx22", Location: "fsn1", Tailscale: true}
+
+	// No key saved: refused before anything is created.
+	if _, err := p.Provision(ctx, c.ID, acct.ID, req); err == nil || !strings.Contains(err.Error(), "Tailscale auth key") {
+		t.Fatalf("without a key: %v", err)
+	}
+	if len(prov.created) != 0 {
+		t.Fatalf("servers were created without a key: %+v", prov.created)
+	}
+
+	saveTailscaleKey(t, p, "tskey-auth-secret")
+	job, err := p.Provision(ctx, c.ID, acct.ID, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := waitJob(t, st, job.ID)
+	if j.Status != store.JobSucceeded {
+		t.Fatalf("job: %s %s\n%s", j.Status, j.Error, j.Log)
+	}
+	if strings.Contains(prov.created[0].UserData, "tskey") {
+		t.Errorf("the auth key is in the user data, where any process on the server can read it:\n%s", prov.created[0].UserData)
+	}
+	if got := strings.Join(nodes.joined, ","); got != "prod-1:tskey-auth-secret@198.51.100.1,prod-2:tskey-auth-secret@198.51.100.2" {
+		t.Errorf("joined: %s", got)
+	}
+	ns, _ := st.CloudNodesOf(ctx, c.ID)
+	if len(ns) != 2 || ns[0].Host != "100.64.0.1" || ns[0].PublicHost != "198.51.100.1" || ns[1].Host != "100.64.0.2" {
+		t.Fatalf("nodes: %+v", ns)
+	}
+	if strings.Join(nodes.installed, ",") != "prod-1:server,prod-2:agent" {
+		t.Errorf("k3s installs: %v", nodes.installed)
+	}
+	if cl, _ := st.Cluster(ctx, c.ID); !cl.Tailscale {
+		t.Error("the cluster is not marked as on the tailnet")
+	}
+
+	// SSH is open while the servers are put on the tailnet, and closed at the end.
+	has := func(f Firewall, port int) bool {
+		for _, x := range f.Public {
+			if x == port {
+				return true
+			}
+		}
+		return false
+	}
+	first, last := prov.firewalls[0], prov.firewalls[len(prov.firewalls)-1]
+	if !has(first, 22) || has(last, 22) || !has(last, 80) || !has(last, 443) || len(last.PeerTCP) != 0 || len(last.PeerUDP) != 0 {
+		t.Errorf("firewalls:\nfirst %+v\nlast  %+v", first, last)
+	}
+
+	// A server added later is put on the tailnet too, without asking again.
+	job, err = p.Provision(ctx, c.ID, acct.ID, Request{Count: 1, Size: "cx22", Location: "fsn1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := waitJob(t, st, job.ID); j.Status != store.JobSucceeded {
+		t.Fatalf("second job: %s %s\n%s", j.Status, j.Error, j.Log)
+	}
+	ns, _ = st.CloudNodesOf(ctx, c.ID)
+	if len(ns) != 3 || ns[2].Host != "100.64.0.3" || nodes.installed[2] != "prod-3:agent" {
+		t.Fatalf("third node: %+v %v", ns, nodes.installed)
+	}
+	if last := prov.firewalls[len(prov.firewalls)-1]; has(last, 22) {
+		t.Errorf("SSH was left open: %+v", last)
+	}
+}
+
+func TestTailscaleRefusals(t *testing.T) {
+	prov := &fakeProvider{}
+	p, _, st, c, acct := newProvisioner(t, prov)
+	ctx := context.Background()
+	saveTailscaleKey(t, p, "tskey-auth-secret")
+
+	// A cluster with servers at their public addresses cannot be moved over.
+	job, err := p.Provision(ctx, c.ID, acct.ID, Request{Count: 1, Size: "cx22", Location: "fsn1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitJob(t, st, job.ID)
+	if _, err := p.Provision(ctx, c.ID, acct.ID, Request{Count: 1, Size: "cx22", Location: "fsn1", Tailscale: true}); err == nil || !strings.Contains(err.Error(), "first servers") {
+		t.Fatalf("a cluster with servers: %v", err)
+	}
+	if cl, _ := st.Cluster(ctx, c.ID); cl.Tailscale {
+		t.Error("the cluster was marked")
+	}
+}
+
+func TestTailnetUnreachableIsRetriedLater(t *testing.T) {
+	prov := &fakeProvider{}
+	p, nodes, st, c, acct := newProvisioner(t, prov)
+	ctx := context.Background()
+	saveTailscaleKey(t, p, "tskey-auth-secret")
+	nodes.joinErr = errors.New("tailscale could not join the tailnet: is the auth key valid, reusable and not expired?")
+	job, err := p.Provision(ctx, c.ID, acct.ID, Request{Count: 1, Size: "cx22", Location: "fsn1", Tailscale: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := waitJob(t, st, job.ID)
+	if j.Status != store.JobFailed || !strings.Contains(j.Error, "join the tailnet on prod-1") {
+		t.Fatalf("job: %s %s", j.Status, j.Error)
+	}
+	// The server exists and SSH to it is still open, so a retry can finish.
+	if last := prov.firewalls[len(prov.firewalls)-1]; len(last.Public) != 3 {
+		t.Errorf("firewall closed before the server was on the tailnet: %+v", last)
 	}
 }

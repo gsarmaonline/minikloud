@@ -33,6 +33,9 @@ type Cluster struct {
 	// from; empty means no TLS. A k3s cluster uses ACMEEmail and the issuer
 	// minikloud installs.
 	Issuer string
+	// Tailscale: the servers of the cluster are on the tailnet, and reached
+	// there. It is chosen when the first servers are made.
+	Tailscale bool
 }
 
 // Reachable is true once minikloud has a way to run commands on the cluster.
@@ -86,13 +89,13 @@ type Precondition struct{ Msg string }
 
 func (p *Precondition) Error() string { return p.Msg }
 
-const clusterColumns = `id, name, kind, token, kubeconfig, server_node_id, created_at, platform_bundle, acme_email, acme_staging, offsite, alert_url, issuer`
+const clusterColumns = `id, name, kind, token, kubeconfig, server_node_id, created_at, platform_bundle, acme_email, acme_staging, offsite, alert_url, issuer, tailscale`
 
 func scanCluster(row interface{ Scan(...any) error }) (Cluster, error) {
 	var c Cluster
 	var server sql.NullInt64
-	var created, staging int64
-	if err := row.Scan(&c.ID, &c.Name, &c.Kind, &c.Token, &c.Kubeconfig, &server, &created, &c.PlatformBundle, &c.ACMEEmail, &staging, &c.Offsite, &c.AlertURL, &c.Issuer); err != nil {
+	var created, staging, tailscale int64
+	if err := row.Scan(&c.ID, &c.Name, &c.Kind, &c.Token, &c.Kubeconfig, &server, &created, &c.PlatformBundle, &c.ACMEEmail, &staging, &c.Offsite, &c.AlertURL, &c.Issuer, &tailscale); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return Cluster{}, ErrNotFound
 		}
@@ -103,6 +106,7 @@ func scanCluster(row interface{ Scan(...any) error }) (Cluster, error) {
 	}
 	c.CreatedAt = time.Unix(created, 0)
 	c.ACMEStaging = staging != 0
+	c.Tailscale = tailscale != 0
 	return c, nil
 }
 
@@ -139,6 +143,12 @@ func (s *Store) CreateKubeconfigCluster(ctx context.Context, name, sealedKubecon
 		return Cluster{}, err
 	}
 	return s.Cluster(ctx, id)
+}
+
+// SetClusterTailscale records that the cluster's servers are on the tailnet.
+func (s *Store) SetClusterTailscale(ctx context.Context, clusterID int64, on bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE clusters SET tailscale = ? WHERE id = ?`, on, clusterID)
+	return affected(res, err)
 }
 
 // SetClusterIssuer sets the ClusterIssuer of a kubeconfig cluster.

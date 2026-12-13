@@ -66,6 +66,10 @@ type Node struct {
 	// Cloud is true for a server minikloud created at a cloud provider.
 	Cloud bool
 
+	// PublicHost is the public address of a server that is reached on the
+	// tailnet (Host is then its tailnet address). Empty otherwise.
+	PublicHost string
+
 	ClusterID  *int64
 	K3sRole    string // "", K3sServer, K3sAgent
 	K3sStatus  string // K3sNone, K3sInstalling, ...
@@ -100,7 +104,7 @@ type NodeCheck struct {
 	CheckedAt time.Time
 }
 
-const nodeColumns = `id, name, host, port, username, host_key, status, last_error, last_checked_at, facts, created_at, cluster_id, k3s_role, k3s_status, k3s_version, auth_method, auth_secret, EXISTS(SELECT 1 FROM cloud_servers WHERE node_id = nodes.id)`
+const nodeColumns = `id, name, host, port, username, host_key, status, last_error, last_checked_at, facts, created_at, cluster_id, k3s_role, k3s_status, k3s_version, auth_method, auth_secret, EXISTS(SELECT 1 FROM cloud_servers WHERE node_id = nodes.id), public_host`
 
 func (s *Store) CreateNode(ctx context.Context, n Node) (Node, error) {
 	now := time.Now()
@@ -207,6 +211,22 @@ func (s *Store) SetNodeAuth(ctx context.Context, id int64, username, method stri
 	return nil
 }
 
+// SetNodeHost changes the address minikloud logs in at, and keeps the old one
+// as the public address. The server is the same, so its host key stays.
+func (s *Store) SetNodeHost(ctx context.Context, id int64, host string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE nodes SET public_host = host, host = ? WHERE id = ?`, host, id)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return ErrConflict
+		}
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // ResetNodeHostKey forgets the saved host key, so the next contact trusts
 // whatever key the node presents. Use after a node is legitimately rebuilt.
 func (s *Store) ResetNodeHostKey(ctx context.Context, id int64) error {
@@ -231,7 +251,7 @@ func scanNodes(rows *sql.Rows) ([]Node, error) {
 		var clusterID sql.NullInt64
 		if err := rows.Scan(&n.ID, &n.Name, &n.Host, &n.Port, &n.Username, &n.HostKey,
 			&n.Status, &n.LastError, &checked, &facts, &created,
-			&clusterID, &n.K3sRole, &n.K3sStatus, &n.K3sVersion, &n.AuthMethod, &n.AuthSecret, &n.Cloud); err != nil {
+			&clusterID, &n.K3sRole, &n.K3sStatus, &n.K3sVersion, &n.AuthMethod, &n.AuthSecret, &n.Cloud, &n.PublicHost); err != nil {
 			return nil, err
 		}
 		if checked.Valid {

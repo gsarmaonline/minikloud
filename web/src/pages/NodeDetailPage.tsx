@@ -96,6 +96,7 @@ export function NodeDetailPage() {
       <Card withBorder padding="md">
         <SimpleGrid cols={{ base: 2, sm: 3, lg: 4 }}>
           <Field label="Address" value={`${node.username}@${node.host}:${node.port}`} />
+          {node.public_host && <Field label="Public address" value={`${node.public_host} (the address app domains point at; SSH is reached on the tailnet)`} />}
           <Field label="Last checked" value={formatRelative(node.last_checked_at)} />
           <Field
             label="SSH login"

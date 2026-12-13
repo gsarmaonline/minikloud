@@ -73,6 +73,18 @@ export function useDeleteCloudAccount() {
 }
 export const useProvision = (clusterId: number) =>
   useInvalidating((input: Parameters<typeof api.provision>[1]) => api.provision(clusterId, input))
+export const useTailscale = () => useQuery({ queryKey: ['tailscale'], queryFn: api.tailscale })
+export function useSetTailscaleKey() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (key: string | null) => {
+      if (key === null) await api.deleteTailscaleKey()
+      else await api.setTailscaleKey(key)
+    },
+    onError: notifyError,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['tailscale'] }),
+  })
+}
 export const useCloudStatus = (clusterId: number) =>
   useQuery({
     queryKey: ['clusters', clusterId, 'cloud'],

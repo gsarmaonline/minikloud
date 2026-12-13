@@ -231,7 +231,7 @@ func (p *Provisioner) drift(ctx context.Context, d store.CloudDesired) ([]string
 	if err != nil {
 		return nil, err
 	}
-	name, err := p.driverName(account.Provider, have)
+	name, err := p.driverName(account.Provider, have, c.Tailscale)
 	if err != nil {
 		return nil, err
 	}
@@ -239,7 +239,7 @@ func (p *Provisioner) drift(ctx context.Context, d store.CloudDesired) ([]string
 	if !ok {
 		return items, nil
 	}
-	more, err := obs.Observe(ctx, Desired{Cluster: c.Name, Location: d.Location, Servers: have, Rules: rules})
+	more, err := obs.Observe(ctx, Desired{Cluster: c.Name, Location: d.Location, Servers: have, Rules: rulesFor(c, false)})
 	if err != nil {
 		return nil, err
 	}

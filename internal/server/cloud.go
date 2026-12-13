@@ -267,3 +267,39 @@ func (s *Server) reconcileCloud(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusAccepted, toJobView(job))
 }
+
+// tailscaleStatus says whether an auth key for new servers is saved. The key
+// itself is never sent back.
+func (s *Server) tailscaleStatus(w http.ResponseWriter, r *http.Request) {
+	ok, err := s.cloud.TailscaleConfigured(r.Context())
+	if s.nodeErr(w, "tailscale", err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"configured": ok})
+}
+
+func (s *Server) setTailscaleKey(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		AuthKey string `json:"auth_key"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || strings.TrimSpace(req.AuthKey) == "" {
+		writeError(w, http.StatusBadRequest, "auth_key: paste a Tailscale auth key")
+		return
+	}
+	if !cloud.ValidTailscaleKey(strings.TrimSpace(req.AuthKey)) {
+		writeError(w, http.StatusBadRequest, "auth_key: that is not a Tailscale auth key; it starts with tskey-auth-")
+		return
+	}
+	if s.nodeErr(w, "tailscale", s.cloud.SetTailscaleKey(r.Context(), strings.TrimSpace(req.AuthKey))) {
+		return
+	}
+	s.logger.Info("tailscale auth key saved")
+	writeJSON(w, http.StatusOK, map[string]bool{"configured": true})
+}
+
+func (s *Server) deleteTailscaleKey(w http.ResponseWriter, r *http.Request) {
+	if s.nodeErr(w, "tailscale", s.cloud.SetTailscaleKey(r.Context(), "")) {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}

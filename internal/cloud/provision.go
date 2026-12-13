@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"regexp"
 	"strings"
 	"time"
@@ -18,6 +19,9 @@ type Nodes interface {
 	PublicKey() string
 	Check(ctx context.Context, id int64) (store.Node, error)
 	StartK3sInstall(ctx context.Context, nodeID int64) (store.Job, error)
+	// JoinTailnet installs Tailscale on a node and joins it to the tailnet,
+	// and returns the node's tailnet address.
+	JoinTailnet(ctx context.Context, nodeID int64, authKey string, log io.Writer) (string, error)
 	RunJob(job store.Job, timeout time.Duration, fn func(context.Context, io.Writer) error, after func(context.Context, error))
 }
 
@@ -26,6 +30,10 @@ type Request struct {
 	Count    int    `json:"count"`
 	Size     string `json:"size"`
 	Location string `json:"location"`
+	// Tailscale puts the cluster's servers on the tailnet: minikloud reaches
+	// them there, they reach each other there, and SSH is closed to the
+	// internet. It can only be chosen with the first servers of a cluster.
+	Tailscale bool `json:"tailscale"`
 }
 
 // MaxServers bounds one request, so a typo cannot create a hundred servers.
@@ -165,7 +173,10 @@ func (p *Provisioner) Provision(ctx context.Context, clusterID, accountID int64,
 	if err != nil {
 		return store.Job{}, err
 	}
-	if _, err := p.driverName(account.Provider, have); err != nil {
+	if err := p.chooseTailscale(ctx, &c, account.Provider, req.Tailscale); err != nil {
+		return store.Job{}, err
+	}
+	if _, err := p.driverName(account.Provider, have, c.Tailscale); err != nil {
 		return store.Job{}, invalid("%v", err)
 	}
 	if account.Provider == AWS {
@@ -196,6 +207,64 @@ func (p *Provisioner) Provision(ctx context.Context, clusterID, accountID int64,
 	return job, nil
 }
 
+// chooseTailscale settles whether a cluster's servers are on the tailnet. It
+// is chosen once, with the servers it concerns: a cluster that has servers on
+// their public addresses cannot be mixed with ones on the tailnet.
+func (p *Provisioner) chooseTailscale(ctx context.Context, c *store.Cluster, provider string, want bool) error {
+	if c.Tailscale {
+		return p.tailscaleReady(ctx, provider)
+	}
+	if !want {
+		return nil
+	}
+	if provider != Hetzner {
+		return invalid("Tailscale is available for servers at Hetzner Cloud for now")
+	}
+	all, err := p.store.ListNodes(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range all {
+		if n.ClusterID != nil && *n.ClusterID == c.ID {
+			return invalid("this cluster already has servers, which are reached at their public addresses: Tailscale is chosen with a cluster's first servers")
+		}
+	}
+	if err := p.tailscaleReady(ctx, provider); err != nil {
+		return err
+	}
+	if err := p.store.SetClusterTailscale(ctx, c.ID, true); err != nil {
+		return err
+	}
+	c.Tailscale = true
+	return nil
+}
+
+func (p *Provisioner) tailscaleReady(ctx context.Context, provider string) error {
+	if provider != Hetzner {
+		return invalid("Tailscale is available for servers at Hetzner Cloud for now")
+	}
+	if _, err := p.tailscaleKey(ctx); err != nil {
+		return err
+	}
+	return nil
+}
+
+// tailscaleKey is the auth key servers join the tailnet with.
+func (p *Provisioner) tailscaleKey(ctx context.Context) (string, error) {
+	sealed, err := p.store.TailscaleKey(ctx)
+	if err != nil {
+		return "", err
+	}
+	if sealed == nil {
+		return "", invalid("save a Tailscale auth key in Settings first: the servers join the tailnet with it")
+	}
+	key, err := p.box.Open(sealed)
+	if err != nil {
+		return "", fmt.Errorf("the Tailscale auth key cannot be opened: %w", err)
+	}
+	return string(key), nil
+}
+
 // run starts the job that makes a cluster's servers what d says. The cluster's
 // job slot is taken already.
 func (p *Provisioner) run(job store.Job, c store.Cluster, d store.CloudDesired) {
@@ -213,7 +282,11 @@ func (p *Provisioner) run(job store.Job, c store.Cluster, d store.CloudDesired) 
 
 // driverName picks how the servers of a cluster are managed: the way the ones
 // it has were made, or for a cluster with none, Terraform when it can.
-func (p *Provisioner) driverName(kind string, have []Machine) (string, error) {
+func (p *Provisioner) driverName(kind string, have []Machine, tailscale bool) (string, error) {
+	if tailscale {
+		// Terraform describes servers without the tailnet step.
+		return DriverNative, nil
+	}
 	if len(have) > 0 {
 		if have[0].Driver == DriverTerraform && p.tf == nil {
 			return "", errors.New("the servers of this cluster are managed with Terraform, and minikloud has none to run: install terraform or tofu")
@@ -247,6 +320,25 @@ var rules = FirewallRules{
 	Public:  []int{22, 80, 443},
 	PeerTCP: []int{6443, 10250}, // the Kubernetes API, and the kubelet
 	PeerUDP: []int{8472},        // flannel's VXLAN between nodes
+}
+
+// rulesFor are the rules of a cluster's firewall. On the tailnet, SSH and the
+// ports between the servers are not open to anyone; the ports of the servers
+// to each other are not needed, since they talk over the tailnet. SSH is open
+// only while servers are being put on the tailnet (bootstrap).
+func rulesFor(c store.Cluster, bootstrap bool) FirewallRules {
+	switch {
+	case !c.Tailscale:
+		return rules
+	case bootstrap:
+		return FirewallRules{Public: []int{22, 80, 443}}
+	}
+	return FirewallRules{Public: []int{80, 443}}
+}
+
+func onTailnet(host string) bool {
+	a, err := netip.ParseAddr(host)
+	return err == nil && netip.MustParsePrefix("100.64.0.0/10").Contains(a)
 }
 
 // machinesOf lists the servers minikloud made for a cluster.
@@ -293,15 +385,25 @@ func (p *Provisioner) nodeNames(ctx context.Context, cluster string, count int) 
 // are missing, and sets up k3s on every server that has none. It never deletes,
 // so a server that is there but not wanted is left to a person.
 func (p *Provisioner) converge(ctx context.Context, log io.Writer, c store.Cluster, d store.CloudDesired) error {
+	// The cluster may have been changed since the job was made.
+	if fresh, err := p.store.Cluster(ctx, c.ID); err == nil {
+		c = fresh
+	}
 	prov, account, token, err := p.openWithToken(ctx, d.AccountID)
 	if err != nil {
 		return err
+	}
+	tsKey := ""
+	if c.Tailscale {
+		if tsKey, err = p.tailscaleKey(ctx); err != nil {
+			return err
+		}
 	}
 	have, err := p.machinesOf(ctx, c.ID)
 	if err != nil {
 		return err
 	}
-	driverName, err := p.driverName(account.Provider, have)
+	driverName, err := p.driverName(account.Provider, have, c.Tailscale)
 	if err != nil {
 		return err
 	}
@@ -335,7 +437,7 @@ func (p *Provisioner) converge(ctx context.Context, log io.Writer, c store.Clust
 			}
 			return nil
 		}
-		if _, err := drv.Apply(ctx, Desired{Cluster: c.Name, Location: d.Location, Servers: servers, Rules: rules, Created: record}, log); err != nil {
+		if _, err := drv.Apply(ctx, Desired{Cluster: c.Name, Location: d.Location, Servers: servers, Rules: rulesFor(c, true), Created: record}, log); err != nil {
 			return err
 		}
 	}
@@ -357,6 +459,27 @@ func (p *Provisioner) converge(ctx context.Context, log io.Writer, c store.Clust
 		if err := p.waitSSH(ctx, n.ID); err != nil {
 			return fmt.Errorf("%s: %w", n.Name, err)
 		}
+		if !c.Tailscale || onTailnet(n.Host) {
+			continue
+		}
+		// SSH is up at the public address: move the server to the tailnet,
+		// and from here on reach it there.
+		fmt.Fprintf(log, "==> Putting %s on the tailnet\n", n.Name)
+		ip, err := p.nodes.JoinTailnet(ctx, n.ID, tsKey, log)
+		if err != nil {
+			return fmt.Errorf("join the tailnet on %s: %w", n.Name, err)
+		}
+		if err := p.store.SetNodeHost(ctx, n.ID, ip); err != nil {
+			return fmt.Errorf("%s: %w", n.Name, err)
+		}
+	}
+	if c.Tailscale {
+		for _, n := range todo {
+			fmt.Fprintf(log, "==> Reaching %s over the tailnet\n", n.Name)
+			if err := p.waitSSH(ctx, n.ID); err != nil {
+				return fmt.Errorf("%s is on the tailnet, but minikloud cannot reach it there: put the server minikloud runs on in the same tailnet (install.sh --tailscale-join KEY), and this is retried: %w", n.Name, err)
+			}
+		}
 	}
 	for _, n := range todo {
 		fmt.Fprintf(log, "==> Installing k3s on %s\n", n.Name)
@@ -364,6 +487,18 @@ func (p *Provisioner) converge(ctx context.Context, log io.Writer, c store.Clust
 			return fmt.Errorf("install k3s on %s: %w", n.Name, err)
 		}
 		fmt.Fprintf(log, "k3s is installed on %s\n", n.Name)
+	}
+	if c.Tailscale {
+		// Every server is reachable on the tailnet: nothing needs SSH, or the
+		// ports between the servers, from the internet any more.
+		all, err := p.machinesOf(ctx, c.ID)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(log, "==> Closing SSH to the internet\n")
+		if _, err := drv.Apply(ctx, Desired{Cluster: c.Name, Location: d.Location, Servers: all, Rules: rulesFor(c, false)}, log); err != nil {
+			return fmt.Errorf("close SSH to the internet: %w", err)
+		}
 	}
 	return nil
 }
@@ -458,6 +593,7 @@ func (p *Provisioner) Destroy(ctx context.Context, nodeID int64) error {
 	if node.ClusterID != nil {
 		if c, err := p.store.Cluster(ctx, *node.ClusterID); err == nil {
 			d.Cluster = c.Name
+			d.Rules = rulesFor(c, false)
 			others, err := p.machinesOf(ctx, c.ID)
 			if err != nil {
 				return err
@@ -557,4 +693,31 @@ func (p *Provisioner) Export(ctx context.Context, clusterID int64, address strin
 			"them and will not know: use minikloud to add or destroy servers.\n\n" +
 			"To leave minikloud, copy the state (`terraform state pull`) to a backend of your own and change backend.tf.\n",
 	}, nil
+}
+
+var tailscaleKeyRe = regexp.MustCompile(`^tskey-[A-Za-z0-9_-]{8,200}$`)
+
+// ValidTailscaleKey says whether key looks like a Tailscale auth key.
+func ValidTailscaleKey(key string) bool { return tailscaleKeyRe.MatchString(key) }
+
+// SetTailscaleKey saves the auth key new servers join the tailnet with. An
+// empty key removes it.
+func (p *Provisioner) SetTailscaleKey(ctx context.Context, key string) error {
+	if key == "" {
+		return p.store.SetTailscaleKey(ctx, nil)
+	}
+	if !tailscaleKeyRe.MatchString(key) {
+		return invalid("that is not a Tailscale auth key: it starts with tskey-auth-")
+	}
+	sealed, err := p.box.Seal([]byte(key))
+	if err != nil {
+		return err
+	}
+	return p.store.SetTailscaleKey(ctx, sealed)
+}
+
+// TailscaleConfigured says whether an auth key is saved.
+func (p *Provisioner) TailscaleConfigured(ctx context.Context) (bool, error) {
+	k, err := p.store.TailscaleKey(ctx)
+	return k != nil, err
 }

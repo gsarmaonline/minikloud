@@ -206,6 +206,7 @@ export function NodesPage() {
                       </Text>
                       <Text size="xs" c="dimmed">
                         {authLabels[n.auth_method]}
+                        {n.public_host && ` · public ${n.public_host}`}
                       </Text>
                     </Table.Td>
                     <Table.Td>

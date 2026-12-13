@@ -468,3 +468,30 @@ func TestProtectedEnvironmentAPI(t *testing.T) {
 		t.Fatalf("delete unprotected: %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestTailscaleKeyAPI(t *testing.T) {
+	h, st := newTestServer(t, nil)
+	cookie := login(t, h, st)
+	if rec := do(h, "GET", "/api/tailscale", "", cookie); !strings.Contains(rec.Body.String(), `"configured":false`) {
+		t.Fatalf("before: %s", rec.Body)
+	}
+	if rec := do(h, "PUT", "/api/tailscale", `{"auth_key":"not a key"}`, cookie); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad key: %d %s", rec.Code, rec.Body)
+	}
+	rec := do(h, "PUT", "/api/tailscale", `{"auth_key":"tskey-auth-abcdef123456"}`, cookie)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "abcdef") {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "GET", "/api/tailscale", "", cookie); !strings.Contains(rec.Body.String(), `"configured":true`) || strings.Contains(rec.Body.String(), "abcdef") {
+		t.Fatalf("after: %s", rec.Body)
+	}
+	if rec := do(h, "DELETE", "/api/tailscale", "", cookie); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d", rec.Code)
+	}
+	if rec := do(h, "GET", "/api/tailscale", "", cookie); !strings.Contains(rec.Body.String(), `"configured":false`) {
+		t.Fatalf("removed: %s", rec.Body)
+	}
+	if rec := do(h, "GET", "/api/tailscale", ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("without a login: %d", rec.Code)
+	}
+}

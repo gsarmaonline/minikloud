@@ -338,6 +338,26 @@ join as agents. The login user is the image's own: `root` at Hetzner, `ubuntu` a
   only between the cluster's own servers, so a node you add by hand is not let in. On AWS that is
   the servers' public addresses (an agent joins through the server's) and the group itself
   (node-to-node traffic uses private addresses).
+- **Tailscale (Hetzner).** Choose *Put the servers on my Tailscale tailnet* with a cluster's first
+  servers, and minikloud reaches them, and they reach each other, over the tailnet instead of the
+  internet. It is off unless you choose it, and a cluster keeps its choice. How it works:
+  1. Save a Tailscale auth key in *Settings → Tailscale*: reusable, ephemeral, tagged, with a short
+     expiry. It is sealed, and used by minikloud over SSH, not put in cloud-init (every process on a
+     server can read its user data).
+  2. The servers boot with SSH open. minikloud logs in at the public address, installs Tailscale and
+     joins the tailnet, then records the tailnet address as the node's address (the public one is
+     kept, and shown, since app domains point at it).
+  3. k3s is installed with `--node-ip` and `--flannel-iface tailscale0`, so the cluster's own traffic
+     stays on the tailnet.
+  4. Last, the firewall drops SSH and the ports between servers: only 80 and 443 stay open to the
+     internet. SSH is reopened for a moment whenever a server is added.
+
+  The machine minikloud runs on must be on the same tailnet, or it cannot reach the servers: install
+  it with `install.sh install --tailscale-join KEY` (or `--tailscale KEY`). If it is not, creating
+  servers stops with that explanation and is retried. Not yet for AWS, nor for clusters managed with
+  Terraform (a Tailscale cluster always uses the provider's API), and not for a cluster that already
+  has servers. Destroying a server does not log it out of the tailnet; an ephemeral key removes it
+  when it goes offline.
 - **Cost.** The servers cost money until they are destroyed. *Destroy server* (node menu) deletes
   the server and its node, and the last one takes the firewall with it. Deleting only the node
   record is refused for a cloud server, and destroying is refused while the cluster has apps,

@@ -290,7 +290,7 @@ func TestInstallScriptDiskWarning(t *testing.T) {
 	node := store.Node{Name: "n1", Host: "10.0.0.1"}
 	for _, role := range []string{store.K3sServer, store.K3sAgent} {
 		cmd := osexec.Command(sh, "-n")
-		cmd.Stdin = strings.NewReader(k3sInstallScript(node, role, "token", "10.0.0.2"))
+		cmd.Stdin = strings.NewReader(k3sInstallScript(node, role, "token", "10.0.0.2", false))
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s script: %v\n%s", role, err, out)
 		}
@@ -317,5 +317,40 @@ func TestInstallScriptDiskWarning(t *testing.T) {
 	}
 	if out := run("40960"); out != "" {
 		t.Fatalf("warning at 40 GB: %q", out)
+	}
+}
+
+func TestK3sScriptOnTailnet(t *testing.T) {
+	node := store.Node{Name: "c-1", Host: "100.64.1.2"}
+	server := k3sInstallScript(node, store.K3sServer, "tok", "", true)
+	agent := k3sInstallScript(node, store.K3sAgent, "tok", "100.64.1.9", true)
+	for name, s := range map[string]string{"server": server, "agent": agent} {
+		if !strings.Contains(s, "--node-ip '100.64.1.2' --flannel-iface tailscale0") {
+			t.Errorf("%s does not use the tailnet:\n%s", name, s)
+		}
+	}
+	if !strings.Contains(agent, "https://100.64.1.9:6443") {
+		t.Errorf("agent does not join through the server's tailnet address:\n%s", agent)
+	}
+	if plain := k3sInstallScript(node, store.K3sServer, "tok", "", false); strings.Contains(plain, "tailscale0") {
+		t.Errorf("a cluster off the tailnet got its flags:\n%s", plain)
+	}
+}
+
+func TestOnTailnet(t *testing.T) {
+	for host, want := range map[string]bool{"100.64.0.1": true, "100.127.255.254": true, "100.128.0.1": false, "10.0.0.1": false, "49.12.1.1": false, "node.example": false} {
+		if got := OnTailnet(host); got != want {
+			t.Errorf("OnTailnet(%q) = %v", host, got)
+		}
+	}
+}
+
+func TestTailscaleScriptKeepsKeyOutOfLogs(t *testing.T) {
+	s := tailscaleScript("c-1", "tskey-auth-abc'; rm -rf /")
+	if !strings.Contains(s, `--auth-key='tskey-auth-abc'\''; rm -rf /'`) {
+		t.Errorf("the key is not quoted:\n%s", s)
+	}
+	if strings.Contains(s, "set -x") {
+		t.Error("the script would print the key")
 	}
 }

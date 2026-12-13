@@ -19,9 +19,12 @@ import (
 )
 
 type nodeView struct {
-	ID                 int64           `json:"id"`
-	Name               string          `json:"name"`
-	Host               string          `json:"host"`
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Host string `json:"host"`
+	// PublicHost is the public address of a server that is reached on the
+	// tailnet at Host.
+	PublicHost         string          `json:"public_host,omitempty"`
 	Port               int             `json:"port"`
 	Username           string          `json:"username"`
 	AuthMethod         string          `json:"auth_method"`
@@ -49,7 +52,7 @@ type k3sView struct {
 
 func toNodeView(n store.Node) nodeView {
 	v := nodeView{
-		ID: n.ID, Name: n.Name, Host: n.Host, Port: n.Port, Username: n.Username, AuthMethod: n.AuthMethod,
+		ID: n.ID, Name: n.Name, Host: n.Host, PublicHost: n.PublicHost, Port: n.Port, Username: n.Username, AuthMethod: n.AuthMethod,
 		Status: n.Status, LastError: n.LastError, LastCheckedAt: n.LastCheckedAt,
 		Facts: n.Facts, CreatedAt: n.CreatedAt, ClusterID: n.ClusterID, Cloud: n.Cloud,
 		K3s: k3sView{Role: n.K3sRole, Status: n.K3sStatus, Version: n.K3sVersion},

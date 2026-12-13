@@ -20,6 +20,9 @@
 #                        at https://NAME.TAILNET.ts.net, with no public port.
 #                        HTTPS must be enabled for the tailnet (admin console, DNS).
 #   --tailscale-hostname NAME   the machine's name on the tailnet (default minikloud)
+#   --tailscale-join KEY   only join the tailnet (no address of minikloud's own on it).
+#                        Needed to manage cloud servers that are on the tailnet, since
+#                        minikloud reaches them there; works together with --domain.
 #
 # Other options:
 #   --version vX.Y.Z     release to install (default: the latest)
@@ -43,6 +46,7 @@ VERSION=latest
 BINARY=
 DOMAIN=
 TS_KEY=
+TS_SERVE=0
 TS_HOST=minikloud
 ADMIN_PASSWORD=
 BACKUP_TO=
@@ -78,7 +82,8 @@ while [ $# -gt 0 ]; do
     --binary) BINARY=${2:?}; shift 2 ;;
     --repo) REPO=${2:?}; shift 2 ;;
     --domain) DOMAIN=${2:?}; shift 2 ;;
-    --tailscale) TS_KEY=${2:?}; shift 2 ;;
+    --tailscale) TS_KEY=${2:?}; TS_SERVE=1; shift 2 ;;
+    --tailscale-join) TS_KEY=${2:?}; TS_SERVE=0; shift 2 ;;
     --tailscale-hostname) TS_HOST=${2:?}; shift 2 ;;
     --admin-password) ADMIN_PASSWORD=${2:?}; shift 2 ;;
     --backup-to) BACKUP_TO=${2:?}; shift 2 ;;
@@ -88,7 +93,7 @@ while [ $# -gt 0 ]; do
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
-[ -z "$DOMAIN" ] || [ -z "$TS_KEY" ] || die "choose --domain or --tailscale, not both"
+[ -z "$DOMAIN" ] || [ "$TS_SERVE" = 0 ] || die "choose --domain or --tailscale, not both (--tailscale-join works with --domain)"
 
 [ "$(id -u)" = 0 ] || die "run as root (sudo)"
 
@@ -239,6 +244,7 @@ setup_tailscale() {
   command -v tailscale >/dev/null || curl -fsSL https://tailscale.com/install.sh | sh >/dev/null
   systemctl enable --now tailscaled >/dev/null 2>&1 || true
   tailscale up --auth-key="$TS_KEY" --hostname="$TS_HOST" >/dev/null || die "tailscale up failed; is the auth key valid and unused?"
+  [ "$TS_SERVE" = 1 ] || return 0
   tailscale serve --bg --https=443 http://127.0.0.1:8080 >/dev/null ||
     die "tailscale serve failed; turn on HTTPS certificates for the tailnet in the admin console (DNS page)"
   set_env MINIKLOUD_SECURE_COOKIES true
@@ -389,7 +395,8 @@ cmd_install() {
   systemctl enable minikloud >/dev/null 2>&1
 
   if [ -n "$DOMAIN" ]; then setup_caddy; else teardown_caddy; fi
-  if [ -n "$TS_KEY" ]; then setup_tailscale; else teardown_tailscale_serve; fi
+  if [ -n "$TS_KEY" ]; then setup_tailscale; fi
+  if [ "$TS_SERVE" = 0 ]; then teardown_tailscale_serve; fi
   systemctl restart minikloud
   healthy || { journalctl -u minikloud -n 30 --no-pager >&2; die "minikloud did not start"; }
   setup_firewall

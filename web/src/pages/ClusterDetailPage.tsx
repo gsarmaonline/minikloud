@@ -218,6 +218,11 @@ function NodeRow({
         <Text size="sm" ff="monospace">
           {node.host}
         </Text>
+        {node.public_host && (
+          <Text size="xs" c="dimmed" ff="monospace">
+            public {node.public_host}
+          </Text>
+        )}
       </Table.Td>
       <Table.Td>
         <NodeStatusBadge node={node} />
@@ -385,6 +390,7 @@ export function ClusterDetailPage() {
             {cluster.kind === 'kubeconfig'
               ? 'An existing cluster, connected with a kubeconfig'
               : `${cluster.servers} server · ${cluster.agents} ${cluster.agents === 1 ? 'agent' : 'agents'}`}
+            {cluster.tailscale && ' · on the tailnet'}
           </Text>
         </div>
         <Group>
@@ -505,7 +511,8 @@ export function ClusterDetailPage() {
       <CloudServersModal
         clusterId={cluster.id}
         clusterName={cluster.name}
-        hasServer={cluster.servers > 0}
+        hasServer={cluster.servers > 0 || cluster.node_count > 0}
+        tailscale={cluster.tailscale}
         opened={cloudOpened}
         onClose={cloudModal.close}
         onStarted={(job) => setLog({ jobId: job.id, nodeName: cluster.name })}

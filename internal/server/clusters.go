@@ -19,6 +19,8 @@ type clusterView struct {
 	// Kind is how the cluster is reached: "k3s" (built by minikloud from SSH
 	// nodes) or "kubeconfig" (an existing cluster).
 	Kind string `json:"kind"`
+	// Tailscale: the servers are on the tailnet and reached there.
+	Tailscale bool `json:"tailscale,omitempty"`
 	// Issuer is the cert-manager ClusterIssuer of a kubeconfig cluster.
 	Issuer string `json:"issuer,omitempty"`
 	// Capabilities say what minikloud can do for this kind of cluster.
@@ -58,7 +60,7 @@ func toJobView(j store.Job) jobView {
 }
 
 func toClusterView(c store.Cluster, all []store.Node) clusterView {
-	v := clusterView{ID: c.ID, Name: c.Name, Kind: c.Kind, Issuer: c.Issuer, Capabilities: backend.CapabilitiesOf(c.Kind),
+	v := clusterView{ID: c.ID, Name: c.Name, Kind: c.Kind, Tailscale: c.Tailscale, Issuer: c.Issuer, Capabilities: backend.CapabilitiesOf(c.Kind),
 		ServerNodeID: c.ServerNodeID, HasKubeconfig: c.Kubeconfig != "", CreatedAt: c.CreatedAt}
 	for _, n := range all {
 		if n.ClusterID == nil || *n.ClusterID != c.ID {

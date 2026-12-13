@@ -163,7 +163,7 @@ func (m *Manager) installK3s(ctx context.Context, log io.Writer, nodeID int64, r
 	}
 	defer client.Close()
 
-	script := k3sInstallScript(node, role, cluster.Token, server.Host)
+	script := k3sInstallScript(node, role, cluster.Token, server.Host, cluster.Tailscale)
 	if err := m.runScript(ctx, client, node, script, log); err != nil {
 		return err
 	}
@@ -401,7 +401,11 @@ func sudoHint(err error) error {
 	return err
 }
 
-func k3sInstallScript(node store.Node, role, token, serverHost string) string {
+func k3sInstallScript(node store.Node, role, token, serverHost string, tailscale bool) string {
+	extra := ""
+	if tailscale {
+		extra = tailnetFlags(node)
+	}
 	var b strings.Builder
 	b.WriteString(k3sPreflight)
 	if role == store.K3sServer {
@@ -410,8 +414,8 @@ log "Configuring firewall (if ufw is active)"
 open_ports 6443/tcp 10250/tcp 8472/udp 2379:2380/tcp
 log "Installing k3s server"
 `)
-		fmt.Fprintf(&b, "curl -sfL https://get.k3s.io | K3S_TOKEN=%s INSTALL_K3S_CHANNEL=stable sh -s - server --cluster-init --node-name %s --tls-san %s --write-kubeconfig-mode 0600\n",
-			shellQuote(token), shellQuote(node.Name), shellQuote(node.Host))
+		fmt.Fprintf(&b, "curl -sfL https://get.k3s.io | K3S_TOKEN=%s INSTALL_K3S_CHANNEL=stable sh -s - server --cluster-init --node-name %s --tls-san %s --write-kubeconfig-mode 0600%s\n",
+			shellQuote(token), shellQuote(node.Name), shellQuote(node.Host), extra)
 		fmt.Fprintf(&b, `
 log "Waiting for the node to become Ready"
 i=0
@@ -431,8 +435,8 @@ open_ports 10250/tcp 8472/udp
 		fmt.Fprintf(&b, "curl -sk --max-time 10 -o /dev/null %s || { echo %s >&2; exit 1; }\n",
 			shellQuote(url+"/ping"), shellQuote("error: cannot reach the k3s server at "+url+" from this node"))
 		b.WriteString("log \"Installing k3s agent\"\n")
-		fmt.Fprintf(&b, "curl -sfL https://get.k3s.io | K3S_URL=%s K3S_TOKEN=%s INSTALL_K3S_CHANNEL=stable sh -s - agent --node-name %s\n",
-			shellQuote(url), shellQuote(token), shellQuote(node.Name))
+		fmt.Fprintf(&b, "curl -sfL https://get.k3s.io | K3S_URL=%s K3S_TOKEN=%s INSTALL_K3S_CHANNEL=stable sh -s - agent --node-name %s%s\n",
+			shellQuote(url), shellQuote(token), shellQuote(node.Name), extra)
 	}
 	return b.String()
 }
