@@ -60,7 +60,7 @@ function Picker({ kind, what, providers, onClose }: Omit<Props, 'opened'>) {
   if (usable.length === 0)
     return (
       <Text size="sm">
-        There is no cloud account to import {what} from. Add an AWS account in{' '}
+        There is no cloud account to import {what} from. Add {providers.includes('hetzner') ? 'an AWS or Hetzner account' : 'an AWS account'} in{' '}
         <Link to="/settings/cloud-accounts">Settings → Cloud accounts</Link>. A read-only one is enough.
       </Text>
     )
@@ -98,7 +98,7 @@ function Picker({ kind, what, providers, onClose }: Omit<Props, 'opened'>) {
       {found.error && <Alert color="red">{found.error.message}</Alert>}
       {found.data && (
         <>
-          {found.data.tags_error && <Alert color="yellow">{found.data.tags_error}</Alert>}
+          {found.data.warning && <Alert color="yellow">{found.data.warning}</Alert>}
           <Group grow align="flex-start">
             <MultiSelect label="Region" placeholder={regions.length ? '' : 'All regions'} data={regionOptions} value={regions} onChange={setRegions} clearable searchable />
             <MultiSelect label="Tags" placeholder={tags.length ? '' : tagOptions.length ? 'Any tags' : 'No tags'} data={tagOptions} value={tags} onChange={setTags} clearable searchable disabled={tagOptions.length === 0} />
@@ -135,6 +135,11 @@ function Picker({ kind, what, providers, onClose }: Omit<Props, 'opened'>) {
                       </Table.Td>
                       <Table.Td>
                         <Text size="sm">{i.name}</Text>
+                        {i.details && Object.keys(i.details).length > 0 && (
+                          <Text size="xs" c="dimmed">
+                            {['engine', 'type', 'size', 'state', 'description'].map((f) => i.details?.[f]).filter(Boolean).join(' · ')}
+                          </Text>
+                        )}
                         {i.imported && (
                           <Text size="xs" c="dimmed">
                             already imported

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,7 +17,16 @@ import (
 // destroys a server or a resource can reach it.
 
 // Kinds of thing that can be imported.
-const KindBucket = "bucket"
+const (
+	KindBucket   = "bucket"
+	KindDatabase = "database"
+	KindCache    = "cache"
+	KindServer   = "server"
+	KindSecret   = "secret"
+)
+
+// ImportKinds lists them.
+var ImportKinds = []string{KindBucket, KindDatabase, KindCache, KindServer, KindSecret}
 
 // Found is a thing seen in a cloud account.
 type Found struct {
@@ -24,6 +34,8 @@ type Found struct {
 	Name   string            `json:"name"`
 	Region string            `json:"region"`
 	Tags   map[string]string `json:"tags"`
+	// Details are what is known of it from listing alone.
+	Details map[string]string `json:"details"`
 }
 
 // Discovery is what a look at an account found.
@@ -32,6 +44,11 @@ type Discovery struct {
 	// TagsError says why the items have no tags, when they could not be read.
 	// The rest of the discovery is still good.
 	TagsError string
+	// Scanned are the regions that were looked in, for things that are listed
+	// region by region. Nil when one look covers the account.
+	Scanned map[string]bool
+	// RegionsError says which regions could not be looked in.
+	RegionsError string
 }
 
 // source finds and describes one kind of thing at one provider. It must only
@@ -43,8 +60,26 @@ type source interface {
 }
 
 func newSource(provider, kind, token string) (source, error) {
-	if provider == AWS && kind == KindBucket {
-		return newS3Source(token)
+	switch {
+	case provider == Hetzner && kind == KindServer:
+		return newHetznerServers(token), nil
+	case provider == AWS:
+		cfg, err := importConfig(token)
+		if err != nil {
+			return nil, err
+		}
+		switch kind {
+		case KindBucket:
+			return newS3Source(cfg), nil
+		case KindDatabase:
+			return &regional{cfg: cfg, list: listDatabases}, nil
+		case KindCache:
+			return &regional{cfg: cfg, list: listCaches}, nil
+		case KindServer:
+			return &regional{cfg: cfg, list: listInstances}, nil
+		case KindSecret:
+			return &regional{cfg: cfg, list: listSecrets}, nil
+		}
 	}
 	return nil, invalid("minikloud cannot import a %s from %s yet", kind, provider)
 }
@@ -83,15 +118,31 @@ func (p *Provisioner) Discover(ctx context.Context, accountID int64, kind string
 			imported[c.ExternalID] = true
 		}
 	}
+	// A server minikloud made is a node already.
+	own := map[string]bool{}
+	if kind == KindServer {
+		if own, err = p.store.CloudServerIDs(ctx, accountID); err != nil {
+			return nil, "", err
+		}
+	}
 	out := make([]Candidate, 0, len(d.Items))
 	for _, f := range d.Items {
+		if own[f.ID] {
+			continue
+		}
 		if f.Tags == nil {
 			f.Tags = map[string]string{}
 		}
 		out = append(out, Candidate{Found: f, Imported: imported[f.ID]})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
-	return out, d.TagsError, nil
+	var warnings []string
+	for _, w := range []string{d.RegionsError, d.TagsError} {
+		if w != "" {
+			warnings = append(warnings, w)
+		}
+	}
+	return out, strings.Join(warnings, ". "), nil
 }
 
 // MaxImport bounds one request.
@@ -121,7 +172,7 @@ func (p *Provisioner) Import(ctx context.Context, accountID int64, kind string, 
 		if !ok {
 			return 0, invalid("%s is not in the account: refresh the list and pick again", id)
 		}
-		picked = append(picked, store.CloudImport{AccountID: accountID, Kind: kind, ExternalID: f.ID, Name: f.Name, Region: f.Region, Tags: f.Tags})
+		picked = append(picked, store.CloudImport{AccountID: accountID, Kind: kind, ExternalID: f.ID, Name: f.Name, Region: f.Region, Tags: f.Tags, Details: f.Details})
 	}
 	p.describe(ctx, src, picked)
 	for _, c := range picked {
@@ -145,7 +196,7 @@ func (p *Provisioner) describe(ctx context.Context, src source, imports []store.
 		sem <- struct{}{}
 		go func() {
 			defer func() { <-sem; wg.Done() }()
-			d, err := src.details(ctx, Found{ID: c.ExternalID, Name: c.Name, Region: c.Region})
+			d, err := src.details(ctx, Found{ID: c.ExternalID, Name: c.Name, Region: c.Region, Details: c.Details})
 			if err != nil {
 				c.Status, c.Message = store.ImportError, err.Error()
 				return
@@ -190,16 +241,34 @@ func (p *Provisioner) RefreshImports(ctx context.Context, kind string) error {
 		for i := range imports {
 			c := &imports[i]
 			f, ok := found[c.ExternalID]
+			if !ok && d.Scanned != nil && !d.Scanned[c.Region] {
+				// Its region did not answer, which says nothing about the thing.
+				c.Status, c.Message = store.ImportError, "could not check: "+c.Region+" could not be looked at"
+				continue
+			}
 			if !ok {
 				c.Status, c.Message = store.ImportMissing, "it is no longer in the account"
 				continue
 			}
 			c.Status, c.Name, c.Region = "", f.Name, f.Region
+			if f.Details != nil {
+				c.Details = f.Details
+			}
 			if d.TagsError == "" {
 				c.Tags = f.Tags
 			}
 		}
-		p.describe(ctx, src, imports)
+		var seen []store.CloudImport
+		var at []int
+		for i, c := range imports {
+			if c.Status == "" {
+				seen, at = append(seen, c), append(at, i)
+			}
+		}
+		p.describe(ctx, src, seen)
+		for j, i := range at {
+			imports[i] = seen[j]
+		}
 		for _, c := range imports {
 			if err := p.store.UpdateCloudImport(ctx, c); err != nil {
 				return err
@@ -218,8 +287,10 @@ func (p *Provisioner) RunImports(ctx context.Context, every time.Duration, warn 
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := p.RefreshImports(ctx, KindBucket); err != nil {
-				warn(err)
+			for _, kind := range ImportKinds {
+				if err := p.RefreshImports(ctx, kind); err != nil {
+					warn(err)
+				}
 			}
 		}
 	}

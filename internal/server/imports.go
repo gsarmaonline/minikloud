@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"minikloud/internal/cloud"
@@ -26,8 +28,8 @@ type importView struct {
 }
 
 func importKind(w http.ResponseWriter, kind string) bool {
-	if kind != cloud.KindBucket {
-		writeError(w, http.StatusBadRequest, `kind is "bucket"`)
+	if !slices.Contains(cloud.ImportKinds, kind) {
+		writeError(w, http.StatusBadRequest, "kind is one of: "+strings.Join(cloud.ImportKinds, ", "))
 		return false
 	}
 	return true
@@ -68,11 +70,11 @@ func (s *Server) discoverImports(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 	defer cancel()
-	items, tagsError, err := s.cloud.Discover(ctx, id, kind)
+	items, warning, err := s.cloud.Discover(ctx, id, kind)
 	if s.nodeErr(w, "discover", err) {
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "tags_error": tagsError})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "warning": warning})
 }
 
 func (s *Server) createImports(w http.ResponseWriter, r *http.Request) {

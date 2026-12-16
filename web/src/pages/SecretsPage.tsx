@@ -1,3 +1,4 @@
+import { ImportedSection } from '../components/imports/ImportedSection'
 import {
   ActionIcon,
   Alert,
@@ -307,6 +308,8 @@ export function SecretsPage() {
   DB_PASSWORD: secret://prod/db-password
   API_KEY: secret://prod/stripe#key   # a field other than "value"`}</Code>
       </Card>
+      <ImportedSection kind="secret" />
+
       <AddSecret opened={opened} onClose={modal.close} />
     </Stack>
   )

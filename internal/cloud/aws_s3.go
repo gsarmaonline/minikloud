@@ -3,56 +3,18 @@ package cloud
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	awsmiddleware "github.com/aws/aws-sdk-go-v2/aws/middleware"
-	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go"
-	"github.com/aws/smithy-go/middleware"
 )
 
 // s3Source imports S3 buckets.
-type s3Source struct {
-	cfg      aws.Config
-	endpoint string
-}
+type s3Source struct{ cfg aws.Config }
 
-// onlyReads stops any AWS call that is not a read before it is sent. Importing
-// has no business writing, whatever the key allows and whether or not the
-// account is marked read-only.
-func onlyReads(stack *middleware.Stack) error {
-	return stack.Initialize.Add(middleware.InitializeMiddlewareFunc("minikloudOnlyReads",
-		func(ctx context.Context, in middleware.InitializeInput, next middleware.InitializeHandler) (middleware.InitializeOutput, middleware.Metadata, error) {
-			op := awsmiddleware.GetOperationName(ctx)
-			for _, verb := range []string{"List", "Get", "Head", "Describe"} {
-				if strings.HasPrefix(op, verb) {
-					return next.HandleInitialize(ctx, in)
-				}
-			}
-			return middleware.InitializeOutput{}, middleware.Metadata{}, fmt.Errorf("refusing to call %s while importing: importing only reads", op)
-		}), middleware.After)
-}
-
-func newS3Source(token string) (*s3Source, error) {
-	id, secret, ok := strings.Cut(token, ":")
-	if !ok || id == "" || secret == "" {
-		return nil, errors.New(`the AWS token is "ACCESS_KEY_ID:SECRET_ACCESS_KEY" of an IAM user`)
-	}
-	return &s3Source{
-		endpoint: os.Getenv("MINIKLOUD_AWS_ENDPOINT"),
-		cfg: aws.Config{
-			Credentials:      credentials.NewStaticCredentialsProvider(id, secret, ""),
-			RetryMaxAttempts: 3,
-			APIOptions:       []func(*middleware.Stack) error{onlyReads},
-		},
-	}, nil
-}
+func newS3Source(cfg aws.Config) *s3Source { return &s3Source{cfg: cfg} }
 
 func (s *s3Source) s3(region string) *s3.Client {
 	if region == "" {
@@ -60,10 +22,7 @@ func (s *s3Source) s3(region string) *s3.Client {
 	}
 	return s3.NewFromConfig(s.cfg, func(o *s3.Options) {
 		o.Region = region
-		if s.endpoint != "" {
-			o.BaseEndpoint = aws.String(s.endpoint)
-			o.UsePathStyle = true
-		}
+		o.UsePathStyle = s.cfg.BaseEndpoint != nil
 	})
 }
 

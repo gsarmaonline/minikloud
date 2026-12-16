@@ -97,3 +97,21 @@ func (s *Store) ForgetCloudImport(ctx context.Context, id int64) error {
 	}
 	return affected(res, err)
 }
+
+// CloudServerIDs are the provider's ids of the servers minikloud made in an account.
+func (s *Store) CloudServerIDs(ctx context.Context, accountID int64) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT provider_id FROM cloud_servers WHERE account_id = ?`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}

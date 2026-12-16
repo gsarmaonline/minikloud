@@ -309,7 +309,7 @@ export type ApiToken = {
   token?: string
 }
 
-export type ImportKind = 'bucket'
+export type ImportKind = 'bucket' | 'database' | 'cache' | 'server' | 'secret'
 
 /** Something that exists in a cloud account and was imported to be shown. */
 export type CloudImport = {
@@ -332,6 +332,7 @@ export type ImportCandidate = {
   name: string
   region: string
   tags: Record<string, string>
+  details: Record<string, string> | null
   imported: boolean
 }
 
@@ -725,7 +726,7 @@ export const api = {
   cloudAccounts: () => request<CloudAccount[]>('GET', '/api/cloud/accounts'),
   imports: (kind: ImportKind) => request<CloudImport[]>('GET', `/api/imports?kind=${kind}`),
   discoverImports: (accountId: number, kind: ImportKind) =>
-    request<{ items: ImportCandidate[]; tags_error: string }>('GET', `/api/cloud/accounts/${accountId}/discover?kind=${kind}`),
+    request<{ items: ImportCandidate[]; warning: string }>('GET', `/api/cloud/accounts/${accountId}/discover?kind=${kind}`),
   createImports: (accountId: number, kind: ImportKind, ids: string[]) =>
     request<{ imported: number }>('POST', '/api/imports', { account_id: accountId, kind, ids }),
   refreshImports: (kind: ImportKind) => request<CloudImport[]>('POST', `/api/imports/refresh?kind=${kind}`, {}),

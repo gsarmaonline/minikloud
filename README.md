@@ -414,11 +414,21 @@ join as agents. The login user is the image's own: `root` at Hetzner, `ubuntu` a
   Terraform apply that has started is not interrupted). An app with a resource in the account cannot
   be deployed, or deleted together with its resources, until read-only is off. It covers the provider's
   API only: SSH to servers that already exist, and apps using a database's credentials, are unaffected.
-- **Importing.** S3 buckets that already exist in an AWS account can be shown in minikloud: Storage →
-  Import from cloud, then filter by region, tag or name and tick the ones you want. Importing only reads
-  (`s3:ListAllMyBuckets`, and for tags and public access `s3:GetBucketTagging`,
-  `s3:GetBucketPublicAccessBlock`, `s3:GetBucketPolicyStatus`), so a read-only account is enough. Imported
-  buckets are checked again every hour. Removing one from minikloud does not touch the bucket.
+- **Importing.** Things that already exist in a cloud account can be shown in minikloud, with **Import from
+  cloud** on the page they belong to: you filter by region, tag or name and tick the ones you want. Importing
+  only reads, so a read-only account is enough, and removing an import does not touch the thing itself.
+  Imports are checked again every hour.
+
+  | What | Page | From | Permissions |
+  |---|---|---|---|
+  | Buckets | Storage | S3 | `s3:ListAllMyBuckets`, `s3:GetBucketLocation`, `s3:GetBucketTagging`, `s3:GetBucketPublicAccessBlock`, `s3:GetBucketPolicyStatus` |
+  | Databases | Storage | RDS | `rds:DescribeDBInstances` |
+  | Caches | Storage | ElastiCache | `elasticache:DescribeCacheClusters`, `elasticache:ListTagsForResource` |
+  | Servers | Nodes | EC2, Hetzner | `ec2:DescribeInstances`; on Hetzner, a read token |
+  | Secrets (names only, never values) | Secrets | Secrets Manager | `secretsmanager:ListSecrets` |
+
+  With `ec2:DescribeRegions` minikloud looks in every region the account has enabled; without it, in the
+  regions every account has by default.
 - **Firewall.** One per cluster (a Hetzner firewall, an AWS security group), applied to every server
   of the cluster. SSH, 80 and 443 are open to the internet; the k3s ports (6443, 10250, UDP 8472)
   only between the cluster's own servers, so a node you add by hand is not let in. On AWS that is

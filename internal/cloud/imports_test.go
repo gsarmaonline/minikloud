@@ -3,14 +3,26 @@ package cloud
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/aws/aws-sdk-go-v2/service/elasticache"
+	ectypes "github.com/aws/aws-sdk-go-v2/service/elasticache/types"
+	"github.com/aws/aws-sdk-go-v2/service/rds"
+	rdstypes "github.com/aws/aws-sdk-go-v2/service/rds/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
+	smtypes "github.com/aws/aws-sdk-go-v2/service/secretsmanager/types"
 
 	"minikloud/internal/store"
 )
@@ -125,6 +137,39 @@ func TestImportsWorkWithAReadOnlyAccount(t *testing.T) {
 	}
 }
 
+func TestARegionThatDoesNotAnswerIsNotTakenForGone(t *testing.T) {
+	p, _, st, _, acct := newProvisioner(t, &fakeProvider{})
+	ctx := context.Background()
+	both := map[string]bool{"eu-west-1": true, "us-east-1": true}
+	src := &fakeSource{found: Discovery{Scanned: both, Items: []Found{
+		{ID: "eu-west-1/a", Name: "a", Region: "eu-west-1"}, {ID: "us-east-1/b", Name: "b", Region: "us-east-1"},
+	}}}
+	p.sources = func(string, string, string) (source, error) { return src, nil }
+	if _, err := p.Import(ctx, acct.ID, KindDatabase, []string{"eu-west-1/a", "us-east-1/b"}); err != nil {
+		t.Fatal(err)
+	}
+	src.found = Discovery{Scanned: map[string]bool{"eu-west-1": true}, RegionsError: "could not look in us-east-1"}
+	if err := p.RefreshImports(ctx, KindDatabase); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := st.CloudImports(ctx, KindDatabase)
+	if all[0].Status != store.ImportMissing || all[1].Status != store.ImportError {
+		t.Fatalf("a: %s (want missing), b: %s (want error)", all[0].Status, all[1].Status)
+	}
+}
+
+func TestImportingCannotReadASecretValue(t *testing.T) {
+	cfg, err := importConfig("AKIAEXAMPLE:secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.BaseEndpoint = aws.String("http://127.0.0.1:1") // nothing is sent
+	_, err = secretsmanager.NewFromConfig(cfg).GetSecretValue(context.Background(), &secretsmanager.GetSecretValueInput{SecretId: aws.String("prod/db")})
+	if err == nil || !strings.Contains(err.Error(), "refusing to call GetSecretValue") {
+		t.Fatalf("got %v", err)
+	}
+}
+
 // Against moto, like the other AWS tests: MK_E2E_AWS_ENDPOINT=http://127.0.0.1:5599
 func TestS3ImportAgainstMoto(t *testing.T) {
 	endpoint := os.Getenv("MK_E2E_AWS_ENDPOINT")
@@ -163,10 +208,11 @@ func TestS3ImportAgainstMoto(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	src, err := newS3Source("AKIAEXAMPLE:secret")
+	cfg, err := importConfig("AKIAEXAMPLE:secret")
 	if err != nil {
 		t.Fatal(err)
 	}
+	src := newS3Source(cfg)
 	d, err := src.discover(ctx)
 	if err != nil || d.TagsError != "" {
 		t.Fatalf("discover: %v %s", err, d.TagsError)
@@ -188,7 +234,7 @@ func TestS3ImportAgainstMoto(t *testing.T) {
 
 	// The client that imports cannot write, though the key could.
 	name := "mk-test-scratch"
-	if _, err := src.s3("us-east-1").DeleteBucket(ctx, &s3.DeleteBucketInput{Bucket: &name}); err == nil || !strings.Contains(err.Error(), "importing only reads") {
+	if _, err := src.s3("us-east-1").DeleteBucket(ctx, &s3.DeleteBucketInput{Bucket: &name}); err == nil || !strings.Contains(err.Error(), "refusing to call DeleteBucket") {
 		t.Fatalf("a delete through the import client: %v", err)
 	}
 	if _, err := admin("us-east-1").HeadBucket(ctx, &s3.HeadBucketInput{Bucket: &name}); err != nil {
@@ -202,5 +248,108 @@ func TestS3ImportAgainstMoto(t *testing.T) {
 	}
 	if err := a.Check(ctx); err != nil {
 		t.Fatalf("check: %v", err)
+	}
+}
+
+func TestRegionalImportsAgainstMoto(t *testing.T) {
+	endpoint := os.Getenv("MK_E2E_AWS_ENDPOINT")
+	if endpoint == "" {
+		t.Skip("set MK_E2E_AWS_ENDPOINT to a moto server to run this")
+	}
+	t.Setenv("MINIKLOUD_AWS_ENDPOINT", endpoint)
+	ctx := context.Background()
+	const region = "ap-southeast-1"
+	admin := aws.Config{Region: region, BaseEndpoint: aws.String(endpoint), Credentials: credentials.NewStaticCredentialsProvider("AKIAEXAMPLE", "secret", "")}
+	name := "mk-test-" + strconv.FormatInt(time.Now().UnixNano(), 36)
+
+	db := rds.NewFromConfig(admin)
+	if _, err := db.CreateDBInstance(ctx, &rds.CreateDBInstanceInput{DBInstanceIdentifier: &name, DBInstanceClass: aws.String("db.t3.micro"), Engine: aws.String("postgres"),
+		MasterUsername: aws.String("app"), MasterUserPassword: aws.String("not-a-real-password"), AllocatedStorage: aws.Int32(20),
+		Tags: []rdstypes.Tag{{Key: aws.String("env"), Value: aws.String("prod")}}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		db.DeleteDBInstance(context.Background(), &rds.DeleteDBInstanceInput{DBInstanceIdentifier: &name, SkipFinalSnapshot: aws.Bool(true)})
+	})
+	ec := elasticache.NewFromConfig(admin)
+	if _, err := ec.CreateCacheCluster(ctx, &elasticache.CreateCacheClusterInput{CacheClusterId: &name, Engine: aws.String("redis"), CacheNodeType: aws.String("cache.t3.micro"), NumCacheNodes: aws.Int32(1),
+		Tags: []ectypes.Tag{{Key: aws.String("env"), Value: aws.String("prod")}}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ec.DeleteCacheCluster(context.Background(), &elasticache.DeleteCacheClusterInput{CacheClusterId: &name})
+	})
+	sm := secretsmanager.NewFromConfig(admin)
+	if _, err := sm.CreateSecret(ctx, &secretsmanager.CreateSecretInput{Name: &name, SecretString: aws.String("hunter2"),
+		Tags: []smtypes.Tag{{Key: aws.String("env"), Value: aws.String("prod")}}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		sm.DeleteSecret(context.Background(), &secretsmanager.DeleteSecretInput{SecretId: &name, ForceDeleteWithoutRecovery: aws.Bool(true)})
+	})
+	vm := ec2.NewFromConfig(admin)
+	run, err := vm.RunInstances(ctx, &ec2.RunInstancesInput{ImageId: aws.String("ami-12345678"), MinCount: aws.Int32(1), MaxCount: aws.Int32(1), InstanceType: ec2types.InstanceTypeT3Micro,
+		TagSpecifications: []ec2types.TagSpecification{{ResourceType: ec2types.ResourceTypeInstance, Tags: []ec2types.Tag{{Key: aws.String("Name"), Value: &name}, {Key: aws.String("env"), Value: aws.String("prod")}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		vm.TerminateInstances(context.Background(), &ec2.TerminateInstancesInput{InstanceIds: []string{*run.Instances[0].InstanceId}})
+	})
+
+	for _, kind := range []string{KindDatabase, KindCache, KindSecret, KindServer} {
+		src, err := newSource(AWS, kind, "AKIAEXAMPLE:secret")
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := src.discover(ctx)
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		var got *Found
+		for i := range d.Items {
+			if d.Items[i].Name == name {
+				got = &d.Items[i]
+			}
+		}
+		if got == nil || got.Region != region || got.Tags["env"] != "prod" {
+			t.Errorf("%s: %+v (warnings: %s %s)", kind, got, d.RegionsError, d.TagsError)
+			continue
+		}
+		for _, v := range got.Details {
+			if strings.Contains(v, "hunter2") || strings.Contains(v, "not-a-real-password") {
+				t.Errorf("%s: a secret value was read: %v", kind, got.Details)
+			}
+		}
+		t.Logf("%s: %v", kind, got.Details)
+	}
+}
+
+func TestHetznerServerImportOnlySendsGETs(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/servers" {
+			t.Errorf("unexpected %s %s", r.Method, r.URL)
+		}
+		if r.URL.Query().Get("page") == "1" {
+			w.Write([]byte(`{"servers":[{"id":7,"name":"web-1","status":"running","labels":{"env":"prod"},"server_type":{"name":"cx22"},"location":{"name":"fsn1"},"public_net":{"ipv4":{"ip":"203.0.113.7"}}}],"meta":{"pagination":{"next_page":2}}}`))
+			return
+		}
+		w.Write([]byte(`{"servers":[{"id":8,"name":"web-2","status":"off","datacenter":{"location":{"name":"nbg1"}}}],"meta":{"pagination":{"next_page":null}}}`))
+	}))
+	defer srv.Close()
+	t.Setenv("MINIKLOUD_HETZNER_API", srv.URL)
+	src, err := newSource(Hetzner, KindServer, "token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := src.discover(context.Background())
+	if err != nil || len(d.Items) != 2 {
+		t.Fatalf("%+v %v", d, err)
+	}
+	if a := d.Items[0]; a.ID != "7" || a.Region != "fsn1" || a.Tags["env"] != "prod" || a.Details["public_ip"] != "203.0.113.7" {
+		t.Errorf("web-1: %+v", a)
+	}
+	if b := d.Items[1]; b.Region != "nbg1" || b.Details["state"] != "off" {
+		t.Errorf("web-2: %+v", b)
 	}
 }
