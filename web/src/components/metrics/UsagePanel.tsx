@@ -52,8 +52,8 @@ export function UsagePanel({ subject, charts }: { subject: string; charts: Chart
       {data?.error && (
         <Alert color={data.no_home ? 'blue' : 'orange'} title={data.no_home ? 'Measurements are not kept yet' : 'Could not read the measurements'}>
           {data.error}{' '}
-          <Anchor component={Link} to="/settings">
-            Open Settings
+          <Anchor component={Link} to="/settings/metrics">
+            Open Settings → Metrics
           </Anchor>
         </Alert>
       )}

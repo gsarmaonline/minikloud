@@ -15,30 +15,55 @@ import {
 import { useDisclosure } from '@mantine/hooks'
 import {
   IconApps,
+  IconChartLine,
   IconChevronUp,
+  IconCloud,
   IconDatabase,
+  IconGitBranch,
   IconKey,
   IconLayoutDashboard,
+  IconLock,
   IconLogout,
   IconMoon,
+  IconNetwork,
   IconServer,
-  IconSettings,
   IconSun,
   IconTopologyStar3,
+  type Icon,
 } from '@tabler/icons-react'
 import { Link as RouterLink, matchPath, Outlet, useLocation, useNavigate } from 'react-router'
 
 import { useCurrentUser, useLogout } from '../auth'
 import { Logo } from './Logo'
 
-const navItems = [
-  { to: '/', label: 'Overview', icon: IconLayoutDashboard, end: true },
-  { to: '/nodes', label: 'Nodes', icon: IconServer },
-  { to: '/clusters', label: 'Clusters', icon: IconTopologyStar3 },
-  { to: '/apps', label: 'Apps', icon: IconApps },
-  { to: '/storage', label: 'Storage', icon: IconDatabase },
-  { to: '/secrets', label: 'Secrets', icon: IconKey },
-  { to: '/settings', label: 'Settings', icon: IconSettings },
+type NavItem = { to: string; label: string; icon: Icon; end?: boolean }
+
+const navGroups: { label?: string; items: NavItem[] }[] = [
+  {
+    items: [
+      { to: '/', label: 'Overview', icon: IconLayoutDashboard, end: true },
+      { to: '/apps', label: 'Apps', icon: IconApps },
+      { to: '/storage', label: 'Storage', icon: IconDatabase },
+      { to: '/secrets', label: 'Secrets', icon: IconKey },
+    ],
+  },
+  {
+    label: 'Infrastructure',
+    items: [
+      { to: '/clusters', label: 'Clusters', icon: IconTopologyStar3 },
+      { to: '/nodes', label: 'Nodes', icon: IconServer },
+    ],
+  },
+  {
+    label: 'Settings',
+    items: [
+      { to: '/settings/cloud-accounts', label: 'Cloud accounts', icon: IconCloud },
+      { to: '/settings/tailscale', label: 'Tailscale', icon: IconNetwork },
+      { to: '/settings/api-tokens', label: 'API tokens', icon: IconLock },
+      { to: '/settings/metrics', label: 'Metrics', icon: IconChartLine },
+      { to: '/settings/git-sync', label: 'Git sync', icon: IconGitBranch },
+    ],
+  },
 ]
 
 function ColorSchemeToggle() {
@@ -110,18 +135,27 @@ export function DashboardLayout() {
 
       <AppShell.Navbar p="sm">
         <AppShell.Section grow component={ScrollArea}>
-          {navItems.map(({ to, label, icon: Icon, end }) => (
-            <NavLink
-              key={to}
-              component={RouterLink}
-              to={to}
-              label={label}
-              active={matchPath({ path: to, end: end ?? false }, pathname) !== null}
-              leftSection={<Icon size={18} stroke={1.6} />}
-              variant="light"
-              onClick={close}
-              style={{ borderRadius: 'var(--mantine-radius-md)' }}
-            />
+          {navGroups.map((group, i) => (
+            <div key={group.label ?? i}>
+              {group.label && (
+                <Text size="xs" fw={600} c="dimmed" tt="uppercase" px="sm" mt="lg" mb={4} style={{ letterSpacing: '0.05em' }}>
+                  {group.label}
+                </Text>
+              )}
+              {group.items.map(({ to, label, icon: ItemIcon, end }) => (
+                <NavLink
+                  key={to}
+                  component={RouterLink}
+                  to={to}
+                  label={label}
+                  active={matchPath({ path: to, end: end ?? false }, pathname) !== null}
+                  leftSection={<ItemIcon size={18} stroke={1.6} />}
+                  variant="light"
+                  onClick={close}
+                  style={{ borderRadius: 'var(--mantine-radius-md)' }}
+                />
+              ))}
+            </div>
           ))}
         </AppShell.Section>
         <AppShell.Section>

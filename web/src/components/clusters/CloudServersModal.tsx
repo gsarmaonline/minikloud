@@ -154,8 +154,8 @@ export function CloudServersModal({
                 minikloud reaches the servers over the tailnet, they reach each other there, and SSH is closed to the
                 internet; only 80 and 443 stay open for your apps. The server minikloud runs on must be on the same
                 tailnet (<code>install.sh install --tailscale-join KEY</code>), and an auth key must be saved in{' '}
-                <Text component={Link} to="/settings" inherit c="blue">
-                  Settings
+                <Text component={Link} to="/settings/tailscale" inherit c="blue">
+                  Settings → Tailscale
                 </Text>
                 . This is chosen with a cluster&apos;s first servers.
               </Text>
