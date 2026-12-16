@@ -132,10 +132,25 @@ unset_env() { [ ! -f "$ENV_FILE" ] || { grep -v "^$1=" "$ENV_FILE" >"$ENV_FILE.t
 
 random() { head -c 32 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c "${1:-24}"; }
 
+# local_addr is where minikloud answers on this server: MINIKLOUD_ADDR from the
+# settings file if it is set there, else the unit's default. An address that
+# means every interface is reached over loopback.
+local_addr() {
+  local a host port
+  a=$(get_env MINIKLOUD_ADDR || true)
+  a=${a:-127.0.0.1:8080}
+  host=${a%:*} port=${a##*:}
+  case $host in
+    ''|0.0.0.0|'[::]') host=127.0.0.1 ;;
+  esac
+  echo "$host:$port"
+}
+local_port() { local a; a=$(local_addr); echo "${a##*:}"; }
+
 healthy() {
   local i code
   for i in $(seq 1 30); do
-    code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/auth/me || true)
+    code=$(curl -s -o /dev/null -w '%{http_code}' "http://$(local_addr)/api/auth/me" || true)
     [ "$code" != 000 ] && [ -n "$code" ] && return 0
     sleep 1
   done
@@ -251,7 +266,7 @@ setup_caddy() {
   cat >/etc/caddy/Caddyfile <<EOF
 $CADDY_MARK
 $DOMAIN {
-	reverse_proxy 127.0.0.1:8080 {
+	reverse_proxy $(local_addr) {
 		# Log and event streams must not be buffered.
 		flush_interval -1
 	}
@@ -268,7 +283,7 @@ setup_tailscale() {
   systemctl enable --now tailscaled >/dev/null 2>&1 || true
   tailscale up --auth-key="$TS_KEY" --hostname="$TS_HOST" >/dev/null || die "tailscale up failed; is the auth key valid and unused?"
   [ "$TS_SERVE" = 1 ] || return 0
-  tailscale serve --bg --https=443 http://127.0.0.1:8080 >/dev/null ||
+  tailscale serve --bg --https=443 "http://$(local_addr)" >/dev/null ||
     die "tailscale serve failed; turn on HTTPS certificates for the tailnet in the admin console (DNS page)"
   set_env MINIKLOUD_SECURE_COOKIES true
 }
@@ -283,7 +298,7 @@ teardown_caddy() {
 }
 
 teardown_tailscale_serve() {
-  if command -v tailscale >/dev/null && tailscale serve status 2>/dev/null | grep -q 8080; then
+  if command -v tailscale >/dev/null && tailscale serve status 2>/dev/null | grep -qw "$(local_port)"; then
     say "turning off the Tailscale address (no --tailscale); this server stays on the tailnet, 'tailscale down' leaves it"
     tailscale serve reset >/dev/null 2>&1 || true
   fi
@@ -386,10 +401,10 @@ address() {
   local ts
   if [ -n "$DOMAIN" ] || { [ -f /etc/caddy/Caddyfile ] && grep -q "$CADDY_MARK" /etc/caddy/Caddyfile; }; then
     echo "https://${DOMAIN:-$(sed -n 's/ {$//p' /etc/caddy/Caddyfile | head -1)}"
-  elif command -v tailscale >/dev/null && ts=$(ts_name) && [ -n "$ts" ] && tailscale serve status 2>/dev/null | grep -q 8080; then
+  elif command -v tailscale >/dev/null && ts=$(ts_name) && [ -n "$ts" ] && tailscale serve status 2>/dev/null | grep -qw "$(local_port)"; then
     echo "https://$ts"
   else
-    echo "http://127.0.0.1:8080  (reach it with: ssh -N -L 8080:localhost:8080 root@$(hostname -f 2>/dev/null || hostname))"
+    echo "http://$(local_addr)  (reach it with: ssh -N -L 8080:$(local_addr) root@$(hostname -f 2>/dev/null || hostname))"
   fi
 }
 

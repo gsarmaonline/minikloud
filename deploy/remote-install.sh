@@ -46,11 +46,21 @@ installer=$here/install.sh
 
 ssh_base=(ssh ${ssh_opts[@]+"${ssh_opts[@]}"} -o ServerAliveInterval=30 "$host")
 
-# The command is install unless the first word is one of install.sh's commands.
+# The command is install unless one of install.sh's commands comes first.
+# --build and --binary may be written before it: "--build upgrade".
+front=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    --build) front+=(--build); shift ;;
+    --binary) front+=(--binary "${2:?}"); shift 2 ;;
+    *) break ;;
+  esac
+done
 case ${1:-} in
-  install|upgrade|backup|restore|status|uninstall) ;;
-  *) set -- install "$@" ;;
+  install|upgrade|backup|restore|status|uninstall) command=$1; shift ;;
+  *) command=install ;;
 esac
+set -- "$command" ${front[@]+"${front[@]}"} "$@"
 
 # --build compiles this checkout for the server's CPU, with the web app inside.
 build=
