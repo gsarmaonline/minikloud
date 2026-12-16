@@ -6,8 +6,10 @@ import { Link } from 'react-router'
 
 import { useCloudAccounts, useCloudOptions, useCreateCloudAccount, useProvision, useTailscale } from '../../clusters'
 
-export function AddAccount({ onDone }: { onDone: (id: number) => void }) {
+/** offerReadOnly is off where the account is being added in order to create servers with it. */
+export function AddAccount({ onDone, offerReadOnly = false }: { onDone: (id: number) => void; offerReadOnly?: boolean }) {
   const create = useCreateCloudAccount()
+  const [readOnly, setReadOnly] = useState(false)
   const [provider, setProvider] = useState<string>('hetzner')
   const [name, setName] = useState('hetzner')
   const [token, setToken] = useState('')
@@ -51,6 +53,14 @@ export function AddAccount({ onDone }: { onDone: (id: number) => void }) {
       ) : (
         <PasswordInput label="API token" value={token} onChange={(e) => setToken(e.currentTarget.value)} />
       )}
+      {offerReadOnly && (
+        <Switch
+          label="Read-only"
+          description="minikloud will not create, change or delete anything in this account, even if the credentials allow it. You can change this later."
+          checked={readOnly}
+          onChange={(e) => setReadOnly(e.currentTarget.checked)}
+        />
+      )}
       <Text size="xs" c="dimmed">
         The credentials are tried against the provider, then stored sealed. They are never shown again.
       </Text>
@@ -58,7 +68,7 @@ export function AddAccount({ onDone }: { onDone: (id: number) => void }) {
         <Button
           loading={create.isPending}
           disabled={!ready}
-          onClick={() => create.mutate({ name: name.trim(), provider, token: credential }, { onSuccess: (a) => onDone(a.id) })}
+          onClick={() => create.mutate({ name: name.trim(), provider, token: credential, read_only: readOnly }, { onSuccess: (a) => onDone(a.id) })}
         >
           Save account
         </Button>
@@ -87,7 +97,8 @@ export function CloudServersModal({
 }) {
   const accounts = useCloudAccounts()
   const [picked, setPicked] = useState<string | null>(null)
-  const accountId = picked ?? (accounts.data?.length === 1 ? String(accounts.data[0].id) : null)
+  const writable = (accounts.data ?? []).filter((a) => !a.read_only)
+  const accountId = picked ?? (writable.length === 1 ? String(writable[0].id) : null)
   const options = useCloudOptions(accountId === null ? null : Number(accountId))
   const provision = useProvision(clusterId)
   const [location, setLocation] = useState<string | null>(null)
@@ -111,7 +122,11 @@ export function CloudServersModal({
         <Stack>
           <Select
             label="Account"
-            data={(accounts.data ?? []).map((a) => ({ value: String(a.id), label: `${a.name} (${a.provider})` }))}
+            data={(accounts.data ?? []).map((a) => ({
+              value: String(a.id),
+              label: `${a.name} (${a.provider})${a.read_only ? ', read-only' : ''}`,
+              disabled: a.read_only,
+            }))}
             value={accountId}
             onChange={(v) => {
               setPicked(v)

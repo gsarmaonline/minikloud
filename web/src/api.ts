@@ -309,7 +309,14 @@ export type ApiToken = {
   token?: string
 }
 
-export type CloudAccount = { id: number; name: string; provider: string; created_at: string }
+export type CloudAccount = {
+  id: number
+  name: string
+  provider: string
+  /** minikloud creates, changes and deletes nothing at the provider with a read-only account. */
+  read_only: boolean
+  created_at: string
+}
 export type CloudOptions = {
   locations: { name: string; description: string }[]
   sizes: { name: string; description: string; cpus: number; memory_gb: number; disk_gb: number; arch: string; monthly_eur?: string }[]
@@ -690,8 +697,11 @@ export const api = {
   putSecret: (name: string, value: string) => request<void>('PUT', `/api/secrets/${name}`, { value }),
   deleteSecret: (name: string) => request<void>('DELETE', `/api/secrets/${name}`),
   cloudAccounts: () => request<CloudAccount[]>('GET', '/api/cloud/accounts'),
-  createCloudAccount: (input: { name: string; provider: string; token: string }) =>
+  createCloudAccount: (input: { name: string; provider: string; token: string; read_only: boolean }) =>
     request<CloudAccount>('POST', '/api/cloud/accounts', input),
+  /** confirm is the account's name, which the server asks for to turn read-only off. */
+  setCloudAccountReadOnly: (id: number, readOnly: boolean, confirm?: string) =>
+    request<CloudAccount>('PATCH', `/api/cloud/accounts/${id}${ask(confirm)}`, { read_only: readOnly }),
   deleteCloudAccount: (id: number) => request<void>('DELETE', `/api/cloud/accounts/${id}`),
   cloudOptions: (id: number) => request<CloudOptions>('GET', `/api/cloud/accounts/${id}/options`),
   apiTokens: () => request<ApiToken[]>('GET', '/api/tokens'),

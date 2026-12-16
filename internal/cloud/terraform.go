@@ -114,11 +114,13 @@ type tfDriver struct {
 	tf   *Terraform
 	kind string
 	env  []string
+	may  guard
 }
 
 // Driver returns the driver that manages servers of a provider with Terraform.
-func (t *Terraform) Driver(kind, token string) Driver {
-	return &tfDriver{tf: t, kind: kind, env: credentialEnv(kind, token)}
+// may is asked before any command that changes something at the provider.
+func (t *Terraform) Driver(kind, token string, may guard) Driver {
+	return &tfDriver{tf: t, kind: kind, env: credentialEnv(kind, token), may: may}
 }
 
 func (d *tfDriver) Apply(ctx context.Context, want Desired, log io.Writer) (Result, error) {
@@ -152,7 +154,7 @@ func (d *tfDriver) Apply(ctx context.Context, want Desired, log io.Writer) (Resu
 		}
 	}()
 
-	run := &tfRun{tf: d.tf, dir: d.tf.workDir(name), name: name, lock: lock, env: d.env, log: log, kind: d.kind, region: regionOf(d.kind, want)}
+	run := &tfRun{tf: d.tf, dir: d.tf.workDir(name), name: name, lock: lock, env: d.env, may: d.may, log: log, kind: d.kind, region: regionOf(d.kind, want)}
 	if err := run.prepare(ctx); err != nil {
 		return Result{}, err
 	}
@@ -277,7 +279,9 @@ type tfRun struct {
 	name string
 	lock string
 	env  []string
-	log  io.Writer
+	// may is asked before a command that changes something at the provider.
+	may guard
+	log io.Writer
 	// kind is the provider, which says what the servers in the state are
 	// called; region is where AWS servers are, for their ids.
 	kind, region string
@@ -317,6 +321,9 @@ func (r *tfRun) push(ctx context.Context) error {
 }
 
 func (r *tfRun) command(ctx context.Context, out io.Writer, args ...string) error {
+	if err := r.allowed(ctx, args); err != nil {
+		return err
+	}
 	cmd := exec.CommandContext(ctx, r.tf.Bin, args...)
 	cmd.Dir = r.dir
 	plugins := filepath.Join(r.tf.Dir, "plugins")
@@ -438,7 +445,7 @@ func (d *tfDriver) Adopt(ctx context.Context, want Desired, log io.Writer) error
 		_, _ = svc.Unlock(bg, name, info)
 	}()
 
-	run := &tfRun{tf: d.tf, dir: d.tf.workDir(name), name: name, lock: lock, env: d.env, log: log}
+	run := &tfRun{tf: d.tf, dir: d.tf.workDir(name), name: name, lock: lock, env: d.env, may: d.may, log: log}
 	if err := run.prepare(ctx); err != nil {
 		return err
 	}

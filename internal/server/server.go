@@ -103,6 +103,7 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("GET /api/tailscale", s.requireAuth(s.tailscaleStatus))
 	api.HandleFunc("PUT /api/tailscale", s.requireAuth(s.setTailscaleKey))
 	api.HandleFunc("DELETE /api/tailscale", s.requireAuth(s.deleteTailscaleKey))
+	api.HandleFunc("PATCH /api/cloud/accounts/{id}", s.requireAuth(s.updateCloudAccount))
 	api.HandleFunc("DELETE /api/cloud/accounts/{id}", s.requireAuth(s.deleteCloudAccount))
 	api.HandleFunc("GET /api/cloud/accounts/{id}/options", s.requireAuth(s.cloudOptions))
 	api.HandleFunc("POST /api/clusters/{id}/provision", s.requireAuth(s.provisionServers))

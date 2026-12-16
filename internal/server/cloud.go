@@ -19,11 +19,12 @@ type cloudAccountView struct {
 	ID        int64     `json:"id"`
 	Name      string    `json:"name"`
 	Provider  string    `json:"provider"`
+	ReadOnly  bool      `json:"read_only"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
 func toCloudAccountView(a store.CloudAccount) cloudAccountView {
-	return cloudAccountView{ID: a.ID, Name: a.Name, Provider: a.Provider, CreatedAt: a.CreatedAt}
+	return cloudAccountView{ID: a.ID, Name: a.Name, Provider: a.Provider, ReadOnly: a.ReadOnly, CreatedAt: a.CreatedAt}
 }
 
 func (s *Server) listCloudAccounts(w http.ResponseWriter, r *http.Request) {
@@ -46,16 +47,47 @@ func (s *Server) createCloudAccount(w http.ResponseWriter, r *http.Request) {
 		Name     string `json:"name"`
 		Provider string `json:"provider"`
 		Token    string `json:"token"`
+		ReadOnly bool   `json:"read_only"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	a, err := s.cloud.AddAccount(r.Context(), strings.TrimSpace(req.Name), strings.TrimSpace(req.Provider), strings.TrimSpace(req.Token))
+	a, err := s.cloud.AddAccountAs(r.Context(), strings.TrimSpace(req.Name), strings.TrimSpace(req.Provider), strings.TrimSpace(req.Token), req.ReadOnly)
 	if s.nodeErr(w, "create cloud account", err) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, toCloudAccountView(a))
+}
+
+// updateCloudAccount turns read-only on or off. Turning it off gives back the
+// power to create and delete things, so it is confirmed with the account's name.
+func (s *Server) updateCloudAccount(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		ReadOnly *bool `json:"read_only"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&req); err != nil || req.ReadOnly == nil {
+		writeError(w, http.StatusBadRequest, "send read_only, true or false")
+		return
+	}
+	a, err := s.store.CloudAccount(r.Context(), id)
+	if s.nodeErr(w, "update cloud account", err) {
+		return
+	}
+	if a.ReadOnly && !*req.ReadOnly && r.URL.Query().Get("confirm") != a.Name {
+		writeError(w, http.StatusConflict, "turning read-only off lets minikloud create and delete things in "+a.Name+": confirm by sending confirm="+a.Name)
+		return
+	}
+	a, err = s.cloud.SetReadOnly(r.Context(), id, *req.ReadOnly)
+	if s.nodeErr(w, "update cloud account", err) {
+		return
+	}
+	s.logger.Info("cloud account read-only changed", "account", a.Name, "read_only", a.ReadOnly)
+	writeJSON(w, http.StatusOK, toCloudAccountView(a))
 }
 
 func (s *Server) deleteCloudAccount(w http.ResponseWriter, r *http.Request) {

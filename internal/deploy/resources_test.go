@@ -205,3 +205,38 @@ func TestCheckingResourcesRecordsDrift(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+type readOnlyResources struct{ *fakeResources }
+
+func (readOnlyResources) Writable(context.Context, string) error {
+	return &store.Precondition{Msg: "the cloud account aws-prod is read-only"}
+}
+
+func TestAReadOnlyAccountStopsADeletionBeforeAnythingIsRemoved(t *testing.T) {
+	ctx := context.Background()
+	runner := &fakeRunner{done: make(chan error, 1)}
+	e, st, clusterID := newTestEngine(t, runner)
+	s, _ := spec.Parse([]byte(sample))
+	app, err := e.Create(ctx, clusterID, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Deployed, so removing it would run a script on the cluster.
+	st.SetAppStatus(ctx, app.ID, store.AppFailed)
+	app, _ = st.App(ctx, app.ID)
+	if err := st.SaveAppResource(ctx, store.AppResource{App: app.Name, Name: "db", Kind: "postgres", Account: "aws-prod", Status: store.ResourceApplied}); err != nil {
+		t.Fatal(err)
+	}
+	e.WithResources(readOnlyResources{&fakeResources{}})
+
+	err = e.RemoveWith(ctx, app, true)
+	if err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("got %v", err)
+	}
+	if len(runner.scripts) != 0 {
+		t.Fatalf("the app was touched on the cluster before the refusal:\n%s", runner.scripts[0])
+	}
+	if _, err := st.App(ctx, app.ID); err != nil {
+		t.Fatalf("the app is gone: %v", err)
+	}
+}

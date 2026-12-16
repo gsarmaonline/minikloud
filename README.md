@@ -191,7 +191,7 @@ protected environment asks you to type the app's name. For CI skip `mk login`: s
 | `mk db ls/show/query`, `backup`, `backup ls/restore/verify` | an app's data (queries are read only unless `--write`) |
 | `mk secret ls/set/rm` | the secret manager |
 | `mk cluster ls/new/rm/kubeconfig/addons/enable/disable/apply` | clusters (`KUBECONFIG=<(mk cluster kubeconfig prod) kubectl get nodes`) |
-| `mk servers add/options`, `cloud ls/add/rm`, `tailscale set-key` | cloud servers and their accounts |
+| `mk servers add/options`, `cloud ls/add/read-only/rm`, `tailscale set-key` | cloud servers and their accounts |
 | `mk node ls/add/check/rm/destroy/assign/install-k3s/uninstall-k3s/ssh`, `ssh-key` | nodes reached over SSH; `node ssh` opens a shell through minikloud, so your machine needs no key |
 | `mk sync [plan/apply/export]`, `job <id> [-f]`, `doctor`, `token ls/new/rm`, `completion` | Git sync, jobs, checks, tokens, shell completion |
 
@@ -406,6 +406,14 @@ join as agents. The login user is the image's own: `root` at Hetzner, `ubuntu` a
   `RevokeSecurityGroupIngress` and `ModifyInstanceAttribute`. A region without a default VPC is
   refused with the command that makes one. A cluster's servers should be in one region.
   `MINIKLOUD_AWS_ENDPOINT` changes the EC2 address (for a test double).
+- **Read-only accounts.** An account can be read-only (the switch in Settings → Cloud accounts, or
+  `mk cloud read-only NAME on`), whatever its credentials allow. minikloud then creates, changes and
+  deletes nothing at the provider with it: no new, replaced or destroyed servers, no firewall changes,
+  no Terraform apply or destroy, and no retries of work asked for earlier. Listing and drift checks
+  still run. It is checked before every call, so it also stops a job that is already running (a
+  Terraform apply that has started is not interrupted). An app with a resource in the account cannot
+  be deployed, or deleted together with its resources, until read-only is off. It covers the provider's
+  API only: SSH to servers that already exist, and apps using a database's credentials, are unaffected.
 - **Firewall.** One per cluster (a Hetzner firewall, an AWS security group), applied to every server
   of the cluster. SSH, 80 and 443 are open to the internet; the k3s ports (6443, 10250, UDP 8472)
   only between the cluster's own servers, so a node you add by hand is not let in. On AWS that is

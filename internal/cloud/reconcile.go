@@ -99,6 +99,11 @@ func (p *Provisioner) ReconcileOnce(ctx context.Context) {
 	for _, d := range all {
 		switch {
 		case d.Status == store.CloudPending && !d.NextAttempt.After(now):
+			// What was asked for waits while the account is read-only. It is
+			// not tried, so it does not use up its attempts.
+			if p.writable(ctx, d.AccountID) != nil {
+				continue
+			}
 			_, _ = p.start(ctx, d)
 		case (d.Status == store.CloudInSync || d.Status == store.CloudDrifted) && now.Sub(d.ObservedAt) >= observeEvery:
 			p.Observe(ctx, d.ClusterID)
@@ -128,6 +133,11 @@ func (p *Provisioner) start(ctx context.Context, d store.CloudDesired) (store.Jo
 // Reconcile makes a cluster's servers what they should be now, also when
 // retries had given up. It starts the job and returns it.
 func (p *Provisioner) Reconcile(ctx context.Context, clusterID int64) (store.Job, error) {
+	if d, err := p.store.CloudDesiredOf(ctx, clusterID); err == nil {
+		if err := p.writable(ctx, d.AccountID); err != nil {
+			return store.Job{}, err
+		}
+	}
 	if err := p.store.ArmCloudDesired(ctx, clusterID); err != nil {
 		return store.Job{}, err
 	}
@@ -235,7 +245,7 @@ func (p *Provisioner) drift(ctx context.Context, d store.CloudDesired) ([]string
 	if err != nil {
 		return nil, err
 	}
-	obs, ok := p.driver(name, account.Provider, token, prov).(Observer)
+	obs, ok := p.driver(name, account, token, prov).(Observer)
 	if !ok {
 		return items, nil
 	}

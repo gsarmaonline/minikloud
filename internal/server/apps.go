@@ -406,6 +406,12 @@ func (s *Server) deleteApp(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "destroy_resources is the name of the app, "+app.Name)
 		return
 	}
+	if destroy != "" {
+		// Before anything is removed, including the app's file in Git.
+		if err := s.deploy.CanDestroyResources(ctx, app.Name); s.appErr(w, "delete app", err) {
+			return
+		}
+	}
 	remove := func(ctx context.Context) error { return s.deploy.RemoveWith(ctx, app, destroy != "") }
 	if app.Environment == "" && s.gitsync.Active(ctx) {
 		// The repository is the source: the file goes first.

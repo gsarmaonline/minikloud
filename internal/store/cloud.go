@@ -14,10 +14,12 @@ const JobCloudProvision = "cloud-provision"
 
 // CloudAccount is an API token for a cloud provider.
 type CloudAccount struct {
-	ID        int64
-	Name      string
-	Provider  string
-	Token     []byte // sealed
+	ID       int64
+	Name     string
+	Provider string
+	Token    []byte // sealed
+	// ReadOnly accounts are never used to create, change or delete anything.
+	ReadOnly  bool
 	CreatedAt time.Time
 }
 
@@ -34,11 +36,11 @@ type CloudServer struct {
 	Size string
 }
 
-func (s *Store) CreateCloudAccount(ctx context.Context, name, provider string, sealedToken []byte) (CloudAccount, error) {
+func (s *Store) CreateCloudAccount(ctx context.Context, name, provider string, sealedToken []byte, readOnly bool) (CloudAccount, error) {
 	now := time.Now()
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO cloud_accounts (name, provider, token, created_at) VALUES (?, ?, ?, ?)`,
-		name, provider, sealedToken, now.Unix())
+		`INSERT INTO cloud_accounts (name, provider, token, read_only, created_at) VALUES (?, ?, ?, ?, ?)`,
+		name, provider, sealedToken, readOnly, now.Unix())
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
 			return CloudAccount{}, ErrConflict
@@ -49,15 +51,15 @@ func (s *Store) CreateCloudAccount(ctx context.Context, name, provider string, s
 	if err != nil {
 		return CloudAccount{}, err
 	}
-	return CloudAccount{ID: id, Name: name, Provider: provider, Token: sealedToken, CreatedAt: now}, nil
+	return CloudAccount{ID: id, Name: name, Provider: provider, Token: sealedToken, ReadOnly: readOnly, CreatedAt: now}, nil
 }
 
 func (s *Store) CloudAccount(ctx context.Context, id int64) (CloudAccount, error) {
 	var a CloudAccount
 	var created int64
 	err := s.db.QueryRowContext(ctx,
-		`SELECT id, name, provider, token, created_at FROM cloud_accounts WHERE id = ?`, id).
-		Scan(&a.ID, &a.Name, &a.Provider, &a.Token, &created)
+		`SELECT id, name, provider, token, read_only, created_at FROM cloud_accounts WHERE id = ?`, id).
+		Scan(&a.ID, &a.Name, &a.Provider, &a.Token, &a.ReadOnly, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return CloudAccount{}, ErrNotFound
 	}
@@ -66,7 +68,7 @@ func (s *Store) CloudAccount(ctx context.Context, id int64) (CloudAccount, error
 }
 
 func (s *Store) ListCloudAccounts(ctx context.Context) ([]CloudAccount, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, provider, token, created_at FROM cloud_accounts ORDER BY name`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, name, provider, token, read_only, created_at FROM cloud_accounts ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -75,13 +77,19 @@ func (s *Store) ListCloudAccounts(ctx context.Context) ([]CloudAccount, error) {
 	for rows.Next() {
 		var a CloudAccount
 		var created int64
-		if err := rows.Scan(&a.ID, &a.Name, &a.Provider, &a.Token, &created); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Provider, &a.Token, &a.ReadOnly, &created); err != nil {
 			return nil, err
 		}
 		a.CreatedAt = time.Unix(created, 0)
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+// SetCloudAccountReadOnly turns read-only on or off for an account.
+func (s *Store) SetCloudAccountReadOnly(ctx context.Context, id int64, on bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE cloud_accounts SET read_only = ? WHERE id = ?`, on, id)
+	return affected(res, err)
 }
 
 // DeleteCloudAccount removes an account no server depends on.

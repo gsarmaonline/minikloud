@@ -20,7 +20,7 @@ func TestCloudNodesAreDestroyedNotForgotten(t *testing.T) {
 	cookie := login(t, h, st)
 	ctx := t.Context()
 
-	acct, err := st.CreateCloudAccount(ctx, "hz", "hetzner", []byte("sealed-token-bytes"))
+	acct, err := st.CreateCloudAccount(ctx, "hz", "hetzner", []byte("sealed-token-bytes"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestTerraformExport(t *testing.T) {
 		t.Fatalf("no servers: %d %s", rec.Code, rec.Body)
 	}
 
-	acct, _ := st.CreateCloudAccount(ctx, "aws", "aws", []byte("sealed"))
+	acct, _ := st.CreateCloudAccount(ctx, "aws", "aws", []byte("sealed"), false)
 	n, _ := st.CreateNode(ctx, store.Node{Name: "prod-1", Host: "203.0.113.1", Port: 22, Username: "root"})
 	st.SetNodeCluster(ctx, n.ID, &c.ID)
 	if err := st.AddCloudServer(ctx, store.CloudServer{NodeID: n.ID, AccountID: acct.ID, ProviderID: "eu-west-1/i-1", Location: "eu-west-1", Size: "t4g.medium"}); err != nil {
@@ -91,7 +91,7 @@ func TestTerraformExport(t *testing.T) {
 	h2, st3 := newTestServer(t, nil)
 	cookie2 := login(t, h2, st3)
 	c2, _ := st3.CreateCluster(ctx, "prod", "tok")
-	acct2, _ := st3.CreateCloudAccount(ctx, "hz", "hetzner", []byte("sealed"))
+	acct2, _ := st3.CreateCloudAccount(ctx, "hz", "hetzner", []byte("sealed"), false)
 	n2, _ := st3.CreateNode(ctx, store.Node{Name: "prod-1", Host: "203.0.113.1", Port: 22, Username: "root"})
 	st3.SetNodeCluster(ctx, n2.ID, &c2.ID)
 	if err := st3.AddCloudServer(ctx, store.CloudServer{NodeID: n2.ID, AccountID: acct2.ID, ProviderID: "101", Location: "fsn1", Size: "cx22", Driver: "terraform"}); err != nil {
@@ -137,7 +137,7 @@ func TestCloudStatusAPI(t *testing.T) {
 		t.Fatalf("without a login: %d", rec.Code)
 	}
 
-	acct, _ := st.CreateCloudAccount(ctx, "hz", "hetzner", []byte("sealed"))
+	acct, _ := st.CreateCloudAccount(ctx, "hz", "hetzner", []byte("sealed"), false)
 	if _, err := st.SetCloudDesired(ctx, store.CloudDesired{ClusterID: c.ID, AccountID: acct.ID, Size: "cx22", Location: "fsn1", Count: 3}, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -177,8 +177,8 @@ func TestResourcesAreCheckedAgainstTheProvider(t *testing.T) {
 	h, st := newTestServer(t, nil)
 	cookie := login(t, h, st)
 	ctx := t.Context()
-	st.CreateCloudAccount(ctx, "hz", "hetzner", []byte("sealed"))
-	st.CreateCloudAccount(ctx, "aws-prod", "aws", []byte("sealed"))
+	st.CreateCloudAccount(ctx, "hz", "hetzner", []byte("sealed"), false)
+	st.CreateCloudAccount(ctx, "aws-prod", "aws", []byte("sealed"), false)
 	rec := do(h, "POST", "/api/clusters", `{"name":"prod"}`, cookie)
 	var c struct{ ID int64 }
 	json.Unmarshal(rec.Body.Bytes(), &c)
@@ -258,5 +258,32 @@ func TestResourcesAreCheckedAgainstTheProvider(t *testing.T) {
 	}
 	if rec := do(h, "GET", "/api/cloud/capabilities", ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("no login: %d", rec.Code)
+	}
+}
+
+func TestCloudAccountReadOnlyToggle(t *testing.T) {
+	h, st := newTestServer(t, nil)
+	cookie := login(t, h, st)
+	acct, err := st.CreateCloudAccount(t.Context(), "aws-prod", "aws", []byte("sealed"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/cloud/accounts/" + itoa(acct.ID)
+	check := func(query, body string, wantCode int, wantReadOnly bool) {
+		t.Helper()
+		if rec := do(h, "PATCH", path+query, body, cookie); rec.Code != wantCode {
+			t.Fatalf("PATCH %s %s: %d %s", query, body, rec.Code, rec.Body)
+		}
+		if a, _ := st.CloudAccount(t.Context(), acct.ID); a.ReadOnly != wantReadOnly {
+			t.Fatalf("after PATCH %s %s: read_only is %v", query, body, a.ReadOnly)
+		}
+	}
+	check("", `{}`, http.StatusBadRequest, false)
+	check("", `{"read_only":true}`, http.StatusOK, true)
+	check("", `{"read_only":false}`, http.StatusConflict, true)
+	check("?confirm=wrong", `{"read_only":false}`, http.StatusConflict, true)
+	check("?confirm=aws-prod", `{"read_only":false}`, http.StatusOK, false)
+	if rec := do(h, "PATCH", path, `{"read_only":true}`); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("without a login: %d", rec.Code)
 	}
 }

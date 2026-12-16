@@ -395,6 +395,11 @@ func (e *Engine) RemoveWith(ctx context.Context, app store.App, destroyResources
 	if app.Status == store.AppDeploying {
 		return &store.Precondition{Msg: "the app is being deployed; wait for that to finish"}
 	}
+	if destroyResources {
+		if err := e.CanDestroyResources(ctx, app.Name); err != nil {
+			return err
+		}
+	}
 	// A draft was never applied, and the cluster may be gone or down.
 	if app.DeployedAt != nil || app.Status == store.AppFailed {
 		var log bytes.Buffer

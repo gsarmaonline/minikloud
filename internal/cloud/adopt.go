@@ -91,6 +91,8 @@ func (p *Provisioner) Adopt(ctx context.Context, clusterID int64) (store.Job, er
 		return store.Job{}, err
 	} else if !adoptableProviders[account.Provider] {
 		return store.Job{}, invalid("minikloud cannot take over servers at %s", account.Provider)
+	} else if err := p.writable(ctx, account.ID); err != nil {
+		return store.Job{}, err
 	}
 	job, err := p.store.StartClusterJob(ctx, clusterID, store.JobCloudProvision)
 	if err != nil {
@@ -102,7 +104,7 @@ func (p *Provisioner) Adopt(ctx context.Context, clusterID int64) (store.Job, er
 		if err != nil {
 			return err
 		}
-		drv, ok := p.tf.Driver(account.Provider, token).(*tfDriver)
+		drv, ok := p.tf.Driver(account.Provider, token, p.guardFor(account.ID)).(*tfDriver)
 		if !ok {
 			return fmt.Errorf("no Terraform driver for %s", account.Provider)
 		}
@@ -178,6 +180,9 @@ func (p *Provisioner) Replace(ctx context.Context, nodeID int64) (store.Job, err
 	}
 	node, err := p.store.Node(ctx, nodeID)
 	if err != nil {
+		return store.Job{}, err
+	}
+	if err := p.writable(ctx, cs.AccountID); err != nil {
 		return store.Job{}, err
 	}
 	if node.ClusterID == nil {

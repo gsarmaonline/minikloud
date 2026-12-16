@@ -125,7 +125,7 @@ func (p *Provisioner) openResource(ctx context.Context, app, name string, r spec
 			fmt.Fprintf(log, "Could not release the lock of state %s: %v\n", state, err)
 		}
 	}
-	run := &tfRun{tf: p.tf, dir: p.tf.workDir(state), name: state, lock: lock, env: credentialEnv(account.Provider, string(token)), log: log, kind: account.Provider}
+	run := &tfRun{tf: p.tf, dir: p.tf.workDir(state), name: state, lock: lock, env: credentialEnv(account.Provider, string(token)), may: p.guardFor(account.ID), log: log, kind: account.Provider}
 	rr := &resourceRun{run: run, module: m, account: account, unlock: unlock}
 	if err := run.prepare(ctx); err != nil {
 		unlock()
@@ -234,6 +234,9 @@ func moduleVars(m resource.Module, app, name string, in map[string]string, hosts
 // module gives. If that would destroy or replace something that holds data it
 // stops, with ErrResourceChange, unless allow is set.
 func (p *Provisioner) ApplyResource(ctx context.Context, app, name string, r spec.Resource, hosts []string, allow bool, log io.Writer) (resource.Applied, error) {
+	if err := p.Writable(ctx, r.Account); err != nil {
+		return resource.Applied{}, err
+	}
 	rr, err := p.openResource(ctx, app, name, r, hosts, false, log)
 	if err != nil {
 		return resource.Applied{}, err
@@ -346,6 +349,9 @@ func (p *Provisioner) CheckResource(ctx context.Context, app, name string, r spe
 // DestroyResource destroys what a record names, and forgets its state. A
 // module that guards against deletion is told not to first.
 func (p *Provisioner) DestroyResource(ctx context.Context, rec store.AppResource, hosts []string, log io.Writer) error {
+	if err := p.Writable(ctx, rec.Account); err != nil {
+		return err
+	}
 	var vars map[string]string
 	_ = json.Unmarshal([]byte(rec.Vars), &vars)
 	rr, err := p.openResource(ctx, rec.App, rec.Name, spec.Resource{Kind: rec.Kind, Account: rec.Account, Module: rec.Module, Vars: vars}, hosts, true, log)
@@ -435,4 +441,9 @@ func (r ResourceRunner) Destroy(ctx context.Context, rec store.AppResource, host
 
 func (r ResourceRunner) Export(ctx context.Context, rec store.AppResource, hosts []string, address string) (map[string]string, error) {
 	return r.p.ExportResource(ctx, rec, hosts, address)
+}
+
+// Writable refuses when the named cloud account is read-only.
+func (r ResourceRunner) Writable(ctx context.Context, account string) error {
+	return r.p.Writable(ctx, account)
 }

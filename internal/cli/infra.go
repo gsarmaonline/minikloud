@@ -261,6 +261,7 @@ type cloudAccount struct {
 	ID       int64  `json:"id"`
 	Name     string `json:"name"`
 	Provider string `json:"provider"`
+	ReadOnly bool   `json:"read_only"`
 }
 
 func (o *options) accounts(c *Client) ([]cloudAccount, error) {
@@ -418,13 +419,18 @@ func cloudCmd(o *options) *cobra.Command {
 			}
 			rows := [][]string{}
 			for _, a := range list {
-				rows = append(rows, []string{a.Name, a.Provider})
+				access := "read-write"
+				if a.ReadOnly {
+					access = "read-only"
+				}
+				rows = append(rows, []string{a.Name, a.Provider, access})
 			}
-			table(cmd.OutOrStdout(), []string{"NAME", "PROVIDER"}, rows)
+			table(cmd.OutOrStdout(), []string{"NAME", "PROVIDER", "ACCESS"}, rows)
 			return nil
 		},
 	}
 	var provider, token string
+	var readOnly bool
 	add := &cobra.Command{
 		Use: "add <name>", Short: "Add a cloud account", Args: cobra.ExactArgs(1),
 		Example: "  mk cloud add hetzner-main --provider hetzner",
@@ -442,7 +448,7 @@ func cloudCmd(o *options) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := c.Do("POST", "/api/cloud/accounts", map[string]string{"name": args[0], "provider": provider, "token": token}, nil); err != nil {
+			if err := c.Do("POST", "/api/cloud/accounts", map[string]any{"name": args[0], "provider": provider, "token": token, "read_only": readOnly}, nil); err != nil {
 				return err
 			}
 			fmt.Fprintln(cmd.OutOrStdout(), "Added.")
@@ -451,6 +457,43 @@ func cloudCmd(o *options) *cobra.Command {
 	}
 	add.Flags().StringVar(&provider, "provider", "", "hetzner or aws")
 	add.Flags().StringVar(&token, "token", "", "the provider's API token (default: ask)")
+	add.Flags().BoolVar(&readOnly, "read-only", false, "never create, change or delete anything with this account")
+	ro := &cobra.Command{
+		Use: "read-only <name> on|off", Short: "Turn read-only on or off for a cloud account", Args: cobra.ExactArgs(2),
+		Long: `With read-only on, minikloud creates, changes and deletes nothing at the
+provider with this account, whatever its credentials allow.`,
+		Example: "  mk cloud read-only aws-prod on",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if args[1] != "on" && args[1] != "off" {
+				return errors.New("say on or off")
+			}
+			c, err := o.client()
+			if err != nil {
+				return err
+			}
+			list, err := o.accounts(c)
+			if err != nil {
+				return err
+			}
+			a, err := pickAccount(list, args[0])
+			if err != nil {
+				return err
+			}
+			path := fmt.Sprintf("/api/cloud/accounts/%d", a.ID)
+			on := args[1] == "on"
+			if !on && a.ReadOnly {
+				if err := confirm(o, "Let minikloud create, change and delete things in "+a.Name+"?"); err != nil {
+					return err
+				}
+				path += "?confirm=" + a.Name
+			}
+			if err := c.Do("PATCH", path, map[string]bool{"read_only": on}, nil); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "Read-only is %s for %s.\n", args[1], a.Name)
+			return nil
+		},
+	}
 	rm := &cobra.Command{
 		Use: "rm <name>", Short: "Remove a cloud account", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -476,7 +519,7 @@ func cloudCmd(o *options) *cobra.Command {
 			return nil
 		},
 	}
-	cloud.AddCommand(ls, add, rm)
+	cloud.AddCommand(ls, add, ro, rm)
 	return cloud
 }
 

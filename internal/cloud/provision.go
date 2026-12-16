@@ -104,11 +104,20 @@ func (p *Provisioner) openWithToken(ctx context.Context, accountID int64) (Provi
 		return nil, a, "", fmt.Errorf("the token of account %s cannot be opened: %w", a.Name, err)
 	}
 	prov, err := p.provider(a.Provider, string(token))
-	return prov, a, string(token), err
+	if err != nil {
+		return nil, a, "", err
+	}
+	return guardedProvider{Provider: prov, may: p.guardFor(a.ID)}, a, string(token), nil
 }
 
 // AddAccount saves a provider token after proving it works.
 func (p *Provisioner) AddAccount(ctx context.Context, name, kind, token string) (store.CloudAccount, error) {
+	return p.AddAccountAs(ctx, name, kind, token, false)
+}
+
+// AddAccountAs saves a provider token after proving it works, read-only from
+// the start when readOnly is set.
+func (p *Provisioner) AddAccountAs(ctx context.Context, name, kind, token string, readOnly bool) (store.CloudAccount, error) {
 	if !accountNameRe.MatchString(name) {
 		return store.CloudAccount{}, invalid("name the account with lowercase letters, digits and hyphens")
 	}
@@ -128,7 +137,7 @@ func (p *Provisioner) AddAccount(ctx context.Context, name, kind, token string) 
 	if err != nil {
 		return store.CloudAccount{}, err
 	}
-	return p.store.CreateCloudAccount(ctx, name, kind, sealed)
+	return p.store.CreateCloudAccount(ctx, name, kind, sealed, readOnly)
 }
 
 // Options lists the locations and sizes of an account's provider.
@@ -163,6 +172,9 @@ func (p *Provisioner) Provision(ctx context.Context, clusterID, accountID int64,
 		return store.Job{}, invalid("choose a size and a location")
 	}
 	if _, _, _, err := p.openWithToken(ctx, accountID); err != nil {
+		return store.Job{}, err
+	}
+	if err := p.writable(ctx, accountID); err != nil {
 		return store.Job{}, err
 	}
 	have, err := p.machinesOf(ctx, c.ID)
@@ -307,9 +319,9 @@ func driverOrNative(d string) string {
 }
 
 // driver returns what applies a cluster's servers at a provider.
-func (p *Provisioner) driver(name, kind, token string, prov Provider) Driver {
+func (p *Provisioner) driver(name string, account store.CloudAccount, token string, prov Provider) Driver {
 	if name == DriverTerraform && p.tf != nil {
-		return p.tf.Driver(kind, token)
+		return p.tf.Driver(account.Provider, token, p.guardFor(account.ID))
 	}
 	return &native{prov: prov, poll: p.poll, runningWait: p.runningWait}
 }
@@ -407,7 +419,7 @@ func (p *Provisioner) converge(ctx context.Context, log io.Writer, c store.Clust
 	if err != nil {
 		return err
 	}
-	drv := p.driver(driverName, account.Provider, token, prov)
+	drv := p.driver(driverName, account, token, prov)
 
 	if missing := d.Count - len(have); missing > 0 {
 		fmt.Fprintf(log, "==> Creating %d %s server(s) in %s at %s\n", missing, d.Size, d.Location, account.Provider)
@@ -582,6 +594,9 @@ func (p *Provisioner) Destroy(ctx context.Context, nodeID int64) error {
 	if err != nil {
 		return err
 	}
+	if err := p.writable(ctx, account.ID); err != nil {
+		return err
+	}
 	if cs.Driver == DriverTerraform && p.tf == nil {
 		return invalid("this server is managed with Terraform, and minikloud has none to run: install terraform or tofu")
 	}
@@ -605,7 +620,7 @@ func (p *Provisioner) Destroy(ctx context.Context, nodeID int64) error {
 			}
 		}
 	}
-	res, applyErr := p.driver(cs.Driver, account.Provider, token, prov).Apply(ctx, d, io.Discard)
+	res, applyErr := p.driver(cs.Driver, account, token, prov).Apply(ctx, d, io.Discard)
 	for _, m := range res.Servers {
 		if m.ID == cs.ProviderID {
 			return applyErr // it is still there: the node stays too

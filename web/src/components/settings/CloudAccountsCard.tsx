@@ -1,8 +1,8 @@
-import { ActionIcon, Alert, Badge, Button, Card, Group, Modal, Table, Text, Title } from '@mantine/core'
+import { ActionIcon, Alert, Badge, Button, Card, Group, Modal, Switch, Table, Text, Title } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import { IconPlus, IconTrash } from '@tabler/icons-react'
 
-import { useCloudAccounts, useDeleteCloudAccount } from '../../clusters'
+import { useCloudAccounts, useDeleteCloudAccount, useSetCloudAccountReadOnly } from '../../clusters'
 import { formatRelative } from '../../format'
 import { AddAccount } from '../clusters/CloudServersModal'
 
@@ -11,6 +11,7 @@ const providers: Record<string, string> = { hetzner: 'Hetzner Cloud', aws: 'AWS'
 export function CloudAccountsCard() {
   const accounts = useCloudAccounts()
   const remove = useDeleteCloudAccount()
+  const setReadOnly = useSetCloudAccountReadOnly()
   const [opened, modal] = useDisclosure(false)
   const list = accounts.data ?? []
 
@@ -21,7 +22,8 @@ export function CloudAccountsCard() {
           <Title order={4}>Cloud accounts</Title>
           <Text size="sm" c="dimmed">
             Credentials minikloud uses to create servers, databases, buckets and DNS records at a provider. They are
-            stored sealed and never shown again.
+            stored sealed and never shown again. With a read-only account minikloud creates, changes and deletes nothing
+            at the provider, whatever the credentials allow.
           </Text>
         </div>
         <Button leftSection={<IconPlus size={16} />} onClick={modal.open}>
@@ -40,6 +42,7 @@ export function CloudAccountsCard() {
             <Table.Tr>
               <Table.Th>Name</Table.Th>
               <Table.Th>Provider</Table.Th>
+              <Table.Th>Read-only</Table.Th>
               <Table.Th>Added</Table.Th>
               <Table.Th />
             </Table.Tr>
@@ -54,6 +57,18 @@ export function CloudAccountsCard() {
                 </Table.Td>
                 <Table.Td>
                   <Badge variant="light">{providers[a.provider] ?? a.provider}</Badge>
+                </Table.Td>
+                <Table.Td>
+                  <Switch
+                    checked={a.read_only}
+                    aria-label={`Read-only for ${a.name}`}
+                    disabled={setReadOnly.isPending && setReadOnly.variables?.id === a.id}
+                    onChange={(e) => {
+                      if (e.currentTarget.checked) return setReadOnly.mutate({ id: a.id, readOnly: true })
+                      if (window.confirm(`Turn off read-only for ${a.name}? minikloud will be able to create, change and delete servers and resources in this account.`))
+                        setReadOnly.mutate({ id: a.id, readOnly: false, confirm: a.name })
+                    }}
+                  />
                 </Table.Td>
                 <Table.Td>
                   <Text size="sm" c="dimmed">
@@ -80,7 +95,7 @@ export function CloudAccountsCard() {
         </Table>
       )}
       <Modal opened={opened} onClose={modal.close} title="Add a cloud account" size="lg">
-        <AddAccount onDone={modal.close} />
+        <AddAccount offerReadOnly onDone={modal.close} />
       </Modal>
     </Card>
   )

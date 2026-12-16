@@ -63,6 +63,15 @@ export function useCreateCloudAccount() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['cloud', 'accounts'] }),
   })
 }
+export function useSetCloudAccountReadOnly() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, readOnly, confirm }: { id: number; readOnly: boolean; confirm?: string }) =>
+      api.setCloudAccountReadOnly(id, readOnly, confirm),
+    onError: notifyError,
+    onSettled: () => qc.invalidateQueries({ queryKey: ['cloud', 'accounts'] }),
+  })
+}
 export function useDeleteCloudAccount() {
   const qc = useQueryClient()
   return useMutation({

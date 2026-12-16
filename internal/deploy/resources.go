@@ -32,6 +32,31 @@ func (e *Engine) WithResources(r ResourceRunner) *Engine {
 
 type allowKey struct{}
 
+// writableCheck is what a ResourceRunner offers to say, before anything is
+// started, that a cloud account may not be written to.
+type writableCheck interface {
+	Writable(ctx context.Context, account string) error
+}
+
+// CanDestroyResources refuses when any resource of the app is in a read-only
+// cloud account. It is asked before anything of the app is removed.
+func (e *Engine) CanDestroyResources(ctx context.Context, app string) error {
+	w, ok := e.resources.(writableCheck)
+	if !ok {
+		return nil
+	}
+	recs, err := e.store.AppResources(ctx, app)
+	if err != nil {
+		return err
+	}
+	for _, rec := range recs {
+		if err := w.Writable(ctx, rec.Account); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // AllowResourceChanges returns a context under which a deploy may destroy or
 // replace a resource that holds data.
 func AllowResourceChanges(ctx context.Context) context.Context {
@@ -101,6 +126,15 @@ func (e *Engine) applyResources(ctx context.Context, app store.App, s spec.Spec,
 		secrets[k] = v
 	}
 	hosts := e.clusterHosts(ctx, app.ClusterID)
+	// All accounts are asked first, so a read-only one does not stop the deploy
+	// with half the resources made.
+	if w, ok := e.resources.(writableCheck); ok {
+		for _, r := range s.Resources {
+			if err := w.Writable(ctx, r.Account); err != nil {
+				return s, err
+			}
+		}
+	}
 	names := make([]string, 0, len(s.Resources))
 	for n := range s.Resources {
 		names = append(names, n)
