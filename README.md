@@ -414,6 +414,11 @@ join as agents. The login user is the image's own: `root` at Hetzner, `ubuntu` a
   Terraform apply that has started is not interrupted). An app with a resource in the account cannot
   be deployed, or deleted together with its resources, until read-only is off. It covers the provider's
   API only: SSH to servers that already exist, and apps using a database's credentials, are unaffected.
+- **Importing.** S3 buckets that already exist in an AWS account can be shown in minikloud: Storage →
+  Import from cloud, then filter by region, tag or name and tick the ones you want. Importing only reads
+  (`s3:ListAllMyBuckets`, and for tags and public access `s3:GetBucketTagging`,
+  `s3:GetBucketPublicAccessBlock`, `s3:GetBucketPolicyStatus`), so a read-only account is enough. Imported
+  buckets are checked again every hour. Removing one from minikloud does not touch the bucket.
 - **Firewall.** One per cluster (a Hetzner firewall, an AWS security group), applied to every server
   of the cluster. SSH, 80 and 443 are open to the internet; the k3s ports (6443, 10250, UDP 8472)
   only between the cluster's own servers, so a node you add by hand is not let in. On AWS that is

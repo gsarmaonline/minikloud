@@ -9,6 +9,7 @@ import { Link } from 'react-router'
 import { useAttachments, useResources } from '../apps'
 import { AppStatusBadge } from '../components/apps/AppStatusBadge'
 import { ResourcesList } from '../components/apps/ResourcesList'
+import { ImportedBuckets } from '../components/imports/ImportedBuckets'
 import { useCapabilities } from '../clusters'
 
 const KIND: Record<ResourceKind, string> = {
@@ -197,6 +198,7 @@ export function StoragePage() {
           </Text>
         )}
       </Card>
+      <ImportedBuckets />
       <Text size="xs" c="dimmed">
         Add one to an app's spec under <code>resources:</code> with a <code>kind</code> and a cloud <code>account</code>.
         A kind a provider does not offer is refused when the spec is saved.

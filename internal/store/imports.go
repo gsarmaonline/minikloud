@@ -1,0 +1,99 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// How an imported object was when it was last looked at.
+const (
+	ImportOK      = "ok"
+	ImportMissing = "missing" // it is no longer in the account
+	ImportError   = "error"   // it could not be looked at
+)
+
+// CloudImport is something in a cloud account that was imported to be shown.
+type CloudImport struct {
+	ID         int64
+	AccountID  int64
+	Account    string // the account's name
+	Kind       string
+	ExternalID string
+	Name       string
+	Region     string
+	Tags       map[string]string
+	Details    map[string]string
+	Status     string
+	Message    string
+	ImportedAt time.Time
+	SyncedAt   time.Time
+}
+
+func jsonMap(m map[string]string) string {
+	if len(m) == 0 {
+		return "{}"
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
+// SaveCloudImport records an import, or what was last seen of one.
+func (s *Store) SaveCloudImport(ctx context.Context, c CloudImport) error {
+	now := time.Now().Unix()
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO cloud_imports (account_id, kind, external_id, name, region, tags, details, status, message, imported_at, synced_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT (account_id, kind, external_id) DO UPDATE SET
+		   name = excluded.name, region = excluded.region, tags = excluded.tags, details = excluded.details,
+		   status = excluded.status, message = excluded.message, synced_at = excluded.synced_at`,
+		c.AccountID, c.Kind, c.ExternalID, c.Name, c.Region, jsonMap(c.Tags), jsonMap(c.Details), c.Status, c.Message, now, now)
+	return err
+}
+
+// UpdateCloudImport records what was seen of an import that exists. One that
+// was forgotten in the meantime stays forgotten.
+func (s *Store) UpdateCloudImport(ctx context.Context, c CloudImport) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE cloud_imports SET name = ?, region = ?, tags = ?, details = ?, status = ?, message = ?, synced_at = ? WHERE id = ?`,
+		c.Name, c.Region, jsonMap(c.Tags), jsonMap(c.Details), c.Status, c.Message, time.Now().Unix(), c.ID)
+	return err
+}
+
+// CloudImports lists the imports of a kind.
+func (s *Store) CloudImports(ctx context.Context, kind string) ([]CloudImport, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT i.id, i.account_id, a.name, i.kind, i.external_id, i.name, i.region, i.tags, i.details, i.status, i.message, i.imported_at, i.synced_at
+		   FROM cloud_imports i JOIN cloud_accounts a ON a.id = i.account_id
+		  WHERE i.kind = ? ORDER BY i.name, a.name`, kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []CloudImport
+	for rows.Next() {
+		var c CloudImport
+		var tags, details string
+		var imported, synced int64
+		if err := rows.Scan(&c.ID, &c.AccountID, &c.Account, &c.Kind, &c.ExternalID, &c.Name, &c.Region, &tags, &details, &c.Status, &c.Message, &imported, &synced); err != nil {
+			return nil, err
+		}
+		if err := errors.Join(json.Unmarshal([]byte(tags), &c.Tags), json.Unmarshal([]byte(details), &c.Details)); err != nil {
+			return nil, err
+		}
+		c.ImportedAt, c.SyncedAt = time.Unix(imported, 0), time.Unix(synced, 0)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// ForgetCloudImport removes an import from minikloud.
+func (s *Store) ForgetCloudImport(ctx context.Context, id int64) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM cloud_imports WHERE id = ?`, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	return affected(res, err)
+}

@@ -62,6 +62,8 @@ type Provisioner struct {
 	box   *secrets.Box
 	// provider opens a provider client; tests replace it.
 	provider func(kind, token string) (Provider, error)
+	// sources opens what imports a kind of thing from a provider; tests replace it.
+	sources func(provider, kind, token string) (source, error)
 	// tf manages servers with Terraform; nil when there is none to run.
 	tf   *Terraform
 	poll time.Duration
@@ -73,7 +75,7 @@ type Provisioner struct {
 
 // NewProvisioner returns a Provisioner.
 func NewProvisioner(st *store.Store, nodes Nodes, box *secrets.Box) *Provisioner {
-	return &Provisioner{store: st, nodes: nodes, box: box, provider: New, poll: defaultPoll, now: time.Now,
+	return &Provisioner{store: st, nodes: nodes, box: box, provider: New, sources: newSource, poll: defaultPoll, now: time.Now,
 		runningWait: runningWait, sshWait: sshWait, installWait: installWait}
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
 )
 
@@ -84,9 +85,19 @@ func wrap(err error) error {
 // the key, and which has passwordless sudo.
 func (a *AWSCloud) SSHUser() string { return "ubuntu" }
 
-// Check implements Provider.
+// Check implements Provider. It asks STS who the key belongs to, which every
+// valid key may ask: what the key is allowed to do differs with what the
+// account is used for, and one that can only read buckets is a good key.
 func (a *AWSCloud) Check(ctx context.Context) error {
-	_, err := a.client("us-east-1").DescribeRegions(ctx, &ec2.DescribeRegionsInput{})
+	opts := sts.Options{
+		Region:           "us-east-1",
+		Credentials:      credentials.NewStaticCredentialsProvider(a.keyID, a.secret, ""),
+		RetryMaxAttempts: 3,
+	}
+	if a.endpoint != "" {
+		opts.BaseEndpoint = aws.String(a.endpoint)
+	}
+	_, err := sts.New(opts).GetCallerIdentity(ctx, &sts.GetCallerIdentityInput{})
 	return wrap(err)
 }
 

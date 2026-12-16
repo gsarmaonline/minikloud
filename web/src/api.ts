@@ -309,6 +309,32 @@ export type ApiToken = {
   token?: string
 }
 
+export type ImportKind = 'bucket'
+
+/** Something that exists in a cloud account and was imported to be shown. */
+export type CloudImport = {
+  id: number
+  account_id: number
+  account: string
+  kind: ImportKind
+  name: string
+  region: string
+  tags: Record<string, string>
+  details: Record<string, string>
+  status: 'ok' | 'missing' | 'error'
+  message?: string
+  imported_at: string
+  synced_at: string
+}
+
+export type ImportCandidate = {
+  id: string
+  name: string
+  region: string
+  tags: Record<string, string>
+  imported: boolean
+}
+
 export type CloudAccount = {
   id: number
   name: string
@@ -697,6 +723,13 @@ export const api = {
   putSecret: (name: string, value: string) => request<void>('PUT', `/api/secrets/${name}`, { value }),
   deleteSecret: (name: string) => request<void>('DELETE', `/api/secrets/${name}`),
   cloudAccounts: () => request<CloudAccount[]>('GET', '/api/cloud/accounts'),
+  imports: (kind: ImportKind) => request<CloudImport[]>('GET', `/api/imports?kind=${kind}`),
+  discoverImports: (accountId: number, kind: ImportKind) =>
+    request<{ items: ImportCandidate[]; tags_error: string }>('GET', `/api/cloud/accounts/${accountId}/discover?kind=${kind}`),
+  createImports: (accountId: number, kind: ImportKind, ids: string[]) =>
+    request<{ imported: number }>('POST', '/api/imports', { account_id: accountId, kind, ids }),
+  refreshImports: (kind: ImportKind) => request<CloudImport[]>('POST', `/api/imports/refresh?kind=${kind}`, {}),
+  forgetImport: (id: number) => request<void>('DELETE', `/api/imports/${id}`),
   createCloudAccount: (input: { name: string; provider: string; token: string; read_only: boolean }) =>
     request<CloudAccount>('POST', '/api/cloud/accounts', input),
   /** confirm is the account's name, which the server asks for to turn read-only off. */

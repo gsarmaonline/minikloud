@@ -287,3 +287,34 @@ func TestCloudAccountReadOnlyToggle(t *testing.T) {
 		t.Fatalf("without a login: %d", rec.Code)
 	}
 }
+
+func TestImportRoutes(t *testing.T) {
+	h, st := newTestServer(t, nil)
+	cookie := login(t, h, st)
+	acct, err := st.CreateCloudAccount(t.Context(), "aws-prod", "aws", []byte("sealed"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveCloudImport(t.Context(), store.CloudImport{AccountID: acct.ID, Kind: "bucket", ExternalID: "uploads", Name: "uploads", Region: "eu-west-1", Status: store.ImportOK}); err != nil {
+		t.Fatal(err)
+	}
+	rec := do(h, "GET", "/api/imports?kind=bucket", "", cookie)
+	var list []importView
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || rec.Code != http.StatusOK || len(list) != 1 || list[0].Account != "aws-prod" {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(h, "GET", "/api/imports?kind=spaceship", "", cookie); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unknown kind: %d", rec.Code)
+	}
+	for _, r := range [][2]string{{"GET", "/api/imports?kind=bucket"}, {"POST", "/api/imports"}, {"DELETE", "/api/imports/1"}, {"GET", "/api/cloud/accounts/1/discover?kind=bucket"}, {"POST", "/api/imports/refresh?kind=bucket"}} {
+		if rec := do(h, r[0], r[1], `{}`); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s %s without a login: %d", r[0], r[1], rec.Code)
+		}
+	}
+	if rec := do(h, "DELETE", "/api/imports/"+itoa(list[0].ID), "", cookie); rec.Code != http.StatusNoContent {
+		t.Fatalf("forget: %d %s", rec.Code, rec.Body)
+	}
+	if got, _ := st.CloudImports(t.Context(), "bucket"); len(got) != 0 {
+		t.Fatalf("still there: %+v", got)
+	}
+}

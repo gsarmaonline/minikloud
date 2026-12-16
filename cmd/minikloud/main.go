@@ -118,6 +118,7 @@ func run(logger *slog.Logger) error {
 	go ss.Run(ctx, time.Minute, logger)
 	go de.RunResourceChecks(ctx, time.Hour)
 	go provisioner.Run(ctx, time.Minute)
+	go provisioner.RunImports(ctx, time.Hour, func(err error) { logger.Warn("refresh cloud imports", "err", err) })
 
 	pe := platform.NewEngine(st, runner, logger)
 	gs := gitsync.New(st, de, pe, box, filepath.Join(cfg.DataDir, "gitsync"), nil, logger)
