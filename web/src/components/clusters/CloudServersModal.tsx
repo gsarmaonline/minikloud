@@ -24,7 +24,7 @@ export function AddAccount({ onDone, offerReadOnly = false }: { onDone: (id: num
         fullWidth
         data={[
           { value: 'hetzner', label: 'Hetzner Cloud' },
-          { value: 'aws', label: 'AWS (EC2)' },
+          { value: 'aws', label: 'AWS' },
         ]}
         value={provider}
         onChange={(v) => {
@@ -34,9 +34,9 @@ export function AddAccount({ onDone, offerReadOnly = false }: { onDone: (id: num
       />
       {aws ? (
         <Text size="sm">
-          Use the access key of an IAM user made for minikloud, with permission to use EC2 (run, describe and terminate
-          instances, and manage security groups) in the regions you will use. Servers are created in each region&apos;s
-          default VPC.
+          Use the access key of an IAM user made for minikloud. Give it permission for what you want minikloud to do
+          in this account, such as servers, databases or buckets. Read permissions are enough for what it only needs to
+          look at.
         </Text>
       ) : (
         <Text size="sm">
