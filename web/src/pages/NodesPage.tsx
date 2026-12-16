@@ -31,6 +31,7 @@ import type { Node } from '../api'
 import { K3sBadge } from '../components/clusters/K3sBadge'
 import { AddNodeModal } from '../components/nodes/AddNodeModal'
 import { EditAccessModal } from '../components/nodes/EditAccessModal'
+import { ImportedNodes } from '../components/imports/ImportedNodes'
 import { ImportedSection } from '../components/imports/ImportedSection'
 import { NodeStatusBadge } from '../components/nodes/NodeStatusBadge'
 import { SSHKeyInstructions } from '../components/nodes/SSHKeyInstructions'
@@ -242,6 +243,7 @@ export function NodesPage() {
         </Card>
       )}
 
+      <ImportedNodes />
       <ImportedSection kind="server" />
 
       <AddNodeModal opened={addOpened} onClose={add.close} />

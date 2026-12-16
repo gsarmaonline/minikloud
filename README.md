@@ -426,6 +426,12 @@ join as agents. The login user is the image's own: `root` at Hetzner, `ubuntu` a
   | Caches | Storage | ElastiCache | `elasticache:DescribeCacheClusters`, `elasticache:ListTagsForResource` |
   | Servers | Nodes | EC2, Hetzner | `ec2:DescribeInstances`; on Hetzner, a read token |
   | Secrets (names only, never values) | Secrets | Secrets Manager | `secretsmanager:ListSecrets` |
+  | Clusters, with their nodes, apps and pod logs | Clusters, Nodes | EKS | `eks:ListClusters`, `eks:DescribeCluster`, and an access entry on the cluster (below) |
+
+  An imported cluster and its nodes are read-only: minikloud sends its Kubernetes API nothing but `GET`, and
+  does not deploy to it. To let it look inside, add an EKS access entry for the IAM user with the policy
+  `AmazonEKSAdminViewPolicy` (listing nodes needs cluster-wide read access). The cluster's API endpoint has
+  to be reachable from minikloud.
 
   With `ec2:DescribeRegions` minikloud looks in every region the account has enabled; without it, in the
   regions every account has by default.

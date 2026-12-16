@@ -37,6 +37,8 @@ var importCalls = map[string]bool{
 	"DescribeCacheClusters": true, "ListTagsForResource": true,
 	// Secrets Manager: names and dates, never values
 	"ListSecrets": true,
+	// EKS
+	"ListClusters": true, "DescribeCluster": true,
 }
 
 // onlyReads stops any AWS call that is not in importCalls before it is sent,

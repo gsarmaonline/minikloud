@@ -111,6 +111,8 @@ func New(cfg config.Config, st *store.Store, nm *nodes.Manager, pe *platform.Eng
 	api.HandleFunc("POST /api/imports", s.requireAuth(s.createImports))
 	api.HandleFunc("POST /api/imports/refresh", s.requireAuth(s.refreshImports))
 	api.HandleFunc("DELETE /api/imports/{id}", s.requireAuth(s.forgetImport))
+	api.HandleFunc("GET /api/imports/{id}/apps", s.requireAuth(s.importedClusterApps))
+	api.HandleFunc("GET /api/imports/{id}/logs", s.requireAuth(s.importedClusterLogs))
 	api.HandleFunc("POST /api/clusters/{id}/provision", s.requireAuth(s.provisionServers))
 	api.HandleFunc("POST /api/nodes/{id}/destroy", s.requireAuth(s.destroyServer))
 	api.HandleFunc("GET /api/clusters/{id}/cloud", s.requireAuth(s.cloudStatus))

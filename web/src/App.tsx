@@ -19,6 +19,7 @@ const router = createBrowserRouter([
       { path: 'nodes/:id', lazy: async () => ({ Component: (await import('./pages/NodeDetailPage')).NodeDetailPage }) },
       { path: 'nodes', lazy: async () => ({ Component: (await import('./pages/NodesPage')).NodesPage }) },
       { path: 'clusters', lazy: async () => ({ Component: (await import('./pages/ClustersPage')).ClustersPage }) },
+      { path: 'clusters/imported/:id', lazy: async () => ({ Component: (await import('./pages/ImportedClusterPage')).ImportedClusterPage }) },
       { path: 'clusters/:id', lazy: async () => ({ Component: (await import('./pages/ClusterDetailPage')).ClusterDetailPage }) },
       { path: 'clusters/:clusterId/platform/:name', lazy: async () => ({ Component: (await import('./pages/ComponentPage')).ComponentPage }) },
       // The platform belongs to a cluster; these old addresses lead to it.

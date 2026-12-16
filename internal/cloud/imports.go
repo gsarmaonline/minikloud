@@ -23,10 +23,11 @@ const (
 	KindCache    = "cache"
 	KindServer   = "server"
 	KindSecret   = "secret"
+	KindCluster  = "cluster"
 )
 
 // ImportKinds lists them.
-var ImportKinds = []string{KindBucket, KindDatabase, KindCache, KindServer, KindSecret}
+var ImportKinds = []string{KindBucket, KindDatabase, KindCache, KindServer, KindSecret, KindCluster}
 
 // Found is a thing seen in a cloud account.
 type Found struct {
@@ -79,6 +80,8 @@ func newSource(provider, kind, token string) (source, error) {
 			return &regional{cfg: cfg, list: listInstances}, nil
 		case KindSecret:
 			return &regional{cfg: cfg, list: listSecrets}, nil
+		case KindCluster:
+			return newEKSSource(cfg), nil
 		}
 	}
 	return nil, invalid("minikloud cannot import a %s from %s yet", kind, provider)
@@ -202,9 +205,26 @@ func (p *Provisioner) describe(ctx context.Context, src source, imports []store.
 				return
 			}
 			c.Status, c.Message, c.Details = store.ImportOK, "", d
+			if k, ok := src.(clusterSource); ok {
+				lookInside(ctx, k, c)
+			}
 		}()
 	}
 	wg.Wait()
+}
+
+// lookInside fetches the nodes of a cluster. A cluster that cannot be looked
+// inside is still imported, with the reason, and keeps the nodes last seen.
+func lookInside(ctx context.Context, src clusterSource, c *store.CloudImport) {
+	k, err := src.kube(ctx, c.Region, c.Name)
+	if err == nil {
+		var nodes []store.ImportNode
+		if nodes, err = k.nodes(ctx); err == nil {
+			c.Nodes = nodes
+			return
+		}
+	}
+	c.Status, c.Message = store.ImportError, err.Error()
 }
 
 // RefreshImports looks again at everything imported of a kind: what changed,

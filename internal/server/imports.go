@@ -13,18 +13,19 @@ import (
 )
 
 type importView struct {
-	ID         int64             `json:"id"`
-	AccountID  int64             `json:"account_id"`
-	Account    string            `json:"account"`
-	Kind       string            `json:"kind"`
-	Name       string            `json:"name"`
-	Region     string            `json:"region"`
-	Tags       map[string]string `json:"tags"`
-	Details    map[string]string `json:"details"`
-	Status     string            `json:"status"`
-	Message    string            `json:"message,omitempty"`
-	ImportedAt time.Time         `json:"imported_at"`
-	SyncedAt   time.Time         `json:"synced_at"`
+	ID         int64              `json:"id"`
+	AccountID  int64              `json:"account_id"`
+	Account    string             `json:"account"`
+	Kind       string             `json:"kind"`
+	Name       string             `json:"name"`
+	Region     string             `json:"region"`
+	Tags       map[string]string  `json:"tags"`
+	Details    map[string]string  `json:"details"`
+	Nodes      []store.ImportNode `json:"nodes"`
+	Status     string             `json:"status"`
+	Message    string             `json:"message,omitempty"`
+	ImportedAt time.Time          `json:"imported_at"`
+	SyncedAt   time.Time          `json:"synced_at"`
 }
 
 func importKind(w http.ResponseWriter, kind string) bool {
@@ -57,7 +58,11 @@ func (s *Server) writeImports(w http.ResponseWriter, r *http.Request, kind strin
 }
 
 func toImportView(c store.CloudImport) importView {
-	return importView{ID: c.ID, AccountID: c.AccountID, Account: c.Account, Kind: c.Kind, Name: c.Name, Region: c.Region,
+	nodes := c.Nodes
+	if nodes == nil {
+		nodes = []store.ImportNode{}
+	}
+	return importView{Nodes: nodes, ID: c.ID, AccountID: c.AccountID, Account: c.Account, Kind: c.Kind, Name: c.Name, Region: c.Region,
 		Tags: c.Tags, Details: c.Details, Status: c.Status, Message: c.Message, ImportedAt: c.ImportedAt, SyncedAt: c.SyncedAt}
 }
 
@@ -112,6 +117,36 @@ func (s *Server) refreshImports(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeImports(w, r, kind)
+}
+
+// importedClusterApps lists what runs in an imported cluster, live.
+func (s *Server) importedClusterApps(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	apps, err := s.cloud.ClusterApps(ctx, id)
+	if s.nodeErr(w, "cluster apps", err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, apps)
+}
+
+func (s *Server) importedClusterLogs(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	q := r.URL.Query()
+	logs, err := s.cloud.ClusterLogs(ctx, id, q.Get("namespace"), q.Get("pod"), q.Get("container"))
+	if s.nodeErr(w, "cluster logs", err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"logs": logs})
 }
 
 // forgetImport takes an import out of minikloud. Nothing happens at the provider.

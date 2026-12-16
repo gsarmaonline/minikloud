@@ -309,7 +309,28 @@ export type ApiToken = {
   token?: string
 }
 
-export type ImportKind = 'bucket' | 'database' | 'cache' | 'server' | 'secret'
+export type ImportKind = 'bucket' | 'database' | 'cache' | 'server' | 'secret' | 'cluster'
+
+/** A node of an imported cluster. */
+export type ImportNode = {
+  name: string
+  ready: boolean
+  version: string
+  instance_type: string
+  zone: string
+  group: string
+  ip: string
+  cpu: string
+  memory: string
+}
+
+/** What runs in an imported cluster under one name. */
+export type ClusterApp = {
+  namespace: string
+  name: string
+  workloads: { kind: string; name: string; ready: number; desired: number; images: string[] }[]
+  pods: { name: string; phase: string; restarts: number; node: string; containers: string[] }[]
+}
 
 /** Something that exists in a cloud account and was imported to be shown. */
 export type CloudImport = {
@@ -321,6 +342,7 @@ export type CloudImport = {
   region: string
   tags: Record<string, string>
   details: Record<string, string>
+  nodes: ImportNode[]
   status: 'ok' | 'missing' | 'error'
   message?: string
   imported_at: string
@@ -731,6 +753,9 @@ export const api = {
     request<{ imported: number }>('POST', '/api/imports', { account_id: accountId, kind, ids }),
   refreshImports: (kind: ImportKind) => request<CloudImport[]>('POST', `/api/imports/refresh?kind=${kind}`, {}),
   forgetImport: (id: number) => request<void>('DELETE', `/api/imports/${id}`),
+  importedClusterApps: (id: number) => request<ClusterApp[]>('GET', `/api/imports/${id}/apps`),
+  importedClusterLogs: (id: number, namespace: string, pod: string, container: string) =>
+    request<{ logs: string }>('GET', `/api/imports/${id}/logs?${new URLSearchParams({ namespace, pod, container })}`),
   createCloudAccount: (input: { name: string; provider: string; token: string; read_only: boolean }) =>
     request<CloudAccount>('POST', '/api/cloud/accounts', input),
   /** confirm is the account's name, which the server asks for to turn read-only off. */

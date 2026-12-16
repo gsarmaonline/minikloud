@@ -1,6 +1,7 @@
 import { ActionIcon, Badge, Button, Card, Group, Table, Text, Tooltip } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import { IconCloudDownload, IconRefresh, IconX } from '@tabler/icons-react'
+import { Link } from 'react-router'
 
 import type { CloudImport, ImportKind } from '../../api'
 import { formatRelative } from '../../format'
@@ -21,7 +22,7 @@ type Kind = {
   readOnly?: boolean
 }
 
-const KINDS: Record<Exclude<ImportKind, 'cluster'>, Kind> = {
+const KINDS: Record<ImportKind, Kind> = {
   bucket: {
     title: 'Imported buckets', what: 'buckets', one: 'bucket', providers: ['aws'],
     empty: 'Import the S3 buckets you already have to see them here.',
@@ -45,6 +46,11 @@ const KINDS: Record<Exclude<ImportKind, 'cluster'>, Kind> = {
     title: 'Imported servers', what: 'servers', one: 'server', providers: ['aws', 'hetzner'], readOnly: true,
     empty: 'Import EC2 instances or Hetzner servers you already have to see them here. minikloud does not log in to them or change them.',
     columns: [{ label: 'Type', key: 'type' }, { label: 'Status', key: 'state' }, { label: 'Public IP', key: 'public_ip' }, { label: 'Private IP', key: 'private_ip' }],
+  },
+  cluster: {
+    title: 'Imported clusters', what: 'clusters', one: 'cluster', providers: ['aws'], readOnly: true,
+    empty: 'Import the EKS clusters you already have to see their nodes, apps and logs here. minikloud does not deploy to them or change them.',
+    columns: [{ label: 'Version', key: 'version' }, { label: 'Status', key: 'state' }],
   },
   secret: {
     title: 'Imported secrets', what: 'secrets', one: 'secret', providers: ['aws'],
@@ -135,7 +141,15 @@ export function ImportedSection({ kind }: { kind: keyof typeof KINDS }) {
             <Table.Tbody>
               {items.map((i) => (
                 <Table.Tr key={i.id}>
-                  <Table.Td fw={500}>{i.name}</Table.Td>
+                  <Table.Td fw={500}>
+                    {kind === 'cluster' ? (
+                      <Text component={Link} to={`/clusters/imported/${i.id}`} size="sm" fw={600}>
+                        {i.name}
+                      </Text>
+                    ) : (
+                      i.name
+                    )}
+                  </Table.Td>
                   <Table.Td>
                     <Badge variant="light" tt="none">
                       {i.account} · external

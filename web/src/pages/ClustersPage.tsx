@@ -1,3 +1,4 @@
+import { ImportedSection } from '../components/imports/ImportedSection'
 import {
   Alert,
   Badge,
@@ -208,6 +209,8 @@ export function ClustersPage() {
           </Table.ScrollContainer>
         </Card>
       )}
+
+      <ImportedSection kind="cluster" />
 
       <CreateClusterModal opened={opened} onClose={modal.close} />
     </Stack>

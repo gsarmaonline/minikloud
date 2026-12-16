@@ -2,12 +2,16 @@ package cloud
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -351,5 +355,102 @@ func TestHetznerServerImportOnlySendsGETs(t *testing.T) {
 	}
 	if b := d.Items[1]; b.Region != "nbg1" || b.Details["state"] != "off" {
 		t.Errorf("web-2: %+v", b)
+	}
+}
+
+// A stand-in for EKS and for the Kubernetes API of one cluster in it.
+func TestEKSImportReadsNodesAppsAndLogs(t *testing.T) {
+	var allow atomic.Bool
+	allow.Store(true)
+	kube := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("the cluster was sent %s %s", r.Method, r.URL)
+		}
+		raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer k8s-aws-v1."))
+		if err != nil || !strings.Contains(string(raw), "GetCallerIdentity") || !strings.Contains(strings.ToLower(string(raw)), "x-k8s-aws-id") {
+			t.Errorf("not an EKS token: %q %v", raw, err)
+		}
+		if !allow.Load() {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		answers := map[string]string{
+			"/api/v1/nodes": `{"items":[{"metadata":{"name":"ip-10-0-1-5","labels":{"node.kubernetes.io/instance-type":"m5.large","eks.amazonaws.com/nodegroup":"general"}},
+				"status":{"capacity":{"cpu":"2","memory":"8388608Ki"},"conditions":[{"type":"Ready","status":"True"}],"addresses":[{"type":"InternalIP","address":"10.0.1.5"}],"nodeInfo":{"kubeletVersion":"v1.31.2"}}}]}`,
+			"/apis/apps/v1/deployments": `{"items":[
+				{"metadata":{"name":"shop-web","namespace":"prod","labels":{"app.kubernetes.io/instance":"shop"}},"spec":{"replicas":2,"template":{"spec":{"containers":[{"image":"shop:1"}]}}},"status":{"readyReplicas":2}},
+				{"metadata":{"name":"shop-worker","namespace":"prod","labels":{"app.kubernetes.io/instance":"shop"}},"spec":{"replicas":1},"status":{}}]}`,
+			"/apis/apps/v1/statefulsets": `{"items":[]}`,
+			"/apis/apps/v1/daemonsets":   `{"items":[]}`,
+			"/api/v1/pods": `{"items":[{"metadata":{"name":"shop-web-abc12-x1","namespace":"prod","labels":{"pod-template-hash":"abc12"},"ownerReferences":[{"kind":"ReplicaSet","name":"shop-web-abc12"}]},
+				"spec":{"nodeName":"ip-10-0-1-5","containers":[{"name":"web"}]},"status":{"phase":"Running","containerStatuses":[{"restartCount":3}]}}]}`,
+			"/api/v1/namespaces/prod/pods/shop-web-abc12-x1/log": "listening on :3000",
+		}
+		body, ok := answers[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Write([]byte(body))
+	}))
+	defer kube.Close()
+	ca := base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: kube.Certificate().Raw}))
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/clusters":
+			w.Write([]byte(`{"clusters":["acme-prod"]}`))
+		case "/clusters/acme-prod":
+			json.NewEncoder(w).Encode(map[string]any{"cluster": map[string]any{"name": "acme-prod", "version": "1.31", "status": "ACTIVE",
+				"endpoint": kube.URL, "certificateAuthority": map[string]string{"data": ca}, "tags": map[string]string{"env": "prod"}}})
+		default: // DescribeRegions: refused, so the default regions are used
+			w.WriteHeader(http.StatusForbidden)
+		}
+	}))
+	defer api.Close()
+	t.Setenv("MINIKLOUD_AWS_ENDPOINT", api.URL)
+
+	p, _, st, _, acct := newProvisioner(t, &fakeProvider{})
+	ctx := context.Background()
+	cfg, err := importConfig("AKIAEXAMPLE:secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := newEKSSource(cfg)
+	p.sources = func(string, string, string) (source, error) { return src, nil }
+
+	if _, err := p.Import(ctx, acct.ID, KindCluster, []string{"eu-west-1/acme-prod"}); err != nil {
+		t.Fatal(err)
+	}
+	all, _ := st.CloudImports(ctx, KindCluster)
+	if len(all) != 1 || all[0].Status != store.ImportOK || all[0].Details["version"] != "1.31" || len(all[0].Nodes) != 1 {
+		t.Fatalf("imported: %+v", all)
+	}
+	want := store.ImportNode{Name: "ip-10-0-1-5", Ready: true, Version: "v1.31.2", InstanceType: "m5.large", Group: "general", IP: "10.0.1.5", CPU: "2", Memory: "8.0 GiB"}
+	if all[0].Nodes[0] != want {
+		t.Fatalf("node: %+v", all[0].Nodes[0])
+	}
+
+	apps, err := p.ClusterApps(ctx, all[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(apps) != 1 || apps[0].Name != "shop" || len(apps[0].Workloads) != 2 || len(apps[0].Pods) != 1 || apps[0].Pods[0].Restarts != 3 {
+		t.Fatalf("apps: %+v", apps)
+	}
+	if logs, err := p.ClusterLogs(ctx, all[0].ID, "prod", "shop-web-abc12-x1", "web"); err != nil || logs != "listening on :3000" {
+		t.Fatalf("logs: %q %v", logs, err)
+	}
+	if _, err := p.ClusterLogs(ctx, all[0].ID, "../../secrets", "x", "web"); err == nil {
+		t.Fatal("a path was accepted as a namespace")
+	}
+
+	// Without access to the cluster it says what to do, and keeps the nodes last seen.
+	allow.Store(false)
+	if err := p.RefreshImports(ctx, KindCluster); err != nil {
+		t.Fatal(err)
+	}
+	all, _ = st.CloudImports(ctx, KindCluster)
+	if all[0].Status != store.ImportError || !strings.Contains(all[0].Message, "AmazonEKSAdminViewPolicy") || len(all[0].Nodes) != 1 {
+		t.Fatalf("without access: %+v", all[0])
 	}
 }

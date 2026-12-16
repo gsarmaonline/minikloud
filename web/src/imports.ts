@@ -39,7 +39,7 @@ export function useRefreshImports(kind: ImportKind) {
   return useMutation({
     mutationFn: () => api.refreshImports(kind),
     onError: notifyError,
-    onSuccess: (list) => qc.setQueryData(key(kind), list),
+    onSuccess: () => qc.invalidateQueries({ queryKey: key(kind) }),
   })
 }
 
