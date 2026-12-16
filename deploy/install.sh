@@ -36,6 +36,8 @@
 #   --no-firewall        do not touch ufw
 #   --purge              with uninstall: delete /var/lib/minikloud and the backups too
 #
+# kubectl is installed too, unless the server already has one.
+#
 # Files: /usr/local/bin/minikloud, /etc/minikloud.env (settings, mode 0600),
 # /var/lib/minikloud (data: database, SSH key, secret key), /var/backups/minikloud.
 set -euo pipefail
@@ -190,6 +192,27 @@ install_binary() {
 }
 
 # ---------------------------------------------------------------- pieces
+# minikloud runs kubectl for clusters that are added by kubeconfig (EKS, GKE).
+# One that is already on the server is left alone. Without it minikloud still
+# works for its own k3s clusters, so a failed download is only a warning.
+install_kubectl() {
+  command -v kubectl >/dev/null && return 0
+  say "installing kubectl"
+  local tmp v url
+  tmp=$(mktemp -d)
+  if v=$(curl -fsSL --retry 3 https://dl.k8s.io/release/stable.txt) &&
+    [[ "$v" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+    url="https://dl.k8s.io/release/$v/bin/linux/$(arch)/kubectl" &&
+    fetch "$url" "$tmp/kubectl" && fetch "$url.sha256" "$tmp/sha256" &&
+    echo "$(cat "$tmp/sha256")  $tmp/kubectl" | sha256sum -c - >/dev/null 2>&1 &&
+    install -m 755 "$tmp/kubectl" /usr/local/bin/kubectl; then
+    say "installed kubectl $v"
+  else
+    warn "could not install kubectl; clusters added by kubeconfig (EKS, GKE) need it. Run install again to retry"
+  fi
+  rm -rf "$tmp"
+}
+
 write_unit() {
   cat >"$UNIT" <<'EOF'
 [Unit]
@@ -379,6 +402,7 @@ cmd_install() {
 
   id minikloud >/dev/null 2>&1 || useradd --system --create-home --home-dir "$DATA" --shell /usr/sbin/nologin minikloud
   install_binary
+  install_kubectl
 
   local first=0
   if [ ! -f "$ENV_FILE" ] || [ -z "$(get_env MINIKLOUD_ADMIN_PASSWORD)" ]; then
@@ -429,6 +453,7 @@ cmd_upgrade() {
     die "upgrade failed; $before is running again"
   fi
   say "$before -> $("$BIN" --version)"
+  install_kubectl
 }
 
 cmd_backup() { /usr/local/sbin/minikloud-backup; }

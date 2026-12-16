@@ -54,7 +54,7 @@ make run     # build and run the single binary on :8080
 
 `deploy/install.sh` sets minikloud up on a Debian or Ubuntu server with systemd (a Hetzner Cloud
 server, for instance). Run it as root. It installs the binary from the latest release (checking
-its checksum), creates a `minikloud` user, writes the systemd unit and `/etc/minikloud.env`,
+its checksum), installs `kubectl` if the server has none, creates a `minikloud` user, writes the systemd unit and `/etc/minikloud.env`,
 generates the admin password, starts it, turns on daily backups and sets up `ufw`.
 
 ```sh
@@ -807,7 +807,7 @@ terraform init && terraform apply
 
 Besides clusters it builds from SSH nodes with k3s, minikloud can use a cluster that already
 exists (EKS, GKE, a k3s you run yourself): Clusters → Create cluster → *Existing cluster*, and
-paste its kubeconfig. The host that runs minikloud needs `kubectl`.
+paste its kubeconfig. The host that runs minikloud needs `kubectl`; `install.sh` installs it.
 
 - The kubeconfig is checked before it is saved (it must reach the cluster and be allowed to create
   namespaces), and kept sealed. Everything must be inside the file: a path to a certificate, key or
